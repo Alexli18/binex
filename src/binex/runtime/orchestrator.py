@@ -31,7 +31,7 @@ from binex.runtime.budget import (
     skip_all_remaining,
 )
 from binex.runtime.concurrency import ConcurrencyLimiter
-from binex.runtime.dispatcher import Dispatcher, _backoff_delay
+from binex.runtime.dispatcher import Dispatcher
 from binex.settings import Settings
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
@@ -750,8 +750,8 @@ class Orchestrator:
         )
         node_max = get_node_max_cost(node_spec, spec, accumulated_cost)
 
-        task, max_retries = self._build_task_node(
-            spec, run_id, node_id, node_spec, retry_policy, node_max,
+        task = self._build_task_node(
+            spec, run_id, node_id, node_spec, retry_policy,
         )
 
         input_artifacts = collect_input_artifacts(
@@ -794,9 +794,9 @@ class Orchestrator:
         # share. Snapshot the workspace after a successful write, inside the lock.
         async with self._workspace_access(node_spec):
             async with self._limiter.slot(node_spec.agent):
-                succeeded, error_msg, output_artifacts = await self._retry_loop(
+                succeeded, error_msg, output_artifacts = await self._run_node_task(
                     spec, run_id, node_id, task, input_artifacts, trace_id,
-                    node_max, max_retries, retry_policy, node_artifacts,
+                    node_max, node_artifacts,
                 )
             if (
                 succeeded and self._workspace is not None
@@ -1012,20 +1012,8 @@ class Orchestrator:
         node_id: str,
         node_spec: NodeSpec,
         retry_policy: RetryPolicy | None,
-        node_max: float | None,
-    ) -> tuple[TaskNode, int]:
-        """Build a TaskNode and determine max retries.
-
-        Returns (task, max_retries).
-        """
-        has_node_budget = node_spec.budget is not None
-        if has_node_budget:
-            max_retries = retry_policy.max_retries if retry_policy else 1
-            task_retry_policy = None  # orchestrator handles retry
-        else:
-            max_retries = 1  # single attempt, dispatcher handles retry
-            task_retry_policy = retry_policy
-
+    ) -> TaskNode:
+        """Build the TaskNode for a node; the dispatcher owns its retry policy."""
         # Build config dict, injecting output_schema / repair if present
         config = dict(node_spec.config)
         if node_spec.output_schema is not None:
@@ -1047,15 +1035,15 @@ class Orchestrator:
             system_prompt=node_spec.system_prompt,
             tools=node_spec.tools,
             inputs=node_spec.inputs,
-            retry_policy=task_retry_policy,
+            retry_policy=retry_policy,
             deadline_ms=node_spec.deadline_ms or (
                 spec.defaults.deadline_ms if spec.defaults else None
             ),
             config=config,
         )
-        return task, max_retries
+        return task
 
-    async def _execute_single_attempt(
+    async def _run_node_task(
         self,
         spec: WorkflowSpec,
         run_id: str,
@@ -1066,78 +1054,46 @@ class Orchestrator:
         node_max: float | None,
         node_artifacts: dict[str, list[Artifact]],
     ) -> tuple[bool, str | None, list[Artifact]]:
-        """Execute a single dispatch attempt with cost recording and artifact storage.
+        """Dispatch a node (retries live in the dispatcher) and store its output.
+
+        Every attempt's cost is recorded as it happens — including attempts the
+        dispatcher discards for an invalid schema. A node budget vetoes retries
+        through the dispatcher's ``before_retry`` hook.
 
         Returns (succeeded, error_msg, output_artifacts).
-        Raises on dispatch failure so the caller can handle retries.
         """
-        result = await self.dispatcher.dispatch(
-            task, input_artifacts, trace_id,
-            stream=self._stream,
-            stream_callback=self._stream_callback,
-        )
-        output_artifacts = result.artifacts
+        recorded: set[str] = set()
 
-        if result.cost:
+        async def record(cost: CostRecord) -> None:
             if node_max is not None:
-                result.cost.node_budget = node_max
-            await self.execution_store.record_cost(result.cost)
+                cost.node_budget = node_max
+            recorded.add(cost.id)
+            await self.execution_store.record_cost(cost)
+
+        async def budget_gate(_attempt: int) -> str | None:
+            return await self._budget_pre_check(spec, run_id, node_id, node_max)
+
+        try:
+            result = await self.dispatcher.dispatch(
+                task, input_artifacts, trace_id,
+                stream=self._stream,
+                stream_callback=self._stream_callback,
+                before_retry=budget_gate if node_max is not None else None,
+                on_cost=record,
+            )
+        except Exception as exc:  # incl. RetryAbortedError (budget veto)
+            return False, str(exc), []
+
+        # A dispatcher that doesn't report through on_cost (a replacement or
+        # plugin) still gets its final cost recorded.
+        if result.cost is not None and result.cost.id not in recorded:
+            await record(result.cost)
 
         if node_max is not None and result.cost:
-            if await self._budget_post_check(
-                spec, run_id, node_id, node_max,
-            ):
-                error_msg = (
-                    f"Node '{node_id}': exceeded budget "
-                    f"(stop policy)"
-                )
-                return False, error_msg, []
+            if await self._budget_post_check(spec, run_id, node_id, node_max):
+                return False, f"Node '{node_id}': exceeded budget (stop policy)", []
 
-        for art in output_artifacts:
+        for art in result.artifacts:
             await self.artifact_store.store(art)
-        node_artifacts[node_id] = output_artifacts
-        return True, None, output_artifacts
-
-    async def _retry_loop(
-        self,
-        spec: WorkflowSpec,
-        run_id: str,
-        node_id: str,
-        task: TaskNode,
-        input_artifacts: list[Artifact],
-        trace_id: str,
-        node_max: float | None,
-        max_retries: int,
-        retry_policy: RetryPolicy | None,
-        node_artifacts: dict[str, list[Artifact]],
-    ) -> tuple[bool, str | None, list[Artifact]]:
-        """Execute dispatch with retries and budget checks.
-
-        Returns (succeeded, error_msg, output_artifacts).
-        """
-        error_msg: str | None = None
-        output_artifacts: list[Artifact] = []
-
-        for attempt in range(1, max_retries + 1):
-            if attempt > 1 and node_max is not None:
-                pre_check_err = await self._budget_pre_check(
-                    spec, run_id, node_id, node_max,
-                )
-                if pre_check_err:
-                    return False, pre_check_err, output_artifacts
-
-            try:
-                return await self._execute_single_attempt(
-                    spec, run_id, node_id, task, input_artifacts,
-                    trace_id, node_max, node_artifacts,
-                )
-            except Exception as exc:
-                error_msg = str(exc)
-                if attempt < max_retries:
-                    backoff = (
-                        retry_policy.backoff if retry_policy else "exponential"
-                    )
-                    delay = _backoff_delay(attempt, backoff)
-                    await asyncio.sleep(delay)
-
-        return False, error_msg, output_artifacts
+        node_artifacts[node_id] = result.artifacts
+        return True, None, result.artifacts

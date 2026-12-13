@@ -213,6 +213,23 @@ class TestPostCheckNodeBudget:
         assert summary.status == "completed"
 
 
+class _FnAdapter:
+    """Adapter backed by a coroutine function — attempts go through the
+    dispatcher's retry loop (where the node-budget pre-check now hooks in)."""
+
+    def __init__(self, fn):
+        self._fn = fn
+
+    async def execute(self, task, inputs, trace_id):
+        return await self._fn(task, inputs, trace_id)
+
+    async def cancel(self, task_id):
+        pass
+
+    async def health(self):
+        return "alive"
+
+
 class TestPreCheckNodeBudget:
     def test_pre_check_stop_skips_retry_when_budget_exhausted(self):
         """With policy=stop, retry should not run if budget is exhausted."""
@@ -247,8 +264,8 @@ class TestPreCheckNodeBudget:
             await exec_store.record_cost(cost)
             raise RuntimeError("temporary failure")
 
-        with patch.object(orch.dispatcher, "dispatch", side_effect=mock_dispatch):
-            summary = asyncio.run(orch.run_workflow(spec))
+        orch.dispatcher.register_adapter("local://echo", _FnAdapter(mock_dispatch))
+        summary = asyncio.run(orch.run_workflow(spec))
 
         # Attempt 1: $0.90 spent, remaining $0.10 > 0, pre-check passes
         # Attempt 2: $0.90 more ($1.80 total), remaining -$0.80, pre-check blocks attempt 3
@@ -289,10 +306,8 @@ class TestPreCheckNodeBudget:
             await exec_store.record_cost(cost)
             raise RuntimeError("temporary failure")
 
-        with (
-            patch.object(orch.dispatcher, "dispatch", side_effect=mock_dispatch),
-            patch("binex.runtime.orchestrator.click.confirm", return_value=False),
-        ):
+        orch.dispatcher.register_adapter("local://echo", _FnAdapter(mock_dispatch))
+        with patch("binex.runtime.orchestrator.click.confirm", return_value=False):
             summary = asyncio.run(orch.run_workflow(spec))
 
         # Attempt 1: $0.90 spent, remaining $0.10 > 0, pre-check passes
@@ -347,10 +362,8 @@ class TestPreCheckNodeBudget:
                 ),
             )
 
-        with (
-            patch.object(orch.dispatcher, "dispatch", side_effect=mock_dispatch),
-            patch("binex.runtime.orchestrator.click.confirm", return_value=True),
-        ):
+        orch.dispatcher.register_adapter("local://echo", _FnAdapter(mock_dispatch))
+        with patch("binex.runtime.orchestrator.click.confirm", return_value=True):
             summary = asyncio.run(orch.run_workflow(spec))
 
         assert call_count == 2
