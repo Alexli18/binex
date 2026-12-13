@@ -92,7 +92,10 @@ async def run_eval(
         if baseline is not None and await exec_store.get_run(baseline) is None:
             raise EvalError(f"baseline run '{baseline}' not found")
 
-        orch = Orchestrator(artifact_store=art_store, execution_store=exec_store)
+        # An eval gate runs unattended (CI, bisect): never prompt.
+        orch = Orchestrator(
+            artifact_store=art_store, execution_store=exec_store, interactive=False,
+        )
         registry = PluginRegistry()
         registry.discover()
         register_workflow_adapters(

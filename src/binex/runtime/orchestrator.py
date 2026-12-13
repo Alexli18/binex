@@ -71,6 +71,8 @@ class Orchestrator:
         self._stream_callback = stream_callback
         self._event_callback = event_callback
         self._interactive = interactive
+        # Serializes terminal prompts from concurrently running nodes.
+        self._prompt_lock = asyncio.Lock()
         # Node caching: run-level flags. Per-node `cache: true` also opts in.
         self._cache = cache
         self._offline = offline  # only-from-cache; a miss fails the node
@@ -505,13 +507,65 @@ class Orchestrator:
 
             scheduler.mark_running(node_id)
             tasks.append(
-                self._execute_node(
+                self._guarded_execute_node(
                     spec, dag, scheduler, run_id, trace_id,
                     node_id, node_artifacts, accumulated_cost,
                     node_artifacts_history,
                 )
             )
         return tasks
+
+    async def _guarded_execute_node(
+        self,
+        spec: WorkflowSpec,
+        dag: DAG,
+        scheduler: Scheduler,
+        run_id: str,
+        trace_id: str,
+        node_id: str,
+        node_artifacts: dict[str, list[Artifact]],
+        accumulated_cost: float,
+        node_artifacts_history: dict[str, list[list[Artifact]]],
+    ) -> None:
+        """Run a node; if its coroutine crashes, fail the node *visibly*.
+
+        `_execute_node` records failures it anticipates (adapter errors,
+        assertions). Anything it does not — a store error, a bug — used to be
+        only logged by the run loop: the node stayed "running", no
+        ``node:failed`` event fired and the cause never reached the history.
+        """
+        try:
+            await self._execute_node(
+                spec, dag, scheduler, run_id, trace_id,
+                node_id, node_artifacts, accumulated_cost,
+                node_artifacts_history,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Node '%s' crashed", node_id)
+            if node_id not in scheduler.running:
+                return  # already resolved before the crash; nothing to fix up
+            scheduler.mark_failed(node_id)
+            error_msg = f"internal error: {type(exc).__name__}: {exc}"
+            await self._emit_event({
+                "type": "node:failed",
+                "run_id": run_id,
+                "node_id": node_id,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "error": error_msg,
+            })
+            try:
+                await record_execution(
+                    self.execution_store,
+                    run_id=run_id, node_id=node_id,
+                    agent_id=spec.nodes[node_id].agent,
+                    status=TaskStatus.FAILED,
+                    input_artifacts=[], output_artifacts=[],
+                    latency_ms=0, trace_id=trace_id, error=error_msg,
+                )
+            except Exception:  # the store itself may be what failed
+                logger.exception("Could not record crash of node '%s'", node_id)
 
     @staticmethod
     def _determine_final_status(
@@ -601,11 +655,10 @@ class Orchestrator:
 
         # warn — interactive prompt or safe default
         if self._interactive:
-            proceed = click.confirm(
+            proceed = await self._confirm(
                 f"\u26a0 Node '{node_id}' retry will likely exceed budget "
                 f"(${remaining:.2f} remaining of ${node_max:.2f}). "
                 f"Continue?",
-                default=False,
             )
         else:
             proceed = False
@@ -616,6 +669,17 @@ class Orchestrator:
         if not proceed:
             return f"Node '{node_id}': retry cancelled by user (budget)"
         return None
+
+    async def _confirm(self, message: str) -> bool:
+        """Ask the user a yes/no question without blocking the event loop.
+
+        ``click.confirm`` blocks on stdin; called directly from a coroutine it
+        froze every in-flight node until the human answered. It now runs in a
+        worker thread, one prompt at a time so concurrent nodes do not
+        interleave questions on the terminal.
+        """
+        async with self._prompt_lock:
+            return await asyncio.to_thread(click.confirm, message, default=False)
 
     async def _budget_post_check(
         self,
