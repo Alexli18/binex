@@ -59,6 +59,23 @@ def _fallback_reason(exc: Exception) -> str | None:
     return None
 
 
+_TRANSIENT_REASONS = frozenset({
+    "rate_limited", "timeout", "connection_error", "server_error",
+})
+
+
+def _is_transient(exc: Exception) -> bool:
+    """True for failures worth retrying against the *same* model.
+
+    Rate limits, timeouts, dropped connections and 5xx can succeed on a retry.
+    A bad request, bad credentials or an unknown model fail identically every
+    time — retrying them only burns seconds (and, for some providers, money).
+    """
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return True
+    return _fallback_reason(exc) in _TRANSIENT_REASONS
+
+
 class LLMAdapter:
     """Adapter for direct LLM calls without an agent server."""
 
@@ -279,16 +296,23 @@ class LLMAdapter:
 
             for tool_call in message.tool_calls:
                 func_name = tool_call.function.name
+                matching = [t for t in resolved_tools if t.name == func_name]
                 try:
                     arguments = json.loads(tool_call.function.arguments)
-                except (json.JSONDecodeError, TypeError):
-                    arguments = {}
-
-                matching = [t for t in resolved_tools if t.name == func_name]
-                if matching:
-                    result = await execute_tool_call(matching[0], arguments)
+                    if not isinstance(arguments, dict):
+                        raise TypeError("arguments must be a JSON object")
+                except (json.JSONDecodeError, TypeError) as exc:
+                    # Tell the model what went wrong so it can re-issue the
+                    # call, instead of running the tool with `{}` arguments.
+                    result = (
+                        f"Error: invalid JSON arguments for tool '{func_name}': "
+                        f"{exc}. Re-send the call with a valid JSON object."
+                    )
                 else:
-                    result = f"Error: Unknown tool '{func_name}'"
+                    if matching:
+                        result = await execute_tool_call(matching[0], arguments)
+                    else:
+                        result = f"Error: Unknown tool '{func_name}'"
 
                 messages.append({
                     "role": "tool",
@@ -541,13 +565,13 @@ class LLMAdapter:
 
     @staticmethod
     async def _completion_with_retry(**kwargs: Any) -> Any:
-        """Call litellm.acompletion with exponential backoff retry."""
+        """Call litellm.acompletion, retrying transient failures with backoff."""
         for attempt in range(MAX_RETRIES):
             try:
                 return await litellm.acompletion(**kwargs)
             except Exception as exc:
                 is_last = attempt == MAX_RETRIES - 1
-                if is_last:
+                if is_last or not _is_transient(exc):
                     raise
                 wait = RETRY_BACKOFF * (2 ** attempt)
                 msg = (
