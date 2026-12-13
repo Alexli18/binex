@@ -665,7 +665,9 @@ class TestHappyPaths:
             exec_store, art_store, run_id_a="run-a", run_id_b="run-b",
         )
         assert "error" not in result, result
-        assert "steps" in result and "summary" in result
+        assert result["summary"] is not None
+        assert result["summary"]["total_nodes"] == 1
+        assert [st["task_id"] for st in result["steps"]] == ["node-a"]
 
     @pytest.mark.asyncio
     async def test_run_workflow_executes_and_scripts_human_nodes(self, tmp_path):

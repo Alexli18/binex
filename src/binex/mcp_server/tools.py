@@ -99,7 +99,7 @@ async def _load_workflow_for_replay(
     if run.workflow_hash:
         snapshot = await exec_store.get_workflow_snapshot(run.workflow_hash)
         if snapshot:
-            import yaml  # type: ignore[import-untyped]
+            import yaml
 
             data = yaml.safe_load(snapshot["content"])
             from binex.models.workflow import WorkflowSpec
@@ -358,7 +358,8 @@ async def diff_runs(
         from binex.trace.diff import diff_runs as _diff
 
         report = await _diff(exec_store, art_store, run_id_a, run_id_b)
-        result = _diff_report_to_dict(report)
+        # trace.diff.diff_runs already returns a plain, JSON-ready dict.
+        result = dict(report)
         _truncate_dict_strings(result)
         return result
     except Exception as exc:
@@ -533,23 +534,3 @@ def _truncate_dict_strings(obj: Any, *, depth: int = 0) -> None:
                 _truncate_dict_strings(item, depth=depth + 1)
 
 
-def _diff_report_to_dict(report: Any) -> dict[str, Any]:
-    """Convert a DiffReport to a serialisable dict for MCP output."""
-    try:
-        # Prefer model_dump if available (Pydantic model)
-        return report.model_dump(mode="json")
-    except AttributeError:
-        pass
-
-    # Fallback: manual extraction of common DiffReport fields
-    steps: list[dict[str, Any]] = []
-    for step in getattr(report, "steps", []):
-        try:
-            steps.append(step.model_dump(mode="json"))
-        except AttributeError:
-            steps.append({"node_id": getattr(step, "node_id", None)})
-
-    return {
-        "summary": getattr(report, "summary", None),
-        "steps": steps,
-    }
