@@ -7,7 +7,7 @@ import difflib
 from typing import Any
 
 import click
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from binex.cli import get_stores
 

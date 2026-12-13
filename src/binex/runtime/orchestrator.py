@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import click
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from binex.graph.dag import DAG
 from binex.graph.scheduler import Scheduler
@@ -1071,6 +1071,7 @@ class Orchestrator:
             await self.execution_store.record_cost(cost)
 
         async def budget_gate(_attempt: int) -> str | None:
+            assert node_max is not None  # only installed for budgeted nodes
             return await self._budget_pre_check(spec, run_id, node_id, node_max)
 
         try:

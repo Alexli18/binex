@@ -693,7 +693,7 @@ class CAOAdapter:
     @staticmethod
     def _extract_jsonpath(data: Any, expression: str) -> Any:
         """Extract value using JSONPath expression."""
-        from jsonpath_ng import parse as jp_parse
+        from jsonpath_ng.parser import parse as jp_parse
 
         matches = jp_parse(expression).find(data)
         if not matches:

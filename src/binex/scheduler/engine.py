@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 from croniter import croniter  # type: ignore[import-untyped]
 
 from binex.scheduler.models import ScheduledWorkflow, SchedulerState

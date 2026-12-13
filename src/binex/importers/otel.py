@@ -475,7 +475,7 @@ def convert_trace(
                 cost_val = explicit_cost
             elif prompt_tokens is not None and model_name is not None:
                 try:
-                    import litellm  # type: ignore[import-untyped]
+                    import litellm
                     cost_val = litellm.completion_cost(
                         model=model_name,
                         prompt_tokens=prompt_tokens or 0,
@@ -529,7 +529,8 @@ def parse_otlp_json(data: str | bytes | dict[str, Any]) -> list[dict[str, Any]]:
         payload = json.loads(data)
     else:
         payload = data
-    return payload.get("resourceSpans", [])
+    spans: list[dict[str, Any]] = payload.get("resourceSpans", [])
+    return spans
 
 
 async def import_from_file(
@@ -546,19 +547,19 @@ async def import_from_file(
 
     resource_spans = parse_otlp_json(raw)
 
-    # Group by traceId — one RunSummary per trace
-    trace_buckets: dict[str, list[dict[str, Any]]] = {}
-    for rs in resource_spans:
-        for ss in rs.get("scopeSpans", []):
-            for span in ss.get("spans", []):
-                tid = span.get("traceId", "unknown")
-                if tid not in trace_buckets:
-                    trace_buckets[tid] = []
-                trace_buckets[tid].append(None)  # just count
-
-    # Re-bucket by traceId at the resourceSpans level
-    # For simplicity, treat the whole file as one trace (most common case)
+    # The whole file becomes one run (the common case: one trace per export).
+    # Say so when that merges several traces instead of doing it silently.
+    trace_ids = {
+        span.get("traceId", "unknown")
+        for rs in resource_spans
+        for ss in rs.get("scopeSpans", [])
+        for span in ss.get("spans", [])
+    }
     result = convert_trace(resource_spans)
+    if len(trace_ids) > 1:
+        result.warnings.append(
+            f"file contains {len(trace_ids)} traces; imported as a single run",
+        )
 
     await exec_store.create_run(result.run_summary)
     for rec in result.records:

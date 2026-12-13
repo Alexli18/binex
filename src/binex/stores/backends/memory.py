@@ -266,8 +266,9 @@ class InMemoryExecutionStore:
         suite_name = getattr(result, "suite_name", "")
         suite_path = getattr(result, "suite_path", None)
         executed_at = getattr(result, "executed_at", None)
-        if hasattr(executed_at, "isoformat"):
-            executed_at = executed_at.isoformat()
+        isoformat = getattr(executed_at, "isoformat", None)
+        if callable(isoformat):
+            executed_at = isoformat()
         self._eval_results[result_id] = {
             "id": result_id,
             "suite_name": suite_name,

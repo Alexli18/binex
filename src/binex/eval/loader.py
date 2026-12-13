@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import warnings
 from pathlib import Path
+from typing import Any
 
 import yaml
 from pydantic import ValidationError
@@ -70,7 +71,7 @@ def load_suite(path: str | Path) -> EvalSuite:
     return suite
 
 
-def _check_assert_types(cases: list) -> None:
+def _check_assert_types(cases: list[Any]) -> None:
     """Raise a clear error for unknown assert types before Pydantic validation."""
     valid_types = {"contains", "not_contains", "regex", "json_path", "llm_judge"}
     for case in cases:

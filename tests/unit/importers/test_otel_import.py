@@ -584,3 +584,23 @@ class TestImportFromFile:
         assert any("orphan" in w.lower() for w in result.warnings)
         run = await exec_store.get_run(result.run_summary.run_id)
         assert run is not None
+
+
+@pytest.mark.asyncio
+async def test_multi_trace_file_warns_that_traces_were_merged(tmp_path):
+    import json as _json
+
+    from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
+
+    src = _json.loads((FIXTURES / "plain-spans.json").read_text())
+    for rs in src["resourceSpans"]:
+        for ss in rs.get("scopeSpans", []):
+            for i, span in enumerate(ss.get("spans", [])):
+                span["traceId"] = "a" * 32 if i % 2 == 0 else "b" * 32
+    f = tmp_path / "two-traces.json"
+    f.write_text(_json.dumps(src))
+
+    result = await import_from_file(
+        str(f), InMemoryExecutionStore(), InMemoryArtifactStore(),
+    )
+    assert any("2 traces" in w for w in result.warnings)

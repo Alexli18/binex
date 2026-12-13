@@ -68,7 +68,7 @@ async def _execute_workflow(
     run_id: str | None = None,
 ) -> dict[str, Any]:
     """Load and execute a workflow through the real orchestrator."""
-    import yaml as _yaml  # type: ignore[import-untyped]
+    import yaml as _yaml
 
     from binex.cli.adapter_registry import register_workflow_adapters
     from binex.plugins import PluginRegistry

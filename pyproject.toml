@@ -52,8 +52,12 @@ dev = [
     "pytest",
     "pytest-asyncio",
     "pytest-timeout",
-    "ruff",
-    "mypy",
+    # Gate tools are pinned: a new ruff/mypy release changes what fails CI.
+    # Keep ruff in step with .pre-commit-config.yaml and the lint job.
+    "ruff==0.15.5",
+    "mypy==2.4.1",
+    "types-PyYAML==6.0.12.20261206",
+    "types-jsonschema==4.26.0.20261006",
     "mkdocs-material",
     "mkdocs-glightbox",
     "pytest-playwright",
@@ -105,6 +109,16 @@ select = ["E", "F", "I", "N", "W", "UP"]
 python_version = "3.11"
 strict = true
 mypy_path = "src"
+
+# Optional integrations: only present when the matching extra is installed.
+[[tool.mypy.overrides]]
+module = [
+    "binex_trace",
+    "crewai.*",
+    "opentelemetry.sdk.*",
+    "opentelemetry.exporter.*",
+]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -21,7 +21,7 @@ def _get_stores() -> Any:
 async def list_eval_executions(
     limit: int = Query(default=50, ge=1, le=500),
     suite: str | None = Query(default=None),
-) -> dict:
+) -> dict[str, Any]:
     """List recent eval suite executions (newest first)."""
     exec_store, _ = _get_stores()
     try:
@@ -49,7 +49,7 @@ async def list_eval_executions(
 
 
 @router.get("/executions/{result_id}")
-async def get_eval_execution(result_id: str) -> dict:
+async def get_eval_execution(result_id: str) -> dict[str, Any]:
     """Get full EvalResult payload for a specific execution."""
     exec_store, _ = _get_stores()
     try:
@@ -73,7 +73,7 @@ async def get_eval_execution(result_id: str) -> dict:
 
 
 @router.get("/baselines")
-async def get_eval_baselines(suite: str = Query(...)) -> dict:
+async def get_eval_baselines(suite: str = Query(...)) -> dict[str, Any]:
     """Get current baselines for all cases in the named suite."""
     exec_store, _ = _get_stores()
     try:

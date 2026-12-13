@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from binex.eval.models import (
     EvalCase,
     EvalCaseResult,
@@ -69,7 +71,7 @@ async def compare_case(
         latency_delta_ms=latency_delta_ms,
     )
 
-    verdict = "fail" if violated else "pass"
+    verdict: Literal["pass", "fail"] = "fail" if violated else "pass"
 
     return EvalCaseResult(
         case_id=case.id,

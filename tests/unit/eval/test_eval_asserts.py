@@ -306,3 +306,22 @@ async def test_llm_judge_fail(monkeypatch):
     results = await evaluate_asserts(case, "run_test", es, ats)
     assert results[0].status == "failed"
     assert "does not cite sources" in results[0].reason
+
+
+@pytest.mark.asyncio
+async def test_llm_judge_non_object_json_is_an_error_not_a_crash():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from binex.eval.models import EvalAssert
+    from binex.eval.suite_asserts import _eval_llm_judge
+
+    reply = SimpleNamespace(choices=[SimpleNamespace(
+        message=SimpleNamespace(content='["pass"]'),
+    )])
+    with patch("litellm.acompletion", AsyncMock(return_value=reply)):
+        result = await _eval_llm_judge(
+            0, EvalAssert(type="llm_judge", prompt="ok?", model="m"), "output",
+        )
+    assert result.status == "error"
+    assert "expected a JSON object" in result.reason

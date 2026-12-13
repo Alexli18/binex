@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from binex.graph.dag import DAG
 from binex.graph.scheduler import Scheduler
