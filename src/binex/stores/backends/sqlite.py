@@ -17,6 +17,30 @@ from binex.models.task import TaskStatus
 
 logger = logging.getLogger(__name__)
 
+# Additive schema migrations, applied in order and recorded in
+# ``PRAGMA user_version``. Append only — never reorder or remove an entry.
+MIGRATIONS: list[tuple[str, str, str]] = [
+    ("runs", "total_cost", "REAL DEFAULT 0.0"),
+    ("runs", "workflow_path", "TEXT"),
+    ("runs", "skipped_nodes", "INTEGER DEFAULT 0"),
+    ("runs", "workflow_hash", "TEXT"),
+    ("runs", "resumed_from", "TEXT"),
+    ("runs", "git_sha", "TEXT"),                       # #72
+    ("runs", "git_dirty", "INTEGER DEFAULT 0"),        # #72
+    ("runs", "observed", "INTEGER DEFAULT 0"),         # #73
+    ("execution_records", "trace_events", "TEXT"),
+    ("execution_records", "requested_model", "TEXT"),  # #66
+    ("execution_records", "actual_model", "TEXT"),     # #66
+    ("cost_records", "unit", "TEXT DEFAULT 'tokens'"),       # #79
+    ("cost_records", "quantity", "REAL"),                    # #79
+    ("cost_records", "unit_price", "REAL"),                  # #79
+    ("cost_records", "provenance", "TEXT DEFAULT 'litellm'"),  # #79
+    ("cao_sessions", "session_name", "TEXT"),
+    ("runs", "eval_suite_id", "TEXT"),
+    ("runs", "eval_case_id", "TEXT"),
+    ("runs", "source", "TEXT"),
+]
+
 
 class SqliteExecutionStore:
     """SQLite-backed execution store."""
@@ -158,106 +182,7 @@ class SqliteExecutionStore:
             CREATE INDEX IF NOT EXISTS idx_eval_results_suite
                 ON eval_results (suite_name);
         """)
-        # Migration: add total_cost column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN total_cost REAL DEFAULT 0.0")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add workflow_path column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN workflow_path TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add skipped_nodes column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN skipped_nodes INTEGER DEFAULT 0")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add workflow_hash column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN workflow_hash TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add resumed_from column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN resumed_from TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add git provenance columns to existing runs table (#72)
-        for _col, _decl in (("git_sha", "TEXT"), ("git_dirty", "INTEGER DEFAULT 0")):
-            try:
-                await self._db.execute(f"ALTER TABLE runs ADD COLUMN {_col} {_decl}")
-                await self._db.commit()
-            except Exception as exc:
-                logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add observed column to existing runs table (#73)
-        try:
-            await self._db.execute(
-                "ALTER TABLE runs ADD COLUMN observed INTEGER DEFAULT 0"
-            )
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add trace_events column to existing execution_records table
-        try:
-            await self._db.execute(
-                "ALTER TABLE execution_records ADD COLUMN trace_events TEXT"
-            )
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add requested_model / actual_model (fallback chains, #66)
-        for _col in ("requested_model", "actual_model"):
-            try:
-                await self._db.execute(
-                    f"ALTER TABLE execution_records ADD COLUMN {_col} TEXT"
-                )
-                await self._db.commit()
-            except Exception as exc:
-                logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: generalized cost columns (issue #79)
-        for _col, _decl in (
-            ("unit", "TEXT DEFAULT 'tokens'"), ("quantity", "REAL"),
-            ("unit_price", "REAL"), ("provenance", "TEXT DEFAULT 'litellm'"),
-        ):
-            try:
-                await self._db.execute(
-                    f"ALTER TABLE cost_records ADD COLUMN {_col} {_decl}"
-                )
-                await self._db.commit()
-            except Exception as exc:
-                logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add session_name column to existing cao_sessions table
-        try:
-            await self._db.execute(
-                "ALTER TABLE cao_sessions ADD COLUMN session_name TEXT"
-            )
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add eval_suite_id column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN eval_suite_id TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add eval_case_id column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN eval_case_id TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add source column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN source TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
+        await self._apply_migrations()
         await self._db.commit()
 
         # Must be set before the orphan check below: mark_cao_sessions_orphaned
@@ -280,6 +205,31 @@ class SqliteExecutionStore:
                 )
         except Exception as exc:
             logger.debug("CAO session orphan check failed: %s", exc)
+
+    async def _apply_migrations(self) -> None:
+        """Bring an older database up to the current schema.
+
+        ``PRAGMA user_version`` records how many entries of :data:`MIGRATIONS`
+        have been applied; only newer ones run. Each adds a column only if it
+        is missing (databases from before versioning already have some), and
+        any other error propagates instead of being logged at debug level and
+        leaving a half-migrated schema behind.
+        """
+        assert self._db is not None
+        cursor = await self._db.execute("PRAGMA user_version")
+        row = await cursor.fetchone()
+        version = row[0] if row else 0
+        for index in range(version, len(MIGRATIONS)):
+            table, column, decl = MIGRATIONS[index]
+            cursor = await self._db.execute(f"PRAGMA table_info({table})")
+            existing = {r[1] for r in await cursor.fetchall()}
+            if not existing:
+                raise RuntimeError(f"migration {index + 1}: table {table!r} does not exist")
+            if column not in existing:
+                await self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            # PRAGMA can't take bound parameters; index is a trusted int.
+            await self._db.execute(f"PRAGMA user_version = {index + 1}")
+            await self._db.commit()
 
     async def close(self) -> None:
         if self._db:
