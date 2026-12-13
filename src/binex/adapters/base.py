@@ -20,7 +20,15 @@ BUILTIN_AGENT_PREFIXES: frozenset[str] = frozenset(
 
 
 class AgentAdapter(Protocol):
-    """Protocol for agent execution backends."""
+    """Protocol for agent execution backends.
+
+    Optional capabilities are declared with class attributes (absent = False):
+
+    * ``supports_streaming`` — ``execute`` accepts ``stream=`` and
+      ``stream_callback=`` keyword arguments;
+    * ``supports_progress`` — ``execute`` accepts a ``progress=``
+      :class:`~binex.runtime.progress.ProgressReporter`.
+    """
 
     async def execute(
         self,

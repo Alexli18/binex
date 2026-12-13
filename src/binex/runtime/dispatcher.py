@@ -56,20 +56,22 @@ class Dispatcher:
         stream_callback: Callable[[str], None] | None,
         progress: ProgressReporter | None = None,
     ) -> ExecutionResult | list[Artifact]:
-        """Call adapter.execute, forwarding stream/progress to adapters that accept them."""
-        from binex.adapters.llm import LLMAdapter
-        from binex.adapters.local import LocalPythonAdapter
-
-        if stream and isinstance(adapter, LLMAdapter):
-            return await adapter.execute(
+        """Call adapter.execute, forwarding stream/progress to adapters that declare
+        the capability (see :class:`~binex.adapters.base.AgentAdapter`)."""
+        # The protocol's execute() takes no extras; capable adapters accept them.
+        # `is True`, not truthiness: a mock or proxy answers any getattr().
+        execute: Any = adapter.execute
+        result: ExecutionResult | list[Artifact]
+        if stream and getattr(adapter, "supports_streaming", False) is True:
+            result = await execute(
                 task, input_artifacts, trace_id,
                 stream=stream, stream_callback=stream_callback,
             )
-        if progress is not None and isinstance(adapter, LocalPythonAdapter):
-            return await adapter.execute(
-                task, input_artifacts, trace_id, progress=progress,
-            )
-        return await adapter.execute(task, input_artifacts, trace_id)
+        elif progress is not None and getattr(adapter, "supports_progress", False) is True:
+            result = await execute(task, input_artifacts, trace_id, progress=progress)
+        else:
+            result = await adapter.execute(task, input_artifacts, trace_id)
+        return result
 
     async def dispatch(
         self,

@@ -67,3 +67,13 @@ async def test_malformed_tool_arguments_are_reported_to_the_model():
     tool_reply = next(m for m in messages if m.get("role") == "tool")
     assert "invalid" in tool_reply["content"].lower()
     assert "add" in tool_reply["content"]
+
+
+@pytest.mark.asyncio
+async def test_retry_warnings_never_touch_stdout(capsys):
+    # stdout is the JSON-RPC channel under `binex mcp serve`.
+    call = AsyncMock(side_effect=[_HTTPError(429), SimpleNamespace(ok=True)])
+    with patch.object(llm_mod.litellm, "acompletion", call), \
+         patch.object(llm_mod, "RETRY_BACKOFF", 0):
+        await LLMAdapter._completion_with_retry(model="m", messages=[])
+    assert capsys.readouterr().out == ""

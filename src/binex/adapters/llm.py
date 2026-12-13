@@ -9,7 +9,6 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-import click
 import litellm
 
 from binex.models.agent import AgentHealth
@@ -78,6 +77,8 @@ def _is_transient(exc: Exception) -> bool:
 
 class LLMAdapter:
     """Adapter for direct LLM calls without an agent server."""
+
+    supports_streaming = True
 
     def __init__(
         self,
@@ -556,7 +557,6 @@ class LLMAdapter:
                     if reason == "auth_error":
                         warn += " — WARNING: auth failure, trying a different provider"
                     logger.warning(warn)
-                    click.echo(click.style(f"  ⚠ {warn}", fg="yellow"))
                     last_exc = exc
                     continue
                 raise
@@ -579,7 +579,6 @@ class LLMAdapter:
                     f"{exc}. Retrying in {wait}s..."
                 )
                 logger.warning(msg)
-                click.echo(click.style(f"  ⚠ {msg}", fg="yellow"))
                 await asyncio.sleep(wait)
         # unreachable, but satisfies type checker
         raise RuntimeError("Retry loop exited unexpectedly")
