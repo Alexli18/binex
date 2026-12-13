@@ -13,6 +13,7 @@ it is FastMCP's code, exercised only by a real MCP client end-to-end.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -32,6 +33,11 @@ EXPECTED_TOOLS = {
     "eval_run",
     "get_artifact",
 }
+
+
+def _payload(result) -> dict:
+    """The JSON body of a CallToolResult returned by a server wrapper."""
+    return json.loads(result.content[0].text)
 
 
 class _ClosableExecStore(InMemoryExecutionStore):
@@ -80,7 +86,8 @@ async def test_each_wrapper_delegates_to_its_handler_and_closes(tool_name, args)
     ):
         result = await getattr(server, tool_name)(*args)
 
-    assert result == sentinel
+    assert _payload(result) == sentinel
+    assert result.isError is False
     assert handler.await_count == 1
     # stores are always the first two positional args of the tools.py handler
     assert handler.await_args.args[:2] == (exec_store, art_store)
@@ -95,7 +102,8 @@ async def test_wrapper_delegates_to_handler_and_closes_store():
     with patch.object(server, "_get_stores", return_value=(exec_store, art_store)):
         result = await server.get_run_status("nonexistent-run")
 
-    assert result["code"] == "not_found"
+    assert _payload(result)["code"] == "not_found"
+    assert result.isError is True
     assert exec_store.close_calls == 1
 
 
@@ -126,4 +134,5 @@ async def test_wrapper_swallows_close_failure():
         result = await server.get_run_status("nonexistent-run")
 
     # A failing close() must not mask the handler's result
-    assert result["code"] == "not_found"
+    assert _payload(result)["code"] == "not_found"
+    assert result.isError is True

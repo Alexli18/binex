@@ -6,7 +6,13 @@ wires them up.
 
 All handlers return JSON-serialisable dicts.  On error they return::
 
-    {"error": "<human message>", "code": "<not_found|invalid_input|unsupported|execution_error>"}
+    {"error": "<human message>", "code": "<code>"}
+
+where ``code`` is one of ``not_found``, ``invalid_input``, ``unsupported``,
+``workflow_drift`` or ``execution_error``.
+
+The server (``server.py``) returns such payloads with ``isError`` set at the
+MCP protocol level.
 
 Artifact content anywhere in a response is truncated to 4 000 characters with
 a pointer to ``get_artifact`` for full content.
