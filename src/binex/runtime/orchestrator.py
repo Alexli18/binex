@@ -819,7 +819,7 @@ class Orchestrator:
 
         if succeeded:
             scheduler.mark_completed(node_id)
-            status = task.status.__class__("completed")
+            status = TaskStatus.COMPLETED
             # Evaluate back-edge after successful completion
             await evaluate_back_edge(
                 spec, scheduler, dag, node_id,
@@ -829,7 +829,7 @@ class Orchestrator:
             )
         else:
             scheduler.mark_failed(node_id)
-            status = task.status.__class__("failed")
+            status = TaskStatus.FAILED
             # Dynamic fan-out (#77): a failed worker under on_item_failure=continue
             # must not block its aggregator — record the failure and let it proceed.
             group = self._worker_group.get(node_id)
