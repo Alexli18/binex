@@ -60,6 +60,7 @@ class Orchestrator:
         self.execution_store = execution_store
         self.dispatcher = Dispatcher(event_callback=self._emit_event)
         self._pending_feedback: dict[str, list[Artifact]] = {}
+        self._active_run = False
         # Dynamic fan-out (#77): per-run foreach bookkeeping.
         self._foreach_groups: dict[str, Any] = {}  # aggregator_id -> ForeachGroup
         self._worker_group: dict[str, Any] = {}     # worker_id -> ForeachGroup
@@ -96,12 +97,26 @@ class Orchestrator:
         if isinstance(workflow, dict):
             spec = WorkflowSpec(**workflow)
         else:
-            spec = workflow
+            # Dynamic fan-out adds worker/aggregator nodes to the spec during the
+            # run; work on a copy so the caller's spec (UI, re-runs) stays intact.
+            spec = workflow.model_copy(deep=True)
 
-        tracer = get_tracer()
-        with tracer.start_as_current_span("binex.run") as span:
-            span.set_attribute("workflow.name", spec.name)
-            return await self._run_workflow_inner(spec, span, run_id=run_id)
+        # Per-run bookkeeping (foreach groups, workspace, pending feedback) lives
+        # on the instance, so one Orchestrator runs one workflow at a time.
+        # Fail loudly instead of letting two runs corrupt each other's state.
+        if self._active_run:
+            raise RuntimeError(
+                "Orchestrator is already running a workflow; "
+                "create one Orchestrator per concurrent run",
+            )
+        self._active_run = True
+        try:
+            tracer = get_tracer()
+            with tracer.start_as_current_span("binex.run") as span:
+                span.set_attribute("workflow.name", spec.name)
+                return await self._run_workflow_inner(spec, span, run_id=run_id)
+        finally:
+            self._active_run = False
 
     async def _run_workflow_inner(
         self,
@@ -115,6 +130,7 @@ class Orchestrator:
         self._foreach_groups = {}
         self._worker_group = {}
         self._tolerated_failures = set()
+        self._pending_feedback = {}
         run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
 

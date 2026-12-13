@@ -149,3 +149,32 @@ async def test_foreach_downstream_consumes_aggregate() -> None:
     records = await orch.execution_store.list_records(summary.run_id)
     # The sink ran (its dependency was rewired from 'work' to the aggregator).
     assert any(r.task_id == "sink" and r.status.value == "completed" for r in records)
+
+
+@pytest.mark.asyncio
+async def test_foreach_does_not_mutate_callers_spec_and_reruns_identically() -> None:
+    from binex.models.workflow import WorkflowSpec
+
+    spec = WorkflowSpec(**_wf())
+    before = set(spec.nodes)
+    orch = _orch([{"id": "a"}, {"id": "b"}])
+
+    first = await orch.run_workflow(spec)
+    assert set(spec.nodes) == before, "run_workflow must not inject worker nodes"
+
+    second = await orch.run_workflow(spec)
+    assert first.status == second.status == "completed"
+    assert first.completed_nodes == second.completed_nodes
+
+
+@pytest.mark.asyncio
+async def test_concurrent_runs_on_one_orchestrator_are_rejected() -> None:
+    import asyncio
+
+    orch = _orch([{"id": "a"}])
+    results = await asyncio.gather(
+        orch.run_workflow(_wf()), orch.run_workflow(_wf()), return_exceptions=True,
+    )
+    errors = [r for r in results if isinstance(r, Exception)]
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
+    assert "already running" in str(errors[0])
