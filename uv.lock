@@ -585,7 +585,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.0" },
     { name = "langchain-core", marker = "extra == 'langchain'", specifier = ">=0.2" },
     { name = "litellm" },
-    { name = "mcp", specifier = ">=1.0,<2" },
+    { name = "mcp", specifier = ">=1.19,<2" },
     { name = "mkdocs-glightbox", marker = "extra == 'dev'" },
     { name = "mkdocs-material", marker = "extra == 'dev'" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.4.1" },
