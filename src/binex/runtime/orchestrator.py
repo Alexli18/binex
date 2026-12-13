@@ -7,7 +7,7 @@ import contextlib
 import logging
 import os
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -55,10 +55,16 @@ class Orchestrator:
         interactive: bool = True,
         cache: bool = False,
         offline: bool = False,
+        dispatcher: Dispatcher | None = None,
     ) -> None:
         self.artifact_store = artifact_store
         self.execution_store = execution_store
-        self.dispatcher = Dispatcher(event_callback=self._emit_event)
+        # Replay/resume hand in the dispatcher their caller registered adapters on.
+        if dispatcher is None:
+            dispatcher = Dispatcher(event_callback=self._emit_event)
+        elif dispatcher.event_callback is None:
+            dispatcher.event_callback = self._emit_event
+        self.dispatcher = dispatcher
         self._pending_feedback: dict[str, list[Artifact]] = {}
         self._active_run = False
         # Dynamic fan-out (#77): per-run foreach bookkeeping.
@@ -93,7 +99,17 @@ class Orchestrator:
         *,
         user_vars: dict[str, str] | None = None,
         run_id: str | None = None,
+        seeded: Mapping[str, list[Artifact]] | None = None,
+        prior_cost: float = 0.0,
     ) -> RunSummary:
+        """Run *workflow* to completion.
+
+        ``seeded`` marks nodes as already done with the given output artifacts
+        (replay and resume reuse an earlier run's results this way, so every
+        other node goes through exactly the same engine as a fresh run).
+        ``prior_cost`` is spend already attributed to this run's lineage; it
+        counts toward the workflow budget and the reported total.
+        """
         if isinstance(workflow, dict):
             spec = WorkflowSpec(**workflow)
         else:
@@ -114,7 +130,10 @@ class Orchestrator:
             tracer = get_tracer()
             with tracer.start_as_current_span("binex.run") as span:
                 span.set_attribute("workflow.name", spec.name)
-                return await self._run_workflow_inner(spec, span, run_id=run_id)
+                return await self._run_workflow_inner(
+                    spec, span, run_id=run_id,
+                    seeded=seeded or {}, prior_cost=prior_cost,
+                )
         finally:
             self._active_run = False
 
@@ -124,6 +143,8 @@ class Orchestrator:
         span: Any,
         *,
         run_id: str | None = None,
+        seeded: Mapping[str, list[Artifact]],
+        prior_cost: float,
     ) -> RunSummary:
         dag = DAG.from_workflow(spec)
         scheduler = Scheduler(dag)
@@ -186,7 +207,10 @@ class Orchestrator:
         # node_id -> list of output artifacts
         node_artifacts: dict[str, list[Artifact]] = {}
         node_artifacts_history: dict[str, list[list[Artifact]]] = {}
-        accumulated_cost = 0.0
+        for node_id, artifacts in seeded.items():
+            node_artifacts[node_id] = list(artifacts)
+            scheduler.mark_completed(node_id)
+        accumulated_cost = prior_cost
         budget_exceeded = False
         budget_warned = False
 
@@ -249,7 +273,7 @@ class Orchestrator:
 
             # Update accumulated cost from store
             cost_summary = await self.execution_store.get_run_cost_summary(run_id)
-            accumulated_cost = cost_summary.total_cost
+            accumulated_cost = prior_cost + cost_summary.total_cost
 
         summary.completed_at = datetime.now(UTC)
         summary.completed_nodes = len(scheduler.completed)

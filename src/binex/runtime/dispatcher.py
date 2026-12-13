@@ -36,7 +36,7 @@ class Dispatcher:
         event_callback: Callable[[dict[str, Any]], Any] | None = None,
     ) -> None:
         self._adapters: dict[str, AgentAdapter] = {}
-        self._event_callback = event_callback
+        self.event_callback = event_callback
 
     def register_adapter(self, agent_key: str, adapter: AgentAdapter) -> None:
         self._adapters[agent_key] = adapter
@@ -183,9 +183,9 @@ class Dispatcher:
     def _make_progress_reporter(self, task: TaskNode) -> ProgressReporter:
         """A reporter that forwards node progress to the runtime event stream."""
         def _on_progress(fraction: float, message: str) -> None:
-            if self._event_callback is None:
+            if self.event_callback is None:
                 return
-            result = self._event_callback({
+            result = self.event_callback({
                 "type": "node:progress",
                 "run_id": task.run_id,
                 "node_id": task.node_id,
