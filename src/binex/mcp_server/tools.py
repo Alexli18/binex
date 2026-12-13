@@ -222,17 +222,18 @@ async def run_workflow(
         interactive=False,
     )
 
-    dispatcher = orchestrator._dispatcher  # noqa: SLF001
     register_workflow_adapters(
-        dispatcher,
+        orchestrator.dispatcher,
         spec,
         plugin_registry=plugin_registry,
     )
-    # Override human:// scheme with scripted adapter
-    dispatcher.register("human", scripted)
+    # An MCP client can't answer prompts: script every human:// node.
+    for node in spec.nodes.values():
+        if node.agent.startswith("human://"):
+            orchestrator.dispatcher.register_adapter(node.agent, scripted)
 
     try:
-        summary = await orchestrator.run(spec)
+        summary = await orchestrator.run_workflow(spec)
     except Exception as exc:
         return {"error": str(exc), "code": "execution_error"}
 
@@ -332,7 +333,7 @@ async def diagnose_run(
         from binex.trace.diagnose import diagnose_run as _diagnose
         from binex.trace.diagnose import report_to_dict
 
-        report = await _diagnose(run_id, exec_store, art_store)
+        report = await _diagnose(exec_store, art_store, run_id)
         result = report_to_dict(report)
         # Truncate any long string values in the report
         _truncate_dict_strings(result)
@@ -356,7 +357,7 @@ async def diff_runs(
     try:
         from binex.trace.diff import diff_runs as _diff
 
-        report = await _diff(run_id_a, run_id_b, exec_store, art_store)
+        report = await _diff(exec_store, art_store, run_id_a, run_id_b)
         result = _diff_report_to_dict(report)
         _truncate_dict_strings(result)
         return result

@@ -394,19 +394,6 @@ class TestDiagnoseRun:
         result = await mcp_tools.diagnose_run(exec_store, art_store, run_id="ghost-run")
         assert result["code"] == "not_found"
 
-    @pytest.mark.asyncio
-    async def test_existing_run_calls_diagnose(self):
-        exec_store, art_store = await _populated_stores("run-diag")
-
-        # Just verify no crash on a valid run — full diagnose may depend on internals
-        try:
-            result = await mcp_tools.diagnose_run(exec_store, art_store, run_id="run-diag")
-            # Either a dict result or an error dict
-            assert isinstance(result, dict)
-        except Exception:
-            pass  # acceptable — depends on trace internals being available
-
-
 # ---------------------------------------------------------------------------
 # diff_runs
 # ---------------------------------------------------------------------------
@@ -649,3 +636,54 @@ class TestRunWorkflow:
         ):
             result = await mcp_tools.run_workflow(exec_store, art_store, path=str(workflow_file))
         assert result["code"] in ("invalid_input", "execution_error")
+
+
+# ---------------------------------------------------------------------------
+# Happy paths that used to be broken (found by mypy): wrong argument order in
+# diagnose_run / diff_runs, nonexistent Orchestrator attributes in run_workflow.
+# ---------------------------------------------------------------------------
+
+class TestHappyPaths:
+    @pytest.mark.asyncio
+    async def test_diagnose_run_returns_a_report_not_an_error(self):
+        exec_store, art_store = await _populated_stores("run-diag")
+        result = await mcp_tools.diagnose_run(exec_store, art_store, run_id="run-diag")
+        assert "error" not in result, result
+        assert result.get("run_id") == "run-diag"
+
+    @pytest.mark.asyncio
+    async def test_diff_runs_returns_a_diff_not_an_error(self):
+        exec_store, art_store = await _populated_stores("run-a")
+        other_exec, other_art = await _populated_stores("run-b")
+        await exec_store.create_run(await other_exec.get_run("run-b"))
+        for rec in await other_exec.list_records("run-b"):
+            await exec_store.record(rec)
+        for art in await other_art.list_by_run("run-b"):
+            await art_store.store(art)
+
+        result = await mcp_tools.diff_runs(
+            exec_store, art_store, run_id_a="run-a", run_id_b="run-b",
+        )
+        assert "error" not in result, result
+        assert "steps" in result and "summary" in result
+
+    @pytest.mark.asyncio
+    async def test_run_workflow_executes_and_scripts_human_nodes(self, tmp_path):
+        wf = tmp_path / "wf.yaml"
+        wf.write_text(
+            "name: mcp-run\n"
+            "nodes:\n"
+            "  ask:\n    agent: human://input\n    outputs: [answer]\n"
+            "  echo:\n    agent: local://echo\n    outputs: [result]\n"
+            "    depends_on: [ask]\n"
+        )
+        exec_store, art_store = InMemoryExecutionStore(), InMemoryArtifactStore()
+        with patch(
+            "binex.workflow_spec.discovery.resolve_workflow_path", return_value=wf,
+        ):
+            result = await mcp_tools.run_workflow(
+                exec_store, art_store, path=str(wf), inputs={"ask": "yes"},
+            )
+        assert "error" not in result, result
+        assert result["status"] == "completed"
+        assert result["completed_nodes"] == 2
