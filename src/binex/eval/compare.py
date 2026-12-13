@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from binex.eval.models import EvalCase, EvalCaseResult, EvalThresholds
+from binex.eval.models import (
+    EvalCase,
+    EvalCaseResult,
+    EvalThresholds,
+    threshold_violations,
+)
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
 from binex.trace.diff import diff_runs
@@ -45,39 +50,24 @@ async def compare_case(
 
     summary = diff.get("summary", {})
     similarity = summary.get("content_similarity")
-    cost_delta_raw = summary.get("cost_delta")
-    latency_delta_ms_raw = summary.get("latency_delta_ms")
+    # Deltas stay signed (current minus baseline): a cheaper or faster run is an
+    # improvement, not a regression, and must not trip a max_* threshold.
+    cost_delta = summary.get("cost_delta")
+    latency_raw = summary.get("latency_delta_ms")
+    latency_delta_ms = int(latency_raw) if latency_raw is not None else None
 
-    cost_delta = abs(cost_delta_raw) if cost_delta_raw is not None else None
-    latency_delta_ms = (
-        int(abs(latency_delta_ms_raw)) if latency_delta_ms_raw is not None else None
-    )
-
-    # Also compute cost delta from run total_cost fields for robustness
+    # Run-level totals are authoritative for cost (per-step costs can be absent)
     run_obj = await exec_store.get_run(run_id)
     baseline_obj = await exec_store.get_run(baseline_run_id)
     if run_obj is not None and baseline_obj is not None:
-        cost_delta = abs(run_obj.total_cost - baseline_obj.total_cost)
+        cost_delta = run_obj.total_cost - baseline_obj.total_cost
 
-    violated: list[str] = []
-
-    if thresholds.min_similarity is not None and similarity is not None:
-        if similarity < thresholds.min_similarity:
-            violated.append(
-                f"min_similarity: {similarity:.4f} < {thresholds.min_similarity}"
-            )
-
-    if thresholds.max_cost_delta is not None and cost_delta is not None:
-        if cost_delta > thresholds.max_cost_delta:
-            violated.append(
-                f"max_cost_delta: {cost_delta:.6f} > {thresholds.max_cost_delta}"
-            )
-
-    if thresholds.max_latency_delta_ms is not None and latency_delta_ms is not None:
-        if latency_delta_ms > thresholds.max_latency_delta_ms:
-            violated.append(
-                f"max_latency_delta_ms: {latency_delta_ms} > {thresholds.max_latency_delta_ms}"
-            )
+    violated = threshold_violations(
+        thresholds,
+        similarity=similarity,
+        cost_delta=cost_delta,
+        latency_delta_ms=latency_delta_ms,
+    )
 
     verdict = "fail" if violated else "pass"
 

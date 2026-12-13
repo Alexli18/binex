@@ -9,11 +9,17 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class EvalThresholds(BaseModel):
-    """Comparison thresholds — None means the threshold is not enforced."""
+    """Comparison thresholds — None means the threshold is not enforced.
+
+    Shared by both eval entry points (``binex eval run`` suites and
+    ``binex eval golden``). Cost and latency limits apply to the *signed*
+    delta (current minus baseline): only a regression can exceed them, so a
+    cheaper or faster run never fails a cost or latency gate.
+    """
 
     min_similarity: float | None = None
     max_cost_delta: float | None = None
-    max_latency_delta_ms: int | None = None
+    max_latency_delta_ms: float | None = None
 
     @field_validator("min_similarity")
     @classmethod
@@ -31,10 +37,38 @@ class EvalThresholds(BaseModel):
 
     @field_validator("max_latency_delta_ms")
     @classmethod
-    def _check_latency(cls, v: int | None) -> int | None:
+    def _check_latency(cls, v: float | None) -> float | None:
         if v is not None and v < 0:
             raise ValueError("max_latency_delta_ms must be >= 0")
         return v
+
+
+def threshold_violations(
+    thresholds: EvalThresholds,
+    *,
+    similarity: float | None,
+    cost_delta: float | None,
+    latency_delta_ms: float | None,
+) -> list[str]:
+    """Describe every threshold the comparison exceeds (empty = within tolerance).
+
+    Deltas are signed (current minus baseline). Improvements are negative and
+    never violate a ``max_*`` limit.
+    """
+    out: list[str] = []
+    if thresholds.min_similarity is not None and similarity is not None:
+        if similarity < thresholds.min_similarity:
+            out.append(f"min_similarity: {similarity:.4f} < {thresholds.min_similarity}")
+    if thresholds.max_cost_delta is not None and cost_delta is not None:
+        if cost_delta > thresholds.max_cost_delta:
+            out.append(f"max_cost_delta: {cost_delta:+.6f} > {thresholds.max_cost_delta}")
+    if thresholds.max_latency_delta_ms is not None and latency_delta_ms is not None:
+        if latency_delta_ms > thresholds.max_latency_delta_ms:
+            out.append(
+                f"max_latency_delta_ms: {latency_delta_ms:+.0f} > "
+                f"{thresholds.max_latency_delta_ms:g}"
+            )
+    return out
 
 
 class EvalAssert(BaseModel):
@@ -142,8 +176,9 @@ class EvalCaseResult(BaseModel):
     run_id: str | None = None
     baseline_run_id: str | None = None
     similarity: float | None = None
-    cost_delta: float | None = None
-    latency_delta_ms: int | None = None
+    cost: float | None = None  # actual cost of this case's run
+    cost_delta: float | None = None  # signed: current minus baseline (negative = cheaper)
+    latency_delta_ms: int | None = None  # signed: current minus baseline (negative = faster)
     violated_thresholds: list[str] = Field(default_factory=list)
     assert_results: list[AssertResult] = Field(default_factory=list)
     error: str | None = None
@@ -159,12 +194,13 @@ class EvalResult(BaseModel):
     passed: int
     failed: int
     no_baseline: int
-    total_cost: float
+    total_cost: float  # sum of the actual cost of every case run
     cases: list[EvalCaseResult]
 
 
 __all__ = [
     "EvalThresholds",
+    "threshold_violations",
     "EvalAssert",
     "EvalCase",
     "EvalSuite",

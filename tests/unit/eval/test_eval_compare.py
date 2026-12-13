@@ -194,3 +194,46 @@ async def test_violated_threshold_message_format():
     msg = result.violated_thresholds[0]
     assert "min_similarity" in msg
     assert "<" in msg
+
+
+# ---------------------------------------------------------------------------
+# Regression: deltas keep their sign — only a regression violates a threshold
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_cheaper_than_baseline_does_not_violate_cost_threshold():
+    es, ats = InMemoryExecutionStore(), InMemoryArtifactStore()
+    await _populate(es, ats, "baseline_run", "hello", cost=1.00)
+    await _populate(es, ats, "current_run", "hello", cost=0.10)
+    result = await compare_case(
+        EvalCase(id="c1"), "current_run", "baseline_run",
+        EvalThresholds(max_cost_delta=0.05), es, ats,
+    )
+    assert result.verdict == "pass"
+    assert result.cost_delta == pytest.approx(-0.90)
+
+
+@pytest.mark.asyncio
+async def test_faster_than_baseline_does_not_violate_latency_threshold():
+    es, ats = InMemoryExecutionStore(), InMemoryArtifactStore()
+    await _populate(es, ats, "baseline_run", "hello", latency_ms=60100)
+    await _populate(es, ats, "current_run", "hello", latency_ms=100)
+    result = await compare_case(
+        EvalCase(id="c1"), "current_run", "baseline_run",
+        EvalThresholds(max_latency_delta_ms=1000), es, ats,
+    )
+    assert result.verdict == "pass"
+    assert result.latency_delta_ms == -60000
+
+
+@pytest.mark.asyncio
+async def test_more_expensive_than_baseline_still_violates():
+    es, ats = InMemoryExecutionStore(), InMemoryArtifactStore()
+    await _populate(es, ats, "baseline_run", "hello", cost=0.10)
+    await _populate(es, ats, "current_run", "hello", cost=1.00)
+    result = await compare_case(
+        EvalCase(id="c1"), "current_run", "baseline_run",
+        EvalThresholds(max_cost_delta=0.05), es, ats,
+    )
+    assert result.verdict == "fail"
+    assert result.cost_delta == pytest.approx(0.90)
