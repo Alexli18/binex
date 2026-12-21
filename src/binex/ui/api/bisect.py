@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter
@@ -72,6 +73,8 @@ def _estimate_payload(pairs: list[tuple[str, str, str]], model: str) -> dict[str
         # None when the model has no published pricing — render as "unknown".
         "cost": est.cost,
         "model": model,
+        # Completion budgeted for a reasoning model (#158).
+        "reasoning": est.reasoning,
         "nodes": [node_id for node_id, _a, _b in pairs],
     }
 
@@ -96,7 +99,8 @@ async def estimate_semantic(body: EstimateRequest) -> JSONResponse:
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         model = resolve_judge_model(body.semantic_model)
-        return JSONResponse(_estimate_payload(pairs, model))
+        # Pricing may fetch the OpenRouter catalog (#159): keep it off the loop.
+        return JSONResponse(await asyncio.to_thread(_estimate_payload, pairs, model))
     finally:
         await exec_store.close()
 

@@ -96,6 +96,22 @@ The recorded cost is always the actual one, not the estimate. If the judge
 model has no known price (a custom model behind a proxy), the call cannot be
 checked in advance. It is made, and a warning is logged.
 
+**Where prices come from.** Prices come from litellm's price map first. For
+`openrouter/*` models it does not cover (most of them), Binex falls back to
+OpenRouter's public model list, `GET https://openrouter.ai/api/v1/models`. The
+request sends no key and no data of yours. The list is fetched on first use and
+cached for 24 hours in `.binex/cache/openrouter-models.json`. If the fetch
+fails, a stale copy is still used. Set `BINEX_PRICING_OFFLINE=1` to disable
+the request; a cached copy is still used. Free OpenRouter models are priced at
+$0, not reported as unknown.
+
+**Reasoning models.** A judge call is estimated at about 80 completion tokens,
+which is a verdict line. A reasoning model can spend thousands of tokens before
+answering: a live call used about 3,500. When litellm or OpenRouter's list
+marks the model as reasoning, the estimate budgets 4,096 completion tokens
+instead, and `--semantic` / `eval calibrate` show "(reasoning model)" next to
+the model. The call itself is not capped, so reasoning is never cut off.
+
 Judge spend is recorded under `<node>::judge` with source `judge`. It is in the
 run's total, but **not** in the node's own cost: a node's `cost_max` assertion
 and per-node budget measure the node, whether or not a judge checks it.

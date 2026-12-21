@@ -148,3 +148,19 @@ def sample_research_workflow_dict() -> dict:
             "retry_policy": {"max_retries": 1, "backoff": "exponential"},
         },
     }
+
+
+@pytest.fixture(autouse=True)
+def _no_network_model_catalog(tmp_path_factory, monkeypatch):
+    """Tests never fetch the OpenRouter model catalog (#159) or read a
+    developer's cached copy: pricing runs offline against an empty cache."""
+    import binex.model_catalog as catalog
+
+    monkeypatch.setenv("BINEX_PRICING_OFFLINE", "1")
+    monkeypatch.setattr(
+        catalog, "cache_path",
+        lambda: tmp_path_factory.mktemp("catalog") / "openrouter-models.json",
+    )
+    catalog.clear_memo()
+    yield
+    catalog.clear_memo()

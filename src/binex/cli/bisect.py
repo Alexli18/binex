@@ -153,9 +153,10 @@ async def _resolve_semantic_judge(
 
     est = estimate_cost(pairs, resolved)
     cost_str = f"~${est.cost:.4f}" if est.cost is not None else "unknown (unpriced model)"
+    reasoning = " (reasoning model)" if est.reasoning else ""
     # Always shown (on stderr) — Binex spending tokens is never silent.
     click.echo(
-        f"Semantic bisect: up to {est.calls} judge call(s) on '{resolved}', "
+        f"Semantic bisect: up to {est.calls} judge call(s) on '{resolved}'{reasoning}, "
         f"~{est.total_tokens} tokens, estimated cost {cost_str}. "
         f"The walk stops at the first meaningful divergence, so it may use fewer.",
         err=True,

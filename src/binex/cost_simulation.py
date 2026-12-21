@@ -41,7 +41,10 @@ def price_tokens(model: str, prompt_tokens: int, completion_tokens: int) -> floa
         )
         return float(prompt_cost + completion_cost)
     except Exception:
-        return None
+        # Not in litellm's map: OpenRouter publishes prices for its models (#159).
+        from binex.model_catalog import catalog_price
+
+        return catalog_price(model, prompt_tokens, completion_tokens)
 
 
 @dataclass(frozen=True)

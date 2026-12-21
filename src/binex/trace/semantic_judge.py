@@ -61,6 +61,7 @@ class CostEstimate:
     prompt_tokens: int
     completion_tokens: int
     cost: float | None  # None when the model is unpriced
+    reasoning: bool = False  # completion budgeted for a reasoning model (#158)
 
     @property
     def total_tokens(self) -> int:
@@ -77,13 +78,17 @@ def estimate_cost(
     for _node, a, b in pairs:
         prompt = _SYSTEM + _build_user_prompt(a, b, max_chars)
         prompt_tokens += count_tokens(model, prompt)
-    completion_tokens = len(pairs) * _COMPLETION_TOKENS_PER_CALL
+    from binex.model_catalog import expected_completion_tokens, is_reasoning_model
+
+    per_call = expected_completion_tokens(model, _COMPLETION_TOKENS_PER_CALL)
+    completion_tokens = len(pairs) * per_call
     cost = price_tokens(model, prompt_tokens, completion_tokens)
     return CostEstimate(
         calls=len(pairs),
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         cost=cost,
+        reasoning=is_reasoning_model(model),
     )
 
 
