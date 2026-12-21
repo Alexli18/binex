@@ -233,7 +233,7 @@ export default function Sidebar() {
           fontSize: 9,
           color: "#4a4a52",
         }}>
-          v0.8.1 · MIT
+          v0.9.0 · MIT
         </div>
       )}
     </aside>

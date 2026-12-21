@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.9.0
+
+*2026-12-22 — LLM judges you can trust and pay for honestly, an eval toolkit for reliability (repeated trials, confidence intervals, judge calibration, tool-call and environment asserts), and the fixes from the 2026-12 engineering audit. Read the upgrade notes: several checks got stricter.*
 
 ### Upgrade notes
 
@@ -53,12 +55,20 @@
 
 - **`binex eval golden --baseline SUITE:CASE`** — a blessed eval baseline can be used as the golden run directly instead of looking up and pasting its run id; an unblessed case exits 2 naming the `bless` command that fixes it. `--json` is accepted on `golden` too (`--json-output` stays as an alias). (#138)
 
-### Features
-
 - **LLM-judge spend is recorded and budgeted** — judge calls were discarded after reading the verdict, so their spend appeared nowhere. Node-assertion and eval-suite judges now record each call as a cost of the run (source `judge`, task id `<node>::judge`): it is included in `total_cost` and the workflow `budget`, reported separately as `judge_cost` (`binex cost show`, `--json`, the run costs API, RunDetail, eval results), and excluded from the node's own cost, so `cost_max` still measures the node. Under a budget each judge call is checked before it is made, and concurrent judges reserve under a lock. With `policy: stop`, a call that would exceed the budget is not made: the assertion becomes an error and the run ends `over_budget`. Eval `cost_delta` compares workflow cost without judges. (#147)
 - **`diff --semantic` / `bisect --semantic` report actual spend** — they used to show only the pre-flight estimate. After the run they now print the actual calls, tokens and cost (stderr), return `semantic_spend` in `--json` and in `POST /api/v1/diff` and `POST /api/v1/bisect`, and show it on the Compare and Bisect pages. An unpriced model is reported as unknown, never as free. (#147)
 
 ### Bug Fixes
+
+- **2026-12 audit fixes (#148).** These were found in an engineering audit. Each one shipped as a defect.
+  - **Eval:** a case whose run did not complete is now `fail` regardless of the baseline comparison. Cost and latency deltas are signed, so a cheaper or faster run no longer fails a `max_*` threshold. `EvalResult.total_cost` is the actual spend.
+  - **Runtime:** a node coroutine that crashed used to stay `running` with no record. It is now marked failed, with an execution record and a `node:failed` event. The over-budget confirmation prompt no longer freezes every in-flight node. `eval golden` (and history bisect) no longer stops on an interactive prompt in CI.
+  - **Runtime:** dynamic fan-out no longer mutates the caller's `WorkflowSpec`. Per-run state is reset between runs, and a second concurrent `run_workflow` on one `Orchestrator` is rejected instead of silently corrupting both runs. Retries now happen in one place (the dispatcher), and the cost of every attempt is recorded, including attempts discarded for an invalid output schema.
+  - **LLM adapter:** only transient errors (rate limits, timeouts, connection errors, 5xx) are retried. Before, an auth error cost about 6 s and three calls before fallback. Tool-call arguments that are not valid JSON are reported back to the model instead of running the tool with `{}`. The adapter no longer prints to stdout.
+  - **Replay and resume:** both now run on the orchestrator engine. Replay used to ignore `output_schema`, `when`, budgets, assertions and fan-out, and resume refused `foreach` workflows.
+  - **SQLite:** schema changes are versioned migrations tracked in `PRAGMA user_version`, and real errors propagate. They used to be swallowed by `try: ALTER … except: pass`. The database is backed up before migrating.
+  - **MCP server:** `run_workflow`, `diagnose_run` and `diff_runs` were broken on every call, and `diff_runs` returned an empty diff. Tool errors now carry `isError`, and `replay_node` accepts `allow_drift`.
+- **litellm no longer writes to stdout.** For a model missing from its price map, litellm printed `Provider List: …` to stdout. That broke `--json` output and could corrupt `binex mcp serve`, whose stdout is the JSON-RPC channel. Every litellm import site now silences it, and a test enforces this. (#156)
 
 - **Synchronous tools no longer freeze the run.** A plain `def` tool, including every built-in tool such as `shell_command` (up to 30 s), file I/O and `fetch_url`, used to run inside the event loop. While it ran, every other node, judge call and UI event stopped. Sync tools now run in `asyncio.to_thread`. `@tool(inline=True)` keeps a tool on the loop thread. (#166)
 - **`binex run` finds `python://` tools next to the workflow.** The module was imported from the workflow's directory only under `eval run`. `binex run`, `resume`, `replay`, `start` and the Web UI did not pass that directory. Because the `binex` console script does not put the current directory on `sys.path`, a local tool module was never found, even when running from the workflow's own directory. `register_workflow_adapters` now defaults to the workflow file's directory. (#168)
@@ -77,6 +87,8 @@
 ### Chore
 
 - **One check engine for both eval entry points** — `eval/checks.py` holds `contains`/`not_contains`/`regex`/`equals` and the stringification for node assertions and suite asserts alike; `asserts.py`/`assertions.py` are renamed `suite_asserts.py`/`node_assertions.py`. The two YAML schemas stay distinct for now. The eval docs are merged into one page. (#119, #138)
+
+- **CI runs mypy strict, and dependencies are locked.** mypy strict was declared but never run; it now runs in a `typecheck` job and is clean. `uv.lock` was added, and test jobs install with `uv sync --locked`. ruff and mypy are pinned. Adapters declare `supports_streaming` / `supports_progress` instead of being detected with `isinstance`. The docs were corrected: MCP tool names, test counts and the OTel coverage claim. (#148)
 
 ## v0.8.1
 
