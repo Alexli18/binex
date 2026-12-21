@@ -8,7 +8,7 @@ diagnostic tool.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 
 class Assertion(BaseModel):
@@ -32,6 +32,9 @@ class Assertion(BaseModel):
     # LLM-as-judge
     judge: str | None = None          # rubric; the judge answers PASS/FAIL
     judge_model: str | None = None    # model for the judge (default resolved by runner)
+    # How much of the output the judge sees (default: BINEX_JUDGE_MAX_CHARS or 8000).
+    # A PASS on output longer than this is an error — the rest was never seen.
+    judge_max_chars: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _at_least_one_check(self) -> Assertion:
@@ -48,6 +51,8 @@ class Assertion(BaseModel):
             )
         if self.judge_model is not None and self.judge is None:
             raise ValueError("judge_model requires a judge rubric")
+        if self.judge_max_chars is not None and self.judge is None:
+            raise ValueError("judge_max_chars requires a judge rubric")
         return self
 
     def label(self) -> str:

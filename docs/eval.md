@@ -73,6 +73,7 @@ cases:
       - type: llm_judge        # requires API key for the judge model
         prompt: "Does the answer cite a source?"
         model: "ollama/llama3.2"
+        max_chars: 20000       # optional — default $BINEX_JUDGE_MAX_CHARS or 8000
 ```
 
 ## Verdict Semantics
@@ -161,6 +162,7 @@ Navigate to **Analyze → Eval** in the `binex ui` dashboard to:
 
 - **Baselines live in SQLite**: `baseline_run_id` in YAML is tolerated but ignored.
 - **`llm_judge` requires a model**: no default judge model is contacted implicitly.
+- **`llm_judge` sees at most `max_chars` characters** of the output (per assert → `$BINEX_JUDGE_MAX_CHARS` → `8000`), the same rule as the node judge (see [Long outputs](#long-outputs)). A `{"pass": false}` on the visible part fails the case. A `{"pass": true}` on output that was cut is an `error`, because the rest was never judged. Set `max_chars:` on the assert to raise the limit.
 - **`llm_judge` verdicts must be a JSON boolean**: the judge runs at temperature 0 and must reply with `{"pass": true|false, "reason": "..."}`. A reply wrapped in a ```` ```json ```` fence is accepted. A `pass` that is not a boolean (`"false"`, `1`, `null`, missing) is an `error`, not a pass — the case fails either way.
 - **Sequential by default**: use `--parallel N` for faster suites.
 - **Non-interactive only**: `human://` nodes are driven by `inputs` in the case definition.
@@ -241,6 +243,26 @@ judge configured is also an `error`.
 
 The judge model is resolved as: per-assertion `judge_model` → `$BINEX_JUDGE_MODEL`
 → `gpt-4o-mini`.
+
+#### Long outputs
+
+The judge sees only the first `judge_max_chars` characters of the output.
+The limit is resolved as: per-assertion `judge_max_chars` →
+`$BINEX_JUDGE_MAX_CHARS` → `8000`. When the output is longer than the limit:
+
+| Judge verdict on the visible part | Result |
+|---|---|
+| `FAIL` | `assertion failed: … judge rejected: <reason> (judged first 8000 of 12000 chars)`: the problem is in what the judge saw |
+| `PASS` | `assertion error: … output truncated to 8000 of 12000 chars; PASS on partial output is not trusted (raise judge_max_chars)`: the node is blocked, because the rest was never checked |
+
+```yaml
+    assertions:
+      - judge: "No step reports an ERROR."
+        judge_max_chars: 40000   # this node writes long logs
+```
+
+A `$BINEX_JUDGE_MAX_CHARS` that is not a positive integer is a judge error, not
+a silent fallback to the default.
 
 ### Enforcement
 

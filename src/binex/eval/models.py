@@ -90,6 +90,8 @@ class EvalAssert(BaseModel):
     # llm_judge
     prompt: str | None = None
     model: str | None = None
+    # How much of the output the judge sees (default: BINEX_JUDGE_MAX_CHARS or 8000).
+    max_chars: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _validate_per_type(self) -> EvalAssert:
@@ -100,6 +102,8 @@ class EvalAssert(BaseModel):
             raise ValueError("Assert of type 'regex' requires 'pattern'")
         if t == "json_path" and self.path is None:
             raise ValueError("Assert of type 'json_path' requires 'path'")
+        if self.max_chars is not None and t != "llm_judge":
+            raise ValueError("'max_chars' applies only to asserts of type 'llm_judge'")
         if t == "llm_judge":
             if self.prompt is None:
                 raise ValueError("Assert of type 'llm_judge' requires 'prompt'")

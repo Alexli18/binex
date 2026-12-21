@@ -20,6 +20,8 @@
 
 - **`mcp>=1.19` is required.** The MCP server returns `CallToolResult` so that tool errors carry `isError`, and earlier `mcp` releases serialize that object as text. An environment that pins `mcp` below 1.19 will fail to resolve.
 
+- **Judges now block on outputs they could not read in full.** A node assertion `judge:` or a suite `llm_judge` whose output is longer than 8000 characters used to pass on whatever the first 8000 showed; a `PASS` there is now an `error`. Workflows with long node outputs and a judge should set `judge_max_chars:` (node) / `max_chars:` (suite), or `BINEX_JUDGE_MAX_CHARS`, to cover the output. The eval-suite judge used to send the whole output, however long; it is now capped by the same limit. (#146)
+
 - **The database is backed up before a schema upgrade.** The first time this version opens a `.binex/binex.db` written by an older release, it copies the file to `.binex/binex.db.pre-migration-v<N>.bak` before migrating. Expect one such file per existing store after upgrading; it is safe to delete once you are satisfied. If the backup cannot be written (for example, the disk is full), Binex stops with the error and leaves the database untouched. To roll back, stop Binex and copy the `.bak` over `binex.db`. The migrations themselves only add columns. A database written by v0.8.1 upgrades with no schema change and stays readable by v0.8.1; this is checked against a fixture written by the v0.8.1 release.
 
 ### Features
@@ -30,6 +32,8 @@
 
 - **Eval suite `llm_judge` no longer passes on `"pass": "false"`** — the verdict was `bool(verdict.get("pass"))`, so any non-empty string (including `"false"`) passed the case. Only a JSON boolean is a verdict now; anything else is an `error`. A reply in a Markdown code fence is accepted instead of erroring, and the judge runs at `temperature=0`. (#144)
 - **Node assertion judge: an outage is no longer reported as a rejection** — an API error or unparseable reply used to produce the same `assertion failed: … judge rejected: …` as a real `FAIL`. It now blocks the node with `assertion error: … [error] judge error: <cause>`. `binex.eval.JudgeFn` returns a status (`"passed" | "failed" | "error"`) instead of a bool, and `AssertionOutcome` gains `status` (`passed` remains as a property). (#145)
+
+- **LLM judges no longer pass output they did not read** — the node judge sent only the first 8000 characters to the model without saying so, so a problem after that point could not be caught and a `PASS` was accepted. The eval-suite `llm_judge` had no limit at all. Both now share one limit, set per assertion (`judge_max_chars:` on a node assertion, `max_chars:` on an `llm_judge` assert), then `$BINEX_JUDGE_MAX_CHARS`, then 8000. When the output is longer than the limit, a `FAIL` stands with a note saying how much was judged. A `PASS` becomes an `error`, which blocks the node or fails the case. (#146)
 
 ### Chore
 
