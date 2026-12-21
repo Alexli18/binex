@@ -203,8 +203,9 @@ async def _call_llm_judge(
 
     system = (
         "You are an AI output evaluator. Respond ONLY with valid JSON: "
-        '{"pass": true/false, "reason": "brief explanation"}. '
-        "Do not include any other text."
+        '{"verdict": "pass" | "fail" | "unknown", "reason": "brief explanation"}. '
+        'Use "unknown" when the output does not contain enough information to '
+        "decide, instead of guessing. Do not include any other text."
     )
     user_msg = f"Output to evaluate:\n{content}\n\nEvaluation instruction:\n{prompt}"
 
@@ -234,6 +235,33 @@ async def _call_llm_judge(
     return verdict
 
 
+_VERDICTS = {"pass": "passed", "fail": "failed", "unknown": "unknown"}
+
+
+def _verdict_status(verdict: dict[str, Any]) -> str:
+    """Map a judge's JSON to "passed" / "failed" / "unknown", or "error: <why>".
+
+    ``{"verdict": "pass" | "fail" | "unknown"}`` (#154), or the legacy
+    ``{"pass": true | false}``. Only those exact values count: ``bool("false")``
+    is True (#144), and a guess is worse than an error.
+    """
+    has_verdict, has_pass = "verdict" in verdict, "pass" in verdict
+    if not has_verdict and not has_pass:
+        return 'error: judge reply has neither "verdict" nor "pass"'
+    legacy = verdict.get("pass")
+    if has_pass and not isinstance(legacy, bool):
+        return f'error: judge returned non-boolean "pass": {legacy!r}'
+    if not has_verdict:
+        return "passed" if legacy else "failed"
+    raw = verdict["verdict"]
+    status = _VERDICTS.get(raw.strip().lower()) if isinstance(raw, str) else None
+    if status is None:
+        return f'error: judge returned invalid "verdict": {raw!r}'
+    if has_pass and status != ("passed" if legacy else "failed"):
+        return f'error: judge "verdict" {raw!r} contradicts "pass": {legacy!r}'
+    return status
+
+
 async def _eval_llm_judge(
     idx: int, assert_def: EvalAssert, content: str, *, ledger: JudgeLedger | None = None,
 ) -> AssertResult:
@@ -243,18 +271,17 @@ async def _eval_llm_judge(
             clip.text, assert_def.prompt, assert_def.model,  # type: ignore[arg-type]
             ledger=ledger, task_id=judge_task_id(assert_def.node or "terminal"),
         )
-        passed = verdict.get("pass")
-        # Only a JSON boolean is a verdict: bool("false") is True (#144).
-        if not isinstance(passed, bool):
+        judged = _verdict_status(verdict)
+        if judged.startswith("error: "):
             return AssertResult(
                 assert_index=idx, type="llm_judge", status="error",
-                reason=f'judge returned non-boolean "pass": {passed!r}',
+                reason=judged[len("error: "):],
             )
         raw_reason = verdict.get("reason", "")
         reason = raw_reason if isinstance(raw_reason, str) else str(raw_reason)
         # A PASS on output the judge only partly saw is not a pass (#146).
         status, reason = apply_truncation(
-            "passed" if passed else "failed", reason, clip, "max_chars",
+            judged, reason, clip, "max_chars",  # type: ignore[arg-type]
         )
         return AssertResult(
             assert_index=idx, type="llm_judge", status=status, reason=reason,

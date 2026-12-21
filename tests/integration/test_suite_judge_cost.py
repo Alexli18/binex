@@ -70,12 +70,18 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_eval_run_reports_and_records_judge_spend(tmp_path: Path, store: Path) -> None:
     fake, calls = _judge_says('{"pass": true, "reason": "fine"}')
+    try:
+        runner = CliRunner(mix_stderr=False)
+    except TypeError:  # click >= 8.2 separates stdout/stderr already
+        runner = CliRunner()
     with patch("litellm.acompletion", fake):
-        result = CliRunner().invoke(cli, ["eval", "run", str(_suite(tmp_path)), "--json"])
+        result = runner.invoke(cli, ["eval", "run", str(_suite(tmp_path)), "--json"])
 
     assert result.exit_code == 0, result.output
     assert len(calls) == 1
-    payload = json.loads(result.output)
+    # stdout only: litellm's own logger may warn on stderr (it does when a test
+    # process switches event loops), which `result.output` would mix in.
+    payload = json.loads(result.stdout)
     case = payload["cases"][0]
     assert case["judge_cost"] > 0
     assert payload["judge_cost"] == pytest.approx(case["judge_cost"])
@@ -107,7 +113,7 @@ def test_eval_run_stop_budget_skips_the_suite_judge(tmp_path: Path, store: Path)
 
     assert calls == []
     assert result.exit_code == 1, result.output
-    case = json.loads(result.output)["cases"][0]
+    case = json.loads(result.stdout)["cases"][0]
     assert case["verdict"] == "fail"
     assert case["assert_results"][0]["status"] == "error"
     assert case["assert_results"][0]["reason"].startswith("judge skipped: would exceed budget")

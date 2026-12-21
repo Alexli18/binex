@@ -106,6 +106,12 @@ def _print_table(result: EvalResult) -> None:
         f"Fail: {result.failed}  No baseline: {result.no_baseline}"
     )
     click.echo(f"  Cost: ${result.total_cost:.6f}  (judge ${result.judge_cost:.6f})")
+    statuses = [a.status for c in result.cases for a in c.assert_results]
+    if any(st != "passed" for st in statuses):
+        click.echo(
+            f"  Asserts: {statuses.count('failed')} failed, "
+            f"{statuses.count('error')} error, {statuses.count('unknown')} unknown"
+        )
     click.echo()
     col_w = [20, 12, 12, 12, 12, 20]
     header = (
@@ -124,7 +130,7 @@ def _print_table(result: EvalResult) -> None:
             else "-"
         )
         failed = len(
-            [a for a in case_result.assert_results if a.status in ("failed", "error")]
+            [a for a in case_result.assert_results if a.status != "passed"]
         )
         row = (
             f"{case_result.case_id:<{col_w[0]}} "

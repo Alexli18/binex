@@ -25,7 +25,9 @@ DEFAULT_JUDGE_MODEL = "gpt-4o-mini"
 _SYSTEM = (
     "You are a strict evaluation judge. Given a RUBRIC and the OUTPUT of an "
     "automated step, decide whether the output satisfies the rubric. Reply with "
-    "a single line: 'PASS: <reason>' or 'FAIL: <reason>'. Be concise."
+    "a single line: 'PASS: <reason>' or 'FAIL: <reason>'. If the output does not "
+    "contain enough information to decide, reply 'UNKNOWN: <what is missing>' "
+    "instead of guessing. Be concise."
 )
 
 DEFAULT_JUDGE_MAX_CHARS = 8000
@@ -109,6 +111,8 @@ def parse_verdict(text: str) -> tuple[JudgeStatus, str]:
         return "passed", stripped[4:].lstrip(": ").strip() or "pass"
     if lowered.startswith("fail"):
         return "failed", stripped[4:].lstrip(": ").strip() or "fail"
+    if lowered.startswith("unknown"):
+        return "unknown", stripped[7:].lstrip(": ").strip() or "unknown"
     return "error", f"unparseable judge reply: {stripped[:120]!r}"
 
 

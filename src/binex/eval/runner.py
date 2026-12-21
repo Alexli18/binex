@@ -134,7 +134,7 @@ async def _execute_case(
         summary.total_cost += ledger.spent
         await exec_store.update_run(summary)
     judge_cost = (await exec_store.get_run_cost_summary(run_id)).judge_cost
-    any_assert_failed = any(r.status in ("failed", "error") for r in assert_results)
+    any_assert_failed = any(r.status != "passed" for r in assert_results)
 
     # Merge assert results into case result
     final_verdict = case_result.verdict

@@ -171,7 +171,7 @@ def test_cli_cost_show_lists_judge_spend(tmp_path, monkeypatch) -> None:
     assert "Judge: $0.000000 " not in plain.output  # tiny spend still visible
     assert "n1::judge" not in plain.output  # not listed as a node
 
-    data = json.loads(runner.invoke(cli, ["cost", "show", run_id, "--json"]).output)
+    data = json.loads(runner.invoke(cli, ["cost", "show", run_id, "--json"]).stdout)
     assert data["judge_cost"] > 0
     assert data["total_cost"] == pytest.approx(
         data["judge_cost"] + sum(n["cost"] for n in data["nodes"] if n["source"] != "judge")

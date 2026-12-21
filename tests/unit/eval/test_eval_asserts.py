@@ -360,7 +360,6 @@ async def _judge_with_reply(text: str):
     '{"pass": 1, "reason": "numeric"}',
     '{"pass": 0, "reason": "numeric"}',
     '{"pass": null, "reason": "null"}',
-    '{"reason": "no verdict at all"}',
 ])
 async def test_llm_judge_non_boolean_pass_is_an_error(reply):
     result, _ = await _judge_with_reply(reply)

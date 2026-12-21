@@ -164,7 +164,7 @@ Navigate to **Analyze → Eval** in the `binex ui` dashboard to:
 - **`llm_judge` requires a model**: no default judge model is contacted implicitly.
 - **`llm_judge` spend is part of the case's run**: it is recorded in the run (`binex cost show <run_id>` lists it), checked against the workflow's `budget` before each call, and reported per case as `judge_cost`, with the suite total in `EvalResult.judge_cost`. `cost` is the full spend, judges included. `cost_delta` against the baseline compares workflow cost **without** judges, so adding or costing a judge never reads as a regression.
 - **`llm_judge` sees at most `max_chars` characters** of the output (per assert → `$BINEX_JUDGE_MAX_CHARS` → `8000`), the same rule as the node judge (see [Long outputs](#long-outputs)). A `{"pass": false}` on the visible part fails the case. A `{"pass": true}` on output that was cut is an `error`, because the rest was never judged. Set `max_chars:` on the assert to raise the limit.
-- **`llm_judge` verdicts must be a JSON boolean**: the judge runs at temperature 0 and must reply with `{"pass": true|false, "reason": "..."}`. A reply wrapped in a ```` ```json ```` fence is accepted. A `pass` that is not a boolean (`"false"`, `1`, `null`, missing) is an `error`, not a pass — the case fails either way.
+- **`llm_judge` verdicts**: the judge runs at temperature 0 and replies `{"verdict": "pass" | "fail" | "unknown", "reason": "..."}`. It is told to answer `unknown` when the output does not contain enough information to decide. The older `{"pass": true | false}` form is still accepted. A reply wrapped in a ```` ```json ```` fence is accepted. Any other value is an `error`, not a pass: a `verdict` outside the three values, a `pass` that is not a boolean (`"false"`, `1`, `null`), a `verdict` that contradicts `pass`, or a reply with neither key. The assert statuses are `passed`, `failed`, `unknown` and `error`. Any status other than `passed` fails the case, and `eval run` prints the counts (`Asserts: 0 failed, 0 error, 1 unknown`).
 - **Sequential by default**: use `--parallel N` for faster suites.
 - **Non-interactive only**: `human://` nodes are driven by `inputs` in the case definition.
 
@@ -229,12 +229,19 @@ separate from a rejection:
 |---|---|---|
 | `PASS` | completes | — |
 | `FAIL` | blocked | `assertion failed: <name>: judge rejected: <reason>` |
+| `UNKNOWN`: not enough information to decide | blocked | `assertion unknown: <name>: [unknown] judge could not decide: <what is missing>` |
 | API error, ambiguous or empty reply | blocked | `assertion error: <name>: [error] judge error: <cause>` |
 
-The record starts with `assertion error:` only when no assertion was actually
-violated. If one was, it starts with `assertion failed:`, and any judge errors
-are still listed with an `[error]` tag. A `judge:` assertion on a node with no
-judge configured is also an `error`.
+The judge is told to answer `UNKNOWN` rather than guess when the output does
+not contain enough to decide. `unknown` is not a pass, a rejection or an error.
+It blocks the node, and it is kept apart so that a judge's own uncertainty is
+not counted as a caught regression or as an outage.
+
+When one node has several outcomes, the record starts with the most serious:
+`assertion failed:` (something was violated), then `assertion error:` (a
+verdict could not be obtained), then `assertion unknown:`. Every outcome is
+still listed, and errors and unknowns carry their `[error]` / `[unknown]` tag. A
+`judge:` assertion on a node with no judge configured is an `error`.
 
 ```yaml
     assertions:
