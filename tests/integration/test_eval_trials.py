@@ -200,7 +200,8 @@ def test_trial_columns_line_up_with_the_header(tmp_path: Path, store: Path) -> N
     header = next(line for line in lines if "Trials p/f/e/u" in line)
     row = next(line for line in lines if line.startswith("flaky"))
     assert row.index("1/1/0/0") == header.index("Trials p/f/e/u")
-    assert row.rstrip().endswith("0.50") and header.rstrip().endswith("Rate")
+    assert row.index("0.50") == header.index("Rate")
+    assert row.index("0.09–0.91") == header.index("95% CI")  # #153 Wilson column
 
 
 def test_unknown_verdicts_get_their_own_bucket(tmp_path: Path, store: Path) -> None:

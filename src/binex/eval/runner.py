@@ -17,6 +17,7 @@ from binex.eval.models import (
     TrialOutcome,
 )
 from binex.eval.reliability import reliability_table
+from binex.eval.stats import wilson_interval
 from binex.eval.suite_asserts import evaluate_asserts
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
@@ -61,6 +62,8 @@ async def run_suite(
     ]
 
     total = len(case_results)
+    total_trials = sum(len(r.trials) for r in case_results)
+    trials_passed = sum(1 for r in case_results for t in r.trials if t.outcome == "pass")
     passed = sum(1 for r in case_results if r.verdict == "pass")
     failed = sum(1 for r in case_results if r.verdict == "fail")
     no_baseline = sum(1 for r in case_results if r.verdict == "no_baseline")
@@ -80,9 +83,17 @@ async def run_suite(
         cases=list(case_results),
         trials=trials,
         min_pass_rate=min_pass_rate,
-        total_trials=sum(len(r.trials) for r in case_results),
+        total_trials=total_trials,
         error_trials=sum(
             1 for r in case_results for t in r.trials if t.outcome == "error"
+        ),
+        pass_rate_ci=(
+            list(wilson_interval(total - failed, total)) if total else None
+        ),
+        trials_passed=trials_passed,
+        trials_pass_rate_ci=(
+            list(wilson_interval(trials_passed, total_trials))
+            if trials > 1 and total_trials else None
         ),
         reliability=(
             reliability_table(
@@ -146,6 +157,9 @@ def _aggregate_case(
         "judge_cost": sum(r.judge_cost or 0.0 for r in runs),
         "trials": trials,
         "pass_rate": pass_rate,
+        "pass_rate_ci": (
+            list(wilson_interval(passed, len(trials))) if len(trials) > 1 else None
+        ),
     })
 
 

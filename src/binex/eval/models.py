@@ -220,6 +220,7 @@ class EvalCaseResult(BaseModel):
     error: str | None = None
     trials: list[EvalTrialResult] = Field(default_factory=list)
     pass_rate: float | None = None
+    pass_rate_ci: list[float] | None = None  # 95% Wilson [low, high]; with >1 trial (#153)
 
 
 class EvalResult(BaseModel):
@@ -241,6 +242,11 @@ class EvalResult(BaseModel):
     total_trials: int = 0
     error_trials: int = 0
     reliability: list[dict[str, float]] = Field(default_factory=list)  # k, pass_at_k, pass_hat_k
+    # Uncertainty (#153): 95% Wilson intervals. pass_rate_ci is over cases (a
+    # case passes unless its verdict is fail); trials_* over all trials.
+    pass_rate_ci: list[float] | None = None
+    trials_passed: int = 0
+    trials_pass_rate_ci: list[float] | None = None
 
 
 __all__ = [
