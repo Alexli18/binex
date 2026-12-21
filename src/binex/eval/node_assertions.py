@@ -16,9 +16,11 @@ from binex.eval import checks
 from binex.models.assertion import Assertion
 
 # Same vocabulary as eval suite asserts (``AssertResult.status``): ``failed``
-# means the output was judged and rejected, ``error`` means no verdict could be
-# reached (API outage, unparseable reply, no judge configured). Both block.
-JudgeStatus = Literal["passed", "failed", "error"]
+# means the output was judged and rejected; ``unknown`` means the judge looked
+# but lacked the evidence to decide (#154); ``error`` means no verdict could be
+# reached (API outage, unparseable reply, no judge configured). All but
+# ``passed`` block.
+JudgeStatus = Literal["passed", "failed", "unknown", "error"]
 
 # (assertion, content) -> (status, reason). The judge reads the rubric from
 # ``assertion.judge`` and may honor ``assertion.judge_model``. On ``error`` the
@@ -114,6 +116,8 @@ async def evaluate_assertions(
                 verdict, reason = await judge(a, text)
                 if verdict == "failed":
                     status, detail = "failed", f"judge rejected: {reason}"
+                elif verdict == "unknown":
+                    status, detail = "unknown", f"judge could not decide: {reason}"
                 elif verdict != "passed":
                     # Anything but an explicit pass/fail is an error — never a pass.
                     status, detail = "error", f"judge error: {reason}"
@@ -124,10 +128,14 @@ async def evaluate_assertions(
 
 
 def summarize_failures(outcomes: list[AssertionOutcome]) -> str:
-    """Join non-passing assertion details into one message; errors are tagged."""
+    """Join non-passing assertion details into one message.
+
+    Rejections read as-is; ``[error]`` and ``[unknown]`` outcomes are tagged.
+    """
     fails = [o for o in outcomes if not o.passed]
     return "; ".join(
-        f"{o.label}: [error] {o.detail}" if o.status == "error" else f"{o.label}: {o.detail}"
+        f"{o.label}: [{o.status}] {o.detail}" if o.status in ("error", "unknown")
+        else f"{o.label}: {o.detail}"
         for o in fails
     )
 

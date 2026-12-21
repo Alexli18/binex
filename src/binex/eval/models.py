@@ -168,7 +168,7 @@ class AssertResult(BaseModel):
 
     assert_index: int
     type: str
-    status: Literal["passed", "failed", "error"]
+    status: Literal["passed", "failed", "unknown", "error"]
     reason: str
 
 

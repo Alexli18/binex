@@ -157,3 +157,20 @@ async def test_judge_rejection_blocks_node_as_assertion_failed() -> None:
     errors = await _node_errors(orch, summary.run_id)
     assert errors["n1"].startswith("assertion failed: ")
     assert "judge rejected: rude" in errors["n1"]
+
+
+@pytest.mark.asyncio
+async def test_judge_unknown_blocks_node_as_assertion_unknown() -> None:
+    """#154: 'could not decide' blocks, under its own prefix."""
+    from unittest.mock import AsyncMock, patch
+
+    orch = _orch("hello there")
+    reply = {"choices": [{"message": {"content": "UNKNOWN: no context given"}}]}
+    with patch("litellm.acompletion", AsyncMock(return_value=reply)):
+        summary = await orch.run_workflow(_judge_wf("judge-unknown"))
+
+    assert summary.status != "completed" and summary.completed_nodes == 0
+    errors = await _node_errors(orch, summary.run_id)
+    assert errors["n1"] == (
+        "assertion unknown: polite: [unknown] judge could not decide: no context given"
+    )

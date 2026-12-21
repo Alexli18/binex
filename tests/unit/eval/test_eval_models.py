@@ -193,7 +193,7 @@ class TestAssertResult:
 
     def test_invalid_status(self):
         with pytest.raises(ValidationError):
-            AssertResult(assert_index=0, type="x", status="unknown", reason="r")
+            AssertResult(assert_index=0, type="x", status="skipped", reason="r")
 
 
 # ---------------------------------------------------------------------------

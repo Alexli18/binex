@@ -924,7 +924,8 @@ class Orchestrator:
         """Evaluate a node's declared assertions. Returns an error message if any
         do not pass (so the caller can fail the node), or None when all pass.
         The message starts with ``assertion failed:`` when an assertion was
-        violated, or ``assertion error:`` when only the judge could not answer.
+        violated, ``assertion error:`` when a judge could not answer, or
+        ``assertion unknown:`` when a judge lacked the evidence to decide.
         """
         from binex.eval.judge import make_judge
         from binex.eval.judge_ledger import judge_task_id
@@ -947,8 +948,10 @@ class Orchestrator:
         )
         if all(o.passed for o in outcomes):
             return None
-        # A rejection anywhere wins; only judge errors → "assertion error" (#145).
-        kind = "failed" if any(o.status == "failed" for o in outcomes) else "error"
+        # Precedence: a rejection > an error (#145; the verdict is unreliable) >
+        # "could not decide" (#154). Each outcome keeps its own tag in the text.
+        statuses = {o.status for o in outcomes}
+        kind = next(k for k in ("failed", "error", "unknown") if k in statuses)
         return f"assertion {kind}: " + summarize_failures(outcomes)
 
     # ------------------------------------------------------------------
