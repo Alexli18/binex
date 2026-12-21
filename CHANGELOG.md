@@ -30,6 +30,8 @@
 
 - **`eval bless` no longer blesses a failed run by default.** Without `--run`, it picks the last *passing* trial of the latest suite execution that ran the case. When that execution has none, it skips the case with a message instead of blessing the latest (failed) run. Use `--run <id>` to bless a specific run. (#151)
 
+- **Sync tools run in a worker thread.** A user `python://` tool written as plain `def` now runs outside the event-loop thread. A tool that must stay on the loop thread (it touches the running loop, or uses a library that is not thread-safe) should be marked `@tool(inline=True)` or rewritten as `async def`. (#166)
+
 - **The database is backed up before a schema upgrade.** The first time this version opens a `.binex/binex.db` written by an older release, it copies the file to `.binex/binex.db.pre-migration-v<N>.bak` before migrating. Expect one such file per existing store after upgrading; it is safe to delete once you are satisfied. If the backup cannot be written (for example, the disk is full), Binex stops with the error and leaves the database untouched. To roll back, stop Binex and copy the `.bak` over `binex.db`. The migrations themselves only add columns. A database written by v0.8.1 upgrades with no schema change and stays readable by v0.8.1; this is checked against a fixture written by the v0.8.1 release.
 
 ### Features
@@ -57,6 +59,9 @@
 - **`diff --semantic` / `bisect --semantic` report actual spend** — they used to show only the pre-flight estimate. After the run they now print the actual calls, tokens and cost (stderr), return `semantic_spend` in `--json` and in `POST /api/v1/diff` and `POST /api/v1/bisect`, and show it on the Compare and Bisect pages. An unpriced model is reported as unknown, never as free. (#147)
 
 ### Bug Fixes
+
+- **Synchronous tools no longer freeze the run.** A plain `def` tool, including every built-in tool such as `shell_command` (up to 30 s), file I/O and `fetch_url`, used to run inside the event loop. While it ran, every other node, judge call and UI event stopped. Sync tools now run in `asyncio.to_thread`. `@tool(inline=True)` keeps a tool on the loop thread. (#166)
+- **`binex run` finds `python://` tools next to the workflow.** The module was imported from the workflow's directory only under `eval run`. `binex run`, `resume`, `replay`, `start` and the Web UI did not pass that directory. Because the `binex` console script does not put the current directory on `sys.path`, a local tool module was never found, even when running from the workflow's own directory. `register_workflow_adapters` now defaults to the workflow file's directory. (#168)
 
 - **Cost estimates now know OpenRouter prices and reasoning models.** Two problems were fixed:
   - Pre-call estimates (the judge budget check, `--semantic`) treated almost every `openrouter/*` model as unpriced, because litellm's map has only 21 of them. Prices now fall back to OpenRouter's public model list: fetched without a key, cached 24 h in `.binex/cache/`, with a stale copy used if the fetch fails, and `BINEX_PRICING_OFFLINE=1` to disable the fetch. As a result, `policy: stop` can now refuse a judge call on OpenRouter models. (#159)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import logging
@@ -24,6 +25,8 @@ class ToolDefinition:
     parameters: dict[str, Any]
     callable: Callable[..., Any] | None = None
     is_async: bool = False
+    # Run a sync tool on the event-loop thread instead of a worker thread (#166).
+    inline: bool = False
     _mcp_server: str | None = None
 
     def to_openai_schema(self) -> dict[str, Any]:
@@ -66,6 +69,7 @@ def tool(
     description: str | None = None,
     name: str | None = None,
     parameter_descriptions: dict[str, str] | None = None,
+    inline: bool = False,
 ) -> Callable[[_F], _F]: ...
 
 def tool(
@@ -74,11 +78,14 @@ def tool(
     description: str | None = None,
     name: str | None = None,
     parameter_descriptions: dict[str, str] | None = None,
+    inline: bool = False,
 ) -> Any:
     """Decorator that marks a function as a Binex tool.
 
     Can be used bare (``@tool``) or with arguments
-    (``@tool(description="...")``).
+    (``@tool(description="...")``). A synchronous tool runs in a worker thread
+    so it cannot freeze other nodes (#166); ``inline=True`` keeps it on the
+    event-loop thread, for code that must not leave it.
     """
 
     def _wrap(func: _F) -> _F:
@@ -86,6 +93,7 @@ def tool(
             "name": name,
             "description": description,
             "parameter_descriptions": parameter_descriptions,
+            "inline": inline,
         }
         return func
 
@@ -119,6 +127,20 @@ def _build_param_property(
         prop["description"] = param_descs[param_name]
     is_required = param.default is inspect.Parameter.empty
     return prop, is_required
+
+
+def tool_definition_from_function(func: Callable[..., Any]) -> ToolDefinition:
+    """ToolDefinition for a Python function (``@tool`` metadata honoured)."""
+    fn_schema = build_tool_schema(func)["function"]
+    meta: dict[str, Any] = getattr(func, "_binex_tool", {})
+    return ToolDefinition(
+        name=fn_schema["name"],
+        description=fn_schema["description"],
+        parameters=fn_schema["parameters"],
+        callable=func,
+        is_async=inspect.iscoroutinefunction(func),
+        inline=bool(meta.get("inline", False)),
+    )
 
 
 def build_tool_schema(func: Callable[..., Any]) -> dict[str, Any]:
@@ -210,16 +232,7 @@ def load_python_tool(uri: str, workflow_dir: str | None = None) -> ToolDefinitio
                 f"'{func_name}' in '{module_path}' is not callable"
             )
 
-        schema = build_tool_schema(func)
-        fn_schema = schema["function"]
-
-        return ToolDefinition(
-            name=fn_schema["name"],
-            description=fn_schema["description"],
-            parameters=fn_schema["parameters"],
-            callable=func,
-            is_async=inspect.iscoroutinefunction(func),
-        )
+        return tool_definition_from_function(func)
     finally:
         if added_to_path and workflow_dir in sys.path:
             sys.path.remove(workflow_dir)
@@ -324,8 +337,13 @@ async def run_tool_call(
     try:
         if tool_def.is_async:
             result = await tool_def.callable(**arguments)
-        else:
+        elif tool_def.inline:
             result = tool_def.callable(**arguments)
+        else:
+            # Off the event loop (#166): a sync tool (shell_command, file I/O,
+            # a user's python:// function) must not freeze every other node.
+            # A cancelled run cannot interrupt the thread; it finishes on its own.
+            result = await asyncio.to_thread(tool_def.callable, **arguments)
         return ToolCallOutcome(str(result))
     except Exception as exc:
         return ToolCallOutcome(
@@ -346,6 +364,7 @@ __all__ = [
     "ToolDefinition",
     "build_tool_schema",
     "ToolCallOutcome",
+    "tool_definition_from_function",
     "execute_tool_call",
     "run_tool_call",
     "load_python_tool",
