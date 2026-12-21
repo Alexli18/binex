@@ -172,6 +172,69 @@ over its trials. Its run-level fields (`run_id`, `similarity`, deltas,
 `assert_results`) are those of the last trial. With `--trials 1` (the default),
 the output is the same as before apart from the new fields.
 
+#### How sure is the pass rate?
+
+On a small suite, a few cases more or less passing is usually noise. `eval run`
+prints the share of passing cases with a 95% **Wilson** interval. A case passes
+unless its verdict is `fail`, so `no_baseline` counts as passing, as it does
+for the exit code:
+
+```text
+  Total: 12  Pass: 9  Fail: 3  No baseline: 0
+  Pass rate: 75% (95% CI 47–91%)
+```
+
+With `--trials`, each case's pass rate gets its own interval (the `95% CI`
+column), and a `Trials overall: 9/10 passed (90%, 95% CI 60–98%)` line covers
+all trials together. A single trial gets no per-case interval: for n = 1 the
+interval is always wide (about 21–100%) and says nothing. In `--json`, the
+intervals are `[low, high]` in `pass_rate_ci` (result and case) and
+`trials_pass_rate_ci`, along with `trials_passed`.
+
+The Wilson interval stays within [0, 1] and is well behaved for small n and for
+rates near 0% or 100%, unlike the textbook `p ± 1.96·√(p(1−p)/n)`.
+
+### `binex eval history <suite.yaml>`
+
+```
+Options:
+  --limit N   Executions to list (default: 20)
+  --json      Output as JSON
+```
+
+Lists recent executions of the suite, newest first: id, time, cases passed out
+of total, and the trial count when there was more than one trial.
+
+### `binex eval compare <A> <B>`
+
+```
+Options:
+  --suite <suite.yaml>   Needed when A or B is 'latest' / 'previous'
+  --json                 Output as JSON
+```
+
+This is a paired comparison of two executions of the same suite, for example
+before and after a model change. A and B are execution ids from `eval
+history`, or `latest` / `previous` together with `--suite`. Cases are paired
+by id, and only the cases whose outcome changed carry information. These are
+tested with an **exact McNemar** (binomial) test:
+
+```text
+$ binex eval compare --suite research.yaml previous latest
+A: eval_1a2b… (2026-12-20…)  pass 9/12 (75%, CI 47–91%)
+B: eval_3c4d… (2026-12-21…)  pass 6/12 (50%, CI 25–75%)
+
+Paired on 12 cases: both pass 5, both fail 2
+  pass → fail: 4  (search, cite, plan, sum)
+  fail → pass: 1  (format)
+McNemar exact p = 0.375 — not significant at 0.05
+```
+
+"Not significant" means the change cannot be told apart from noise on these
+cases. It does not mean there was no change. Cases present in only one
+execution are listed and left out of the test. Comparing executions of
+different suites exits with code 2.
+
 ### `binex eval bless <suite.yaml>`
 
 ```

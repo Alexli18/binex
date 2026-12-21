@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -124,6 +125,12 @@ def _print_table(result: EvalResult) -> None:
         f"Fail: {result.failed}  No baseline: {result.no_baseline}"
     )
     click.echo(f"  Cost: ${result.total_cost:.6f}  (judge ${result.judge_cost:.6f})")
+    if result.pass_rate_ci is not None and result.total:
+        passing = result.total - result.failed
+        click.echo(
+            f"  Pass rate: {passing / result.total:.0%} "
+            f"(95% CI {_pct_range(result.pass_rate_ci)})"
+        )
     statuses = [a.status for c in result.cases for a in c.assert_results]
     if any(st != "passed" for st in statuses):
         click.echo(
@@ -145,7 +152,7 @@ def _print_table(result: EvalResult) -> None:
     )
     width = sum(col_w) + len(col_w) - 1  # row width before the trial columns
     if many:
-        header = f"{header:<{width}}  {'Trials p/f/e/u':<16} Rate"
+        header = f"{header:<{width}}  {'Trials p/f/e/u':<16} {'Rate':<6}95% CI"
     click.echo(header)
     click.echo("-" * (len(header) if many else sum(col_w)))
     for case_result in result.cases:
@@ -173,15 +180,27 @@ def _print_table(result: EvalResult) -> None:
                 for o in ("pass", "fail", "error", "unknown")
             )
             rate = case_result.pass_rate or 0.0
-            row = f"{row:<{width}}  {counts:<16} {rate:.2f}"
+            ci = case_result.pass_rate_ci
+            ci_text = f"{ci[0]:.2f}–{ci[1]:.2f}" if ci else "-"
+            row = f"{row:<{width}}  {counts:<16} {rate:<6.2f}{ci_text}"
         click.echo(row)
     click.echo()
     if many:
         _print_reliability(result)
 
 
+def _pct_range(ci: list[float]) -> str:
+    return f"{ci[0]:.0%}–{ci[1]:.0%}".replace("%–", "–")
+
+
 def _print_reliability(result: EvalResult) -> None:
     """pass@k / pass^k table for --trials (#151)."""
+    if result.trials_pass_rate_ci is not None and result.total_trials:
+        click.echo(
+            f"  Trials overall: {result.trials_passed}/{result.total_trials} passed "
+            f"({result.trials_passed / result.total_trials:.0%}, "
+            f"95% CI {_pct_range(result.trials_pass_rate_ci)})"
+        )
     click.echo(f"Reliability over {result.trials} trials ({result.total} cases)")
     click.echo(f"  {'k':>3}   {'pass@k':<8} pass^k")
     for row in result.reliability:
@@ -210,6 +229,151 @@ def _print_github_annotations(result: EvalResult, suite_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # binex eval bless
 # ---------------------------------------------------------------------------
+
+@eval_group.command("history")
+@click.argument("suite", type=click.Path(exists=False))
+@click.option("--limit", default=20, show_default=True, help="Executions to list")
+@click.option("--json", "json_out", is_flag=True, help="Output as JSON")
+def eval_history(suite: str, limit: int, json_out: bool) -> None:
+    """List recent executions of SUITE, newest first, with their ids."""
+    eval_suite = _load_suite_or_exit(suite)
+    rows = asyncio.run(_history_async(eval_suite.name, limit))
+    if json_out:
+        click.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        click.echo(f"No executions of suite '{eval_suite.name}' recorded.")
+        return
+    for r in rows:
+        trials = f"  trials={r['trials']}" if r["trials"] > 1 else ""
+        click.echo(f"{r['id']}  {r['executed_at']}  pass {r['passed']}/{r['total']}{trials}")
+
+
+async def _history_async(suite_name: str, limit: int) -> list[dict[str, Any]]:
+    exec_store, _ = _get_stores()
+    try:
+        records = await exec_store.list_eval_results(limit=limit, suite_name=suite_name)
+    finally:
+        await exec_store.close()
+    rows = []
+    for rec in records:
+        cases = rec["payload"].get("cases", [])
+        rows.append({
+            "id": rec["id"],
+            "executed_at": rec["executed_at"],
+            "passed": sum(c.get("verdict") != "fail" for c in cases),
+            "total": len(cases),
+            "trials": rec["payload"].get("trials", 1),
+        })
+    return rows
+
+
+@eval_group.command("compare")
+@click.argument("result_a")
+@click.argument("result_b")
+@click.option("--suite", "suite", type=click.Path(exists=False), default=None,
+              help="Suite file; needed to resolve 'latest' / 'previous'")
+@click.option("--json", "json_out", is_flag=True, help="Output as JSON")
+def eval_compare(result_a: str, result_b: str, suite: str | None, json_out: bool) -> None:
+    """Paired comparison of two executions of one suite (exact McNemar test).
+
+    RESULT_A and RESULT_B are execution ids from `binex eval history`, or
+    'latest' / 'previous' together with --suite. Cases are paired by id; a case
+    passes unless its verdict is fail.
+    """
+    from binex.eval.stats import compare_results
+
+    aliases = {"latest", "previous"}
+    suite_name = None
+    if {result_a, result_b} & aliases:
+        if suite is None:
+            click.echo("Error: 'latest' / 'previous' need --suite <suite.yaml>", err=True)
+            sys.exit(2)
+        suite_name = _load_suite_or_exit(suite).name
+    try:
+        a, b = asyncio.run(_load_pair(result_a, result_b, suite_name))
+        comparison = compare_results(a, b)
+    except LookupError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        sys.exit(2)
+    except ValueError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        sys.exit(2)
+    if json_out:
+        click.echo(json.dumps(comparison, indent=2, default=str))
+        return
+    _print_comparison(comparison)
+
+
+async def _load_pair(
+    ref_a: str, ref_b: str, suite_name: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    exec_store, _ = _get_stores()
+    try:
+        recent = (
+            await exec_store.list_eval_results(limit=2, suite_name=suite_name)
+            if suite_name else []
+        )
+
+        async def resolve(ref: str) -> dict[str, Any]:
+            if ref in ("latest", "previous"):
+                index = 0 if ref == "latest" else 1
+                if len(recent) <= index:
+                    raise LookupError(
+                        f"suite '{suite_name}' has no '{ref}' execution recorded"
+                    )
+                record = recent[index]
+            else:
+                found = await exec_store.get_eval_result(ref)
+                if found is None:
+                    raise LookupError(f"eval execution '{ref}' not found")
+                record = found
+            return {**record["payload"], "id": record["id"],
+                    "executed_at": record["executed_at"]}
+
+        return await resolve(ref_a), await resolve(ref_b)
+    finally:
+        await exec_store.close()
+
+
+def _print_comparison(cmp: dict[str, Any]) -> None:
+    for label in ("a", "b"):
+        side = cmp[label]
+        ci = side["pass_rate_ci"]
+        rate = (
+            f"{side['passed'] / side['total']:.0%}, CI {_pct_range(ci)}"
+            if ci else "no cases"
+        )
+        click.echo(
+            f"{label.upper()}: {side['id']} ({side['executed_at']})  "
+            f"pass {side['passed']}/{side['total']} ({rate})"
+        )
+    click.echo()
+    click.echo(
+        f"Paired on {cmp['paired']} cases: both pass {cmp['both_pass']}, "
+        f"both fail {cmp['both_fail']}"
+    )
+    for key, arrow in (("pass_to_fail", "pass → fail"), ("fail_to_pass", "fail → pass")):
+        cases = cmp[key]
+        listed = f"  ({', '.join(cases)})" if cases else ""
+        click.echo(f"  {arrow}: {len(cases)}{listed}")
+    for key, label in (("only_in_a", "A"), ("only_in_b", "B")):
+        if cmp[key]:
+            click.echo(f"  only in {label} (not paired): {', '.join(cmp[key])}")
+    verdict = "significant" if cmp["significant"] else "not significant"
+    click.echo(f"McNemar exact p = {cmp['p_value']:.3g} — {verdict} at {cmp['alpha']}")
+
+
+def _load_suite_or_exit(suite: str) -> Any:
+    try:
+        return load_suite(Path(suite))
+    except FileNotFoundError:
+        click.echo(f"Error: Suite file not found: {suite}", err=True)
+        sys.exit(2)
+    except ValueError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        sys.exit(2)
+
 
 @eval_group.command("bless")
 @click.argument("suite", type=click.Path(exists=False))
