@@ -55,6 +55,7 @@ class Orchestrator:
         interactive: bool = True,
         cache: bool = False,
         offline: bool = False,
+        no_cache: bool = False,
         dispatcher: Dispatcher | None = None,
     ) -> None:
         self.artifact_store = artifact_store
@@ -84,6 +85,7 @@ class Orchestrator:
         # Node caching: run-level flags. Per-node `cache: true` also opts in.
         self._cache = cache
         self._offline = offline  # only-from-cache; a miss fails the node
+        self._no_cache = no_cache  # ignore node cache entirely (#151 eval trials)
         # Default cap; replaced per-run once the workflow spec is known.
         self._limiter = ConcurrencyLimiter(Settings().max_concurrency)
 
@@ -813,7 +815,8 @@ class Orchestrator:
 
         # Node cache: reuse a prior result when nothing that affects this node's
         # output has changed. Opt-in via run-level --cache or per-node cache:true.
-        cacheable = self._cache or node_spec.cache
+        # no_cache: repeated eval trials must each run for real (#151).
+        cacheable = not self._no_cache and (self._cache or node_spec.cache)
         cache_key: str | None = None
         if cacheable:
             from binex.runtime.cache_key import compute_cache_key

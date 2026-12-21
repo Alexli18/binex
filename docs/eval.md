@@ -112,13 +112,65 @@ The threshold compares the candidate run against its baseline with the same engi
 
 ```
 Options:
-  --parallel N          Run N cases concurrently (default: 1)
+  --parallel N          Run N cases (or trials) concurrently (default: 1)
   --json                Output full EvalResult as JSON
   --format github       Emit GitHub Actions annotations (::error / ::warning)
   --strict-baseline     Exit 1 if any case has no baseline
+  --trials N            Run each case N times (default: 1)
+  --min-pass-rate R     With --trials: share of trials that must pass (0..1, default: 1.0)
 ```
 
-**Exit codes**: `0` = all pass (or no_baseline without --strict-baseline); `1` = any fail; `2` = suite invalid.
+**Exit codes**: `0` = all pass (or no_baseline without --strict-baseline); `1` = any fail; `2` = suite or options invalid.
+
+#### Repeated trials
+
+One run of a non-deterministic agent says little about how reliable it is.
+`--trials N` runs every case N times. Each trial is a separate run (separate
+run id, scripted inputs replayed) with the **node cache turned off**, so a node
+with `cache: true` cannot answer every trial from its first run.
+
+Each trial has one outcome:
+
+| Outcome | Meaning |
+|---|---|
+| `pass` | the run passed the case |
+| `fail` | an assert failed, a threshold was violated, or the run did not complete |
+| `unknown` | it failed only on asserts whose judge could not decide |
+| `error` | no run (the workflow could not load or crashed), or an assert could not be evaluated |
+
+A case passes when its pass rate (passing trials / N) is at least
+`--min-pass-rate`. The default is `1.0`: every trial must pass. `--min-pass-rate 0.8`
+accepts 4 out of 5.
+
+```text
+$ binex eval run suite.yaml --trials 4
+  Trials: 4 per case, min pass rate 1.00
+Case       Verdict  …  Trials p/f/e/u   Rate
+flaky      fail     …  2/1/1/0          0.50
+
+Reliability over 4 trials (1 cases)
+    k   pass@k   pass^k
+    1   0.50     0.50
+    2   0.83     0.17
+    3   1.00     0.00
+    4   1.00     0.00
+  errors: 1 of 4 trials (counted as not passed)
+```
+
+`pass@k` is the chance that at least one of k trials passes, and `pass^k` the
+chance that all k pass. For a case with n trials and c passes they are the
+unbiased estimators `1 − C(n−c, k) / C(n, k)` and `C(c, k) / C(n, k)`, averaged
+over cases. `k = 1` is the plain pass rate. Errored trials count as not passed,
+and their number is printed separately so an outage is not mistaken for a
+regression.
+
+In `--json`, each case has `trials` (one entry per run: `trial`, `outcome`,
+`run_id`, asserts, deltas) and `pass_rate`. The result has `trials`,
+`min_pass_rate`, `total_trials`, `error_trials` and `reliability` (rows of `k`,
+`pass_at_k`, `pass_hat_k`, empty for a single trial). A case's `cost` is the sum
+over its trials. Its run-level fields (`run_id`, `similarity`, deltas,
+`assert_results`) are those of the last trial. With `--trials 1` (the default),
+the output is the same as before apart from the new fields.
 
 ### `binex eval bless <suite.yaml>`
 
@@ -128,6 +180,12 @@ Options:
   --run <id>     Use a specific run id
   --force        Skip suite+case tag verification
 ```
+
+Without `--run`, each case is blessed with the **last passing trial of the
+latest suite execution that ran it**. A run that failed is never picked by
+default: if that execution had no passing trial, the case is skipped with a
+message, and `--run` blesses a specific run explicitly. Results saved before
+trials existed count as one trial.
 
 ### `binex eval baselines <suite.yaml>`
 

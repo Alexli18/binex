@@ -42,12 +42,23 @@ def eval_group() -> None:
     help="Output format (default|github)",
 )
 @click.option("--strict-baseline", is_flag=True, help="Exit 1 if any case has no baseline")
+@click.option(
+    "--trials", type=click.IntRange(min=1), default=1, show_default=True,
+    help="Run each case N times (separate runs, node cache off) and report "
+         "pass rate, pass@k and pass^k",
+)
+@click.option(
+    "--min-pass-rate", type=click.FloatRange(0.0, 1.0), default=1.0, show_default=True,
+    help="With --trials: a case passes when at least this share of trials pass",
+)
 def eval_run(
     suite: str,
     parallel: int,
     json_out: bool,
     output_format: str,
     strict_baseline: bool,
+    trials: int,
+    min_pass_rate: float,
 ) -> None:
     """Run all cases in SUITE and compare against blessed baselines."""
     suite_path = Path(suite)
@@ -64,7 +75,10 @@ def eval_run(
 
     exec_store, art_store = _get_stores()
     try:
-        result = asyncio.run(_run_async(eval_suite, parallel, exec_store, art_store))
+        result = asyncio.run(_run_async(
+            eval_suite, parallel, exec_store, art_store,
+            trials=trials, min_pass_rate=min_pass_rate,
+        ))
     finally:
         asyncio.run(exec_store.close())
 
@@ -86,9 +100,13 @@ async def _run_async(
     parallel: int,
     exec_store: Any,
     art_store: Any,
+    *,
+    trials: int = 1,
+    min_pass_rate: float = 1.0,
 ) -> EvalResult:
     return await run_suite(
-        eval_suite, parallel=parallel, exec_store=exec_store, art_store=art_store
+        eval_suite, parallel=parallel, exec_store=exec_store, art_store=art_store,
+        trials=trials, min_pass_rate=min_pass_rate,
     )
 
 
@@ -113,14 +131,23 @@ def _print_table(result: EvalResult) -> None:
             f"{statuses.count('error')} error, {statuses.count('unknown')} unknown"
         )
     click.echo()
+    many = result.trials > 1
+    if many:
+        click.echo(
+            f"  Trials: {result.trials} per case, "
+            f"min pass rate {result.min_pass_rate:.2f}"
+        )
     col_w = [20, 12, 12, 12, 12, 20]
     header = (
         f"{'Case':<{col_w[0]}} {'Verdict':<{col_w[1]}} "
         f"{'Similarity':<{col_w[2]}} {'Cost Δ':<{col_w[3]}} "
         f"{'Latency Δms':<{col_w[4]}} Failed asserts"
     )
+    width = sum(col_w) + len(col_w) - 1  # row width before the trial columns
+    if many:
+        header = f"{header:<{width}}  {'Trials p/f/e/u':<16} Rate"
     click.echo(header)
-    click.echo("-" * sum(col_w))
+    click.echo("-" * (len(header) if many else sum(col_w)))
     for case_result in result.cases:
         sim = f"{case_result.similarity:.3f}" if case_result.similarity is not None else "-"
         cost = f"{case_result.cost_delta:+.4f}" if case_result.cost_delta is not None else "-"
@@ -140,7 +167,30 @@ def _print_table(result: EvalResult) -> None:
             f"{lat:<{col_w[4]}} "
             f"{failed}"
         )
+        if many:
+            counts = "/".join(
+                str(sum(t.outcome == o for t in case_result.trials))
+                for o in ("pass", "fail", "error", "unknown")
+            )
+            rate = case_result.pass_rate or 0.0
+            row = f"{row:<{width}}  {counts:<16} {rate:.2f}"
         click.echo(row)
+    click.echo()
+    if many:
+        _print_reliability(result)
+
+
+def _print_reliability(result: EvalResult) -> None:
+    """pass@k / pass^k table for --trials (#151)."""
+    click.echo(f"Reliability over {result.trials} trials ({result.total} cases)")
+    click.echo(f"  {'k':>3}   {'pass@k':<8} pass^k")
+    for row in result.reliability:
+        click.echo(f"  {int(row['k']):>3}   {row['pass_at_k']:<8.2f} {row['pass_hat_k']:.2f}")
+    if result.error_trials:
+        click.echo(
+            f"  errors: {result.error_trials} of {result.total_trials} trials "
+            "(counted as not passed)"
+        )
     click.echo()
 
 
@@ -167,7 +217,12 @@ def _print_github_annotations(result: EvalResult, suite_path: Path) -> None:
 @click.option("--run", "run_id", default=None, help="Bless a specific run id")
 @click.option("--force", is_flag=True, help="Allow blessing a run not tagged to this suite+case")
 def eval_bless(suite: str, case_id: str | None, run_id: str | None, force: bool) -> None:
-    """Bless latest runs as baselines for SUITE."""
+    """Bless runs as baselines for SUITE.
+
+    Without --run, each case gets the last passing trial of the latest suite
+    execution that ran it; a case whose latest execution had no passing trial
+    is skipped rather than blessed as a failure.
+    """
     suite_path = Path(suite)
     try:
         eval_suite = load_suite(suite_path)
@@ -183,6 +238,32 @@ def eval_bless(suite: str, case_id: str | None, run_id: str | None, force: bool)
         asyncio.run(_bless_async(eval_suite, case_id, run_id, force, exec_store))
     finally:
         asyncio.run(exec_store.close())
+
+
+async def latest_passing_trial(
+    exec_store: Any, suite_name: str, case_id: str,
+) -> str | None:
+    """Run to bless for a case, from the latest suite execution that ran it.
+
+    Returns the run id of that execution's last passing trial (#151), ``""``
+    when it had no passing trial, or ``None`` when no stored result covers the
+    case. Results saved before #151 have no ``trials`` and count as one trial:
+    the case run, passing when its verdict was not ``fail``.
+    """
+    for record in await exec_store.list_eval_results(limit=50, suite_name=suite_name):
+        case = next(
+            (c for c in record["payload"].get("cases", []) if c.get("case_id") == case_id),
+            None,
+        )
+        if case is None:
+            continue
+        trials = case.get("trials") or [{
+            "run_id": case.get("run_id"),
+            "outcome": "fail" if case.get("verdict") == "fail" else "pass",
+        }]
+        passing = [t["run_id"] for t in trials if t.get("outcome") == "pass" and t.get("run_id")]
+        return passing[-1] if passing else ""
+    return None
 
 
 async def _bless_async(
@@ -219,8 +300,15 @@ async def _bless_async(
             if not case_runs:
                 click.echo(f"  {case.id}: no tagged runs found, skipping")
                 continue
-            # Latest run = last in list (creation order)
-            chosen_run_id = case_runs[-1].run_id
+            latest = await latest_passing_trial(exec_store, eval_suite.name, case.id)
+            if latest == "":
+                click.echo(
+                    f"  {case.id}: no passing run in the latest execution, skipping "
+                    "(use --run to bless a specific run)"
+                )
+                continue
+            # No eval result recorded for this case: the latest run, as before.
+            chosen_run_id = latest or case_runs[-1].run_id
 
         await exec_store.set_baseline(eval_suite.name, case.id, chosen_run_id)
         click.echo(f"  Blessed {case.id} → {chosen_run_id}")

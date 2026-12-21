@@ -28,11 +28,15 @@
 
 - **Judges may answer `unknown`, and that fails the step.** The judge prompts now invite `UNKNOWN` when the output does not contain enough to decide. A judge that used to guess PASS on such cases now blocks the node or fails the case. Make the rubric answerable from the output, or give the judged node the context it needs. `AssertResult.status` and `binex.eval.JudgeStatus` gain the value `"unknown"`, so code that matches on these statuses must handle it. (#154)
 
+- **`eval bless` no longer blesses a failed run by default.** Without `--run`, it picks the last *passing* trial of the latest suite execution that ran the case. When that execution has none, it skips the case with a message instead of blessing the latest (failed) run. Use `--run <id>` to bless a specific run. (#151)
+
 - **The database is backed up before a schema upgrade.** The first time this version opens a `.binex/binex.db` written by an older release, it copies the file to `.binex/binex.db.pre-migration-v<N>.bak` before migrating. Expect one such file per existing store after upgrading; it is safe to delete once you are satisfied. If the backup cannot be written (for example, the disk is full), Binex stops with the error and leaves the database untouched. To roll back, stop Binex and copy the `.bak` over `binex.db`. The migrations themselves only add columns. A database written by v0.8.1 upgrades with no schema change and stays readable by v0.8.1; this is checked against a fixture written by the v0.8.1 release.
 
 ### Features
 
 - **LLM judges can answer `unknown`** — a judge without enough evidence to decide used to have to guess. Both judges are now told to answer `UNKNOWN` instead: the node judge with `UNKNOWN: <what is missing>`, the eval-suite judge with `{"verdict": "unknown"}` (`{"verdict": "pass"|"fail"|"unknown"}`, where the old `{"pass": bool}` is still accepted). `unknown` is its own status. It is not a pass: it blocks the node (`assertion unknown: … [unknown] judge could not decide: …`) and fails the case. It is reported apart from rejections and errors, and `eval run` prints `Asserts: N failed, N error, N unknown`. (#154)
+
+- **`binex eval run --trials N`** — runs every case N times, each trial a separate run with the node cache off. It reports per case the passed / failed / error / unknown trials and the pass rate, and for the suite the unbiased `pass@k` and `pass^k` for k = 1..N, with errored trials counted separately. `--min-pass-rate R` (default 1.0) sets how many trials must pass for the case to pass. `--json` gains `trials` / `pass_rate` per case and `trials`, `min_pass_rate`, `total_trials`, `error_trials`, `reliability` on the result. (#151)
 
 - **`binex eval golden --baseline SUITE:CASE`** — a blessed eval baseline can be used as the golden run directly instead of looking up and pasting its run id; an unblessed case exits 2 naming the `bless` command that fixes it. `--json` is accepted on `golden` too (`--json-output` stays as an alias). (#138)
 

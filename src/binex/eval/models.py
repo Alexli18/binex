@@ -172,8 +172,39 @@ class AssertResult(BaseModel):
     reason: str
 
 
+TrialOutcome = Literal["pass", "fail", "error", "unknown"]
+
+
+class EvalTrialResult(BaseModel):
+    """One run of a case (#151). A case run once has exactly one trial.
+
+    ``outcome``: ``pass`` (the run passed the case), ``fail`` (an assert failed,
+    a threshold was violated or the run did not complete), ``unknown`` (it
+    failed only on asserts whose judge could not decide), ``error`` (no run, or
+    an assert could not be evaluated) — kept apart from failures.
+    """
+
+    trial: int
+    outcome: TrialOutcome
+    run_id: str | None = None
+    similarity: float | None = None
+    cost: float | None = None
+    judge_cost: float | None = None
+    cost_delta: float | None = None
+    latency_delta_ms: int | None = None
+    violated_thresholds: list[str] = Field(default_factory=list)
+    assert_results: list[AssertResult] = Field(default_factory=list)
+    error: str | None = None
+
+
 class EvalCaseResult(BaseModel):
-    """Result of running a single eval case."""
+    """Result of running a single eval case.
+
+    With several trials (#151), the run-level fields (run_id, similarity,
+    deltas, assert_results, error) are those of the last trial, ``cost`` and
+    ``judge_cost`` are summed over trials, and ``verdict`` comes from
+    ``pass_rate`` against the suite run's minimum pass rate.
+    """
 
     case_id: str
     verdict: Literal["pass", "fail", "no_baseline"]
@@ -187,6 +218,8 @@ class EvalCaseResult(BaseModel):
     violated_thresholds: list[str] = Field(default_factory=list)
     assert_results: list[AssertResult] = Field(default_factory=list)
     error: str | None = None
+    trials: list[EvalTrialResult] = Field(default_factory=list)
+    pass_rate: float | None = None
 
 
 class EvalResult(BaseModel):
@@ -202,6 +235,12 @@ class EvalResult(BaseModel):
     total_cost: float  # sum of the actual cost of every case run, judges included
     judge_cost: float = 0.0  # of which LLM judges (#147)
     cases: list[EvalCaseResult]
+    # Repeated trials (#151)
+    trials: int = 1
+    min_pass_rate: float = 1.0
+    total_trials: int = 0
+    error_trials: int = 0
+    reliability: list[dict[str, float]] = Field(default_factory=list)  # k, pass_at_k, pass_hat_k
 
 
 __all__ = [
@@ -213,4 +252,6 @@ __all__ = [
     "AssertResult",
     "EvalCaseResult",
     "EvalResult",
+    "EvalTrialResult",
+    "TrialOutcome",
 ]
