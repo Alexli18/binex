@@ -262,6 +262,16 @@ def _verdict_status(verdict: dict[str, Any]) -> str:
     return status
 
 
+async def run_llm_judge(
+    assert_def: EvalAssert, content: str, *, ledger: JudgeLedger | None = None,
+) -> AssertResult:
+    """Judge ``content`` with an ``llm_judge`` assert, exactly as a suite does.
+
+    Public entry for callers outside the suite runner (judge calibration, #152).
+    """
+    return await _eval_llm_judge(0, assert_def, content, ledger=ledger)
+
+
 async def _eval_llm_judge(
     idx: int, assert_def: EvalAssert, content: str, *, ledger: JudgeLedger | None = None,
 ) -> AssertResult:
