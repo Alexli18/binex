@@ -98,3 +98,62 @@ async def test_failing_assertion_blocks_dependents() -> None:
     assert summary.status != "completed"
     # n1 failed; n2 must not have completed.
     assert summary.completed_nodes == 0
+
+
+# ---------------------------------------------------------------------------
+# #145: a judge that could not answer blocks the node as an *error*, not as a
+# rejection. Only litellm.acompletion is stubbed; the judge itself is real.
+# ---------------------------------------------------------------------------
+
+def _judge_wf(name: str) -> dict:
+    return {
+        "name": name,
+        "nodes": {
+            "n1": {
+                "agent": "local://echo",
+                "outputs": ["result"],
+                "assertions": [{"name": "polite", "judge": "must be polite"}],
+            },
+            "n2": {
+                "agent": "local://echo",
+                "outputs": ["final"],
+                "depends_on": ["n1"],
+            },
+        },
+    }
+
+
+async def _node_errors(orch: Orchestrator, run_id: str) -> dict[str, str]:
+    records = await orch.execution_store.list_records(run_id)
+    return {r.task_id: r.error for r in records if r.error}
+
+
+@pytest.mark.asyncio
+async def test_judge_outage_blocks_node_as_assertion_error() -> None:
+    from unittest.mock import AsyncMock, patch
+
+    orch = _orch("hello there")
+    with patch("litellm.acompletion", AsyncMock(side_effect=RuntimeError("503 upstream"))):
+        summary = await orch.run_workflow(_judge_wf("judge-outage"))
+
+    assert summary.status != "completed"
+    assert summary.completed_nodes == 0  # n2 never ran
+    errors = await _node_errors(orch, summary.run_id)
+    assert errors["n1"].startswith("assertion error: ")
+    assert "[error] judge error: RuntimeError: 503 upstream" in errors["n1"]
+    assert "judge rejected" not in errors["n1"]
+
+
+@pytest.mark.asyncio
+async def test_judge_rejection_blocks_node_as_assertion_failed() -> None:
+    from unittest.mock import AsyncMock, patch
+
+    orch = _orch("go away")
+    reply = {"choices": [{"message": {"content": "FAIL: rude"}}]}
+    with patch("litellm.acompletion", AsyncMock(return_value=reply)):
+        summary = await orch.run_workflow(_judge_wf("judge-reject"))
+
+    assert summary.status != "completed"
+    errors = await _node_errors(orch, summary.run_id)
+    assert errors["n1"].startswith("assertion failed: ")
+    assert "judge rejected: rude" in errors["n1"]

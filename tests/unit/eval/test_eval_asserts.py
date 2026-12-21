@@ -325,3 +325,82 @@ async def test_llm_judge_non_object_json_is_an_error_not_a_crash():
         )
     assert result.status == "error"
     assert "expected a JSON object" in result.reason
+
+
+# ---------------------------------------------------------------------------
+# llm_judge — the verdict must be a JSON boolean (#144)
+# Goes through the real _call_llm_judge; only litellm.acompletion is stubbed.
+# ---------------------------------------------------------------------------
+
+def _judge_reply(text: str):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(choices=[SimpleNamespace(
+        message=SimpleNamespace(content=text),
+    )])
+
+
+async def _judge_with_reply(text: str):
+    from unittest.mock import AsyncMock, patch
+
+    from binex.eval.suite_asserts import _eval_llm_judge
+
+    mock = AsyncMock(return_value=_judge_reply(text))
+    with patch("litellm.acompletion", mock):
+        result = await _eval_llm_judge(
+            0, EvalAssert(type="llm_judge", prompt="ok?", model="m"), "output",
+        )
+    return result, mock
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [
+    '{"pass": "false", "reason": "bad"}',
+    '{"pass": "true", "reason": "looks fine"}',
+    '{"pass": 1, "reason": "numeric"}',
+    '{"pass": 0, "reason": "numeric"}',
+    '{"pass": null, "reason": "null"}',
+    '{"reason": "no verdict at all"}',
+])
+async def test_llm_judge_non_boolean_pass_is_an_error(reply):
+    result, _ = await _judge_with_reply(reply)
+    assert result.status == "error"
+    assert "non-boolean" in result.reason
+
+
+@pytest.mark.asyncio
+async def test_llm_judge_fenced_json_true_passes():
+    result, _ = await _judge_with_reply(
+        '```json\n{"pass": true, "reason": "cites a source"}\n```'
+    )
+    assert result.status == "passed"
+    assert result.reason == "cites a source"
+
+
+@pytest.mark.asyncio
+async def test_llm_judge_fenced_json_false_fails():
+    result, _ = await _judge_with_reply(
+        '```json\n{"pass": false, "reason": "no source"}\n```'
+    )
+    assert result.status == "failed"
+    assert result.reason == "no source"
+
+
+@pytest.mark.asyncio
+async def test_llm_judge_non_json_reply_is_an_error():
+    result, _ = await _judge_with_reply("Yes, it passes.")
+    assert result.status == "error"
+    assert "not JSON" in result.reason
+
+
+@pytest.mark.asyncio
+async def test_llm_judge_runs_at_temperature_zero():
+    _, mock = await _judge_with_reply('{"pass": true, "reason": "ok"}')
+    assert mock.await_args.kwargs["temperature"] == 0
+
+
+@pytest.mark.asyncio
+async def test_llm_judge_non_string_reason_is_stringified():
+    result, _ = await _judge_with_reply('{"pass": false, "reason": ["a", "b"]}')
+    assert result.status == "failed"
+    assert isinstance(result.reason, str)

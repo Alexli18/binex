@@ -902,7 +902,9 @@ class Orchestrator:
         start_ms: int,
     ) -> str | None:
         """Evaluate a node's declared assertions. Returns an error message if any
-        fail (so the caller can fail the node), or None when all pass.
+        do not pass (so the caller can fail the node), or None when all pass.
+        The message starts with ``assertion failed:`` when an assertion was
+        violated, or ``assertion error:`` when only the judge could not answer.
         """
         from binex.eval.judge import make_judge
         from binex.eval.node_assertions import evaluate_assertions, summarize_failures
@@ -921,7 +923,9 @@ class Orchestrator:
         )
         if all(o.passed for o in outcomes):
             return None
-        return "assertion failed: " + summarize_failures(outcomes)
+        # A rejection anywhere wins; only judge errors → "assertion error" (#145).
+        kind = "failed" if any(o.status == "failed" for o in outcomes) else "error"
+        return f"assertion {kind}: " + summarize_failures(outcomes)
 
     # ------------------------------------------------------------------
     # Node cache

@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import os
 
-from binex.eval.node_assertions import JudgeFn
+from binex.eval.node_assertions import JudgeFn, JudgeStatus
 from binex.models.assertion import Assertion
 
 logger = logging.getLogger(__name__)
@@ -31,24 +31,28 @@ def resolve_judge_model(model: str | None) -> str:
     return model or os.environ.get("BINEX_JUDGE_MODEL") or DEFAULT_JUDGE_MODEL
 
 
-def parse_verdict(text: str) -> tuple[bool, str]:
-    """Parse a judge reply into (passed, reason). Ambiguous replies fail closed."""
+def parse_verdict(text: str) -> tuple[JudgeStatus, str]:
+    """Parse a judge reply into (status, reason).
+
+    An ambiguous reply is ``error``: it still blocks the node (fail closed), but
+    is not counted as the judge rejecting the output.
+    """
     stripped = text.strip()
     lowered = stripped.lower()
     if lowered.startswith("pass"):
-        return True, stripped[4:].lstrip(": ").strip() or "pass"
+        return "passed", stripped[4:].lstrip(": ").strip() or "pass"
     if lowered.startswith("fail"):
-        return False, stripped[4:].lstrip(": ").strip() or "fail"
-    # No clear verdict: fail closed so a broken judge never green-lights a regression.
-    return False, f"unparseable judge reply: {stripped[:120]!r}"
+        return "failed", stripped[4:].lstrip(": ").strip() or "fail"
+    return "error", f"unparseable judge reply: {stripped[:120]!r}"
 
 
 def make_judge(default_model: str | None = None) -> JudgeFn:
     """Build a ``JudgeFn``. The model is resolved per-assertion (``judge_model``),
-    falling back to ``default_model``/env/default. Any judge error fails closed.
+    falling back to ``default_model``/env/default. A call that fails returns
+    ``error`` — it blocks the node, but is distinguishable from a rejection.
     """
 
-    async def _judge(assertion: Assertion, content: str) -> tuple[bool, str]:
+    async def _judge(assertion: Assertion, content: str) -> tuple[JudgeStatus, str]:
         import litellm
 
         resolved = resolve_judge_model(assertion.judge_model or default_model)
@@ -65,7 +69,7 @@ def make_judge(default_model: str | None = None) -> JudgeFn:
             reply = resp["choices"][0]["message"]["content"] or ""
         except Exception as exc:  # noqa: BLE001 — judge must never crash the run
             logger.warning("judge call failed (%s): %s", resolved, exc)
-            return False, f"judge error: {exc}"
+            return "error", f"{type(exc).__name__}: {exc}"
         return parse_verdict(reply)
 
     return _judge

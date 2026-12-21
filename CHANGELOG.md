@@ -6,9 +6,16 @@
 
 - **Node assertions now see artifact content as JSON, not `str()`.** Node assertions (`assertions:` on a node) and eval suite asserts used to stringify a structured artifact differently — `str(dict)` versus `json.dumps` — so the same `contains:` check could pass in one and fail in the other. Both now use JSON, the form shown in artifact files and `--json`. A node assertion written against the single-quoted Python form (`contains: "'decision'"`) must switch to double quotes (`contains: '"decision"'`). Checks on bare values (`contains: approved`) are unaffected. (#138)
 
+- **Custom node-assertion judges return a status, not a bool.** A `JudgeFn` passed to `binex.eval.evaluate_assertions` must now return `("passed" | "failed" | "error", reason)`. On `error`, return the bare cause; the `judge error:` prefix is added for you. (#145)
+
 ### Features
 
 - **`binex eval golden --baseline SUITE:CASE`** — a blessed eval baseline can be used as the golden run directly instead of looking up and pasting its run id; an unblessed case exits 2 naming the `bless` command that fixes it. `--json` is accepted on `golden` too (`--json-output` stays as an alias). (#138)
+
+### Bug Fixes
+
+- **Eval suite `llm_judge` no longer passes on `"pass": "false"`** — the verdict was `bool(verdict.get("pass"))`, so any non-empty string (including `"false"`) passed the case. Only a JSON boolean is a verdict now; anything else is an `error`. A reply in a Markdown code fence is accepted instead of erroring, and the judge runs at `temperature=0`. (#144)
+- **Node assertion judge: an outage is no longer reported as a rejection** — an API error or unparseable reply used to produce the same `assertion failed: … judge rejected: …` as a real `FAIL`. It now blocks the node with `assertion error: … [error] judge error: <cause>`. `binex.eval.JudgeFn` returns a status (`"passed" | "failed" | "error"`) instead of a bool, and `AssertionOutcome` gains `status` (`passed` remains as a property). (#145)
 
 ### Chore
 

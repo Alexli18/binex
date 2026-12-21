@@ -170,8 +170,14 @@ def _eval_json_path(idx: int, assert_def: EvalAssert, content: str) -> AssertRes
 
 
 async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, Any]:
-    """Call litellm for an llm_judge assert. Returns {"pass": bool, "reason": str}."""
+    """Call litellm for an llm_judge assert and return the parsed JSON object.
+
+    The reply goes through the shared ``repair_json_text`` (strips a Markdown
+    fence, trailing commas). The type of ``pass`` is checked by the caller.
+    """
     import litellm
+
+    from binex.runtime.json_repair import repair_json_text
 
     system = (
         "You are an AI output evaluator. Respond ONLY with valid JSON: "
@@ -186,9 +192,13 @@ async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, An
             {"role": "system", "content": system},
             {"role": "user", "content": user_msg},
         ],
+        temperature=0,
     )
     raw = response.choices[0].message.content or ""
-    verdict = json.loads(raw)
+    repaired = repair_json_text(raw)
+    if repaired is None:
+        raise ValueError(f"judge reply is not JSON: {raw[:120]!r}")
+    verdict = json.loads(repaired)
     if not isinstance(verdict, dict):
         raise ValueError(f"judge returned {type(verdict).__name__}, expected a JSON object")
     return verdict
@@ -197,8 +207,15 @@ async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, An
 async def _eval_llm_judge(idx: int, assert_def: EvalAssert, content: str) -> AssertResult:
     try:
         verdict = await _call_llm_judge(content, assert_def.prompt, assert_def.model)  # type: ignore[arg-type]
-        passed = bool(verdict.get("pass"))
-        reason = verdict.get("reason", "")
+        passed = verdict.get("pass")
+        # Only a JSON boolean is a verdict: bool("false") is True (#144).
+        if not isinstance(passed, bool):
+            return AssertResult(
+                assert_index=idx, type="llm_judge", status="error",
+                reason=f'judge returned non-boolean "pass": {passed!r}',
+            )
+        raw_reason = verdict.get("reason", "")
+        reason = raw_reason if isinstance(raw_reason, str) else str(raw_reason)
         return AssertResult(
             assert_index=idx, type="llm_judge",
             status="passed" if passed else "failed",
