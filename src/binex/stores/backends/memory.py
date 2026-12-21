@@ -174,15 +174,20 @@ class InMemoryExecutionStore:
 
     async def get_run_cost_summary(self, run_id: str) -> RunCostSummary:
         # Replay (#74) is experimentation spend — excluded from aggregation.
+        # Judge spend (#147) is in the total, but in no node's cost.
         records = [r for r in await self.list_costs(run_id) if r.source != "replay"]
-        total_cost = sum(r.cost for r in records)
         node_costs: dict[str, float] = {}
+        judge_cost = 0.0
         for r in records:
-            node_costs[r.task_id] = node_costs.get(r.task_id, 0.0) + r.cost
+            if r.source == "judge":
+                judge_cost += r.cost
+            else:
+                node_costs[r.task_id] = node_costs.get(r.task_id, 0.0) + r.cost
         return RunCostSummary(
             run_id=run_id,
-            total_cost=total_cost,
+            total_cost=sum(node_costs.values()) + judge_cost,
             node_costs=node_costs,
+            judge_cost=judge_cost,
         )
 
     # ------------------------------------------------------------------

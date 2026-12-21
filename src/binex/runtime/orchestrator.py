@@ -74,6 +74,7 @@ class Orchestrator:
         # Shared workspace (#75): per-run git-backed dir + writer serialization.
         self._workspace: Any = None
         self._workspace_lock: Any = None
+        self._judge_ledger: Any = None  # per-run JudgeLedger (#147)
         self._stream = stream
         self._stream_callback = stream_callback
         self._event_callback = event_callback
@@ -154,6 +155,16 @@ class Orchestrator:
         self._pending_feedback = {}
         run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
+
+        # Judge spend (#147): recorded, and checked against the budget per call.
+        # Only built when a node has a judge — it pulls in litellm (slow import).
+        self._judge_ledger = None
+        if any(a.judge for n in spec.nodes.values() for a in n.assertions):
+            from binex.eval.judge_ledger import JudgeLedger
+
+            self._judge_ledger = JudgeLedger(
+                self.execution_store, run_id, spec.budget, prior_cost=prior_cost,
+            )
 
         # Shared workspace (#75): materialize a git-backed dir for this run.
         self._workspace = None
@@ -271,9 +282,18 @@ class Orchestrator:
                 if exc is not None:
                     logger.error("Node execution task crashed: %s", exc)
 
-            # Update accumulated cost from store
+            # Update accumulated cost from store (nodes + judges)
             cost_summary = await self.execution_store.get_run_cost_summary(run_id)
             accumulated_cost = prior_cost + cost_summary.total_cost
+
+            # A judge call refused under policy "stop" means the budget is spent:
+            # stop dispatching, the same as the batch check does (#147).
+            if (
+                self._judge_ledger is not None and self._judge_ledger.exceeded
+                and not budget_exceeded
+            ):
+                budget_exceeded = True
+                skip_all_remaining(scheduler, scheduler.ready_nodes())
 
         summary.completed_at = datetime.now(UTC)
         summary.completed_nodes = len(scheduler.completed)
@@ -907,12 +927,16 @@ class Orchestrator:
         violated, or ``assertion error:`` when only the judge could not answer.
         """
         from binex.eval.judge import make_judge
+        from binex.eval.judge_ledger import judge_task_id
         from binex.eval.node_assertions import evaluate_assertions, summarize_failures
 
         content = output_artifacts[0].content if output_artifacts else ""
         latency_ms = now_ms() - start_ms
         node_cost = await self.execution_store.get_node_cost(run_id, node_id)
-        judge = make_judge() if any(a.judge for a in node_spec.assertions) else None
+        judge = (
+            make_judge(ledger=self._judge_ledger, task_id=judge_task_id(node_id))
+            if any(a.judge for a in node_spec.assertions) else None
+        )
 
         outcomes = await evaluate_assertions(
             node_spec.assertions,

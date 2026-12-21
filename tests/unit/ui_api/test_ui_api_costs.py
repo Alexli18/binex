@@ -71,3 +71,21 @@ async def test_get_costs_empty(client, stores):
     assert data["run_id"] == "run-1"
     assert data["total_cost"] == 0.0
     assert data["records"] == []
+
+
+@pytest.mark.asyncio
+async def test_get_costs_reports_judge_spend(client, stores):
+    """#147: judge spend is in total_cost, reported as judge_cost, listed by source."""
+    exec_store, art_store = stores
+    await exec_store.record_cost(_make_cost_record("run-1", "writer", 0.034, id="c1"))
+    for i, cost in enumerate((0.0005, 0.0003)):  # two judge calls, same node+model
+        await exec_store.record_cost(_make_cost_record(
+            "run-1", "writer::judge", cost, "gpt-4o-mini", id=f"j{i}", source="judge",
+        ))
+
+    with patch("binex.ui.api.costs._get_stores", return_value=(exec_store, art_store)):
+        data = (await client.get("/api/v1/runs/run-1/costs")).json()
+
+    assert data["judge_cost"] == pytest.approx(0.0008)
+    assert data["total_cost"] == pytest.approx(0.0348)
+    assert [r["source"] for r in data["records"]].count("judge") == 2

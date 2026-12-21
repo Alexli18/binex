@@ -10,9 +10,13 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from binex.eval.node_assertions import JudgeFn, JudgeStatus
 from binex.models.assertion import Assertion
+
+if TYPE_CHECKING:
+    from binex.eval.judge_ledger import JudgeLedger
 
 logger = logging.getLogger(__name__)
 
@@ -108,10 +112,18 @@ def parse_verdict(text: str) -> tuple[JudgeStatus, str]:
     return "error", f"unparseable judge reply: {stripped[:120]!r}"
 
 
-def make_judge(default_model: str | None = None) -> JudgeFn:
+def make_judge(
+    default_model: str | None = None,
+    *,
+    ledger: JudgeLedger | None = None,
+    task_id: str = "judge",
+) -> JudgeFn:
     """Build a ``JudgeFn``. The model is resolved per-assertion (``judge_model``),
     falling back to ``default_model``/env/default. A call that fails returns
     ``error`` — it blocks the node, but is distinguishable from a rejection.
+
+    With a ``ledger`` (#147) every call is checked against the run's budget
+    first and its actual spend is recorded under ``task_id``.
     """
 
     async def _judge(assertion: Assertion, content: str) -> tuple[JudgeStatus, str]:
@@ -124,10 +136,15 @@ def make_judge(default_model: str | None = None) -> JudgeFn:
         except ValueError as exc:
             return "error", str(exc)
         clip = clip_for_judge(content, limit)
+        user = f"RUBRIC:\n{rubric}\n\nOUTPUT:\n{clip.text}"
         messages = [
             {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": f"RUBRIC:\n{rubric}\n\nOUTPUT:\n{clip.text}"},
+            {"role": "user", "content": user},
         ]
+        reservation = await ledger.reserve(resolved, _SYSTEM + user) if ledger else None
+        if reservation is not None and not reservation.allowed:
+            return "error", reservation.reason
+        resp = None
         try:
             resp = await litellm.acompletion(
                 model=resolved, messages=messages, temperature=0,
@@ -136,6 +153,11 @@ def make_judge(default_model: str | None = None) -> JudgeFn:
         except Exception as exc:  # noqa: BLE001 — judge must never crash the run
             logger.warning("judge call failed (%s): %s", resolved, exc)
             return "error", f"{type(exc).__name__}: {exc}"
+        finally:
+            if ledger is not None and reservation is not None:
+                await ledger.settle(
+                    reservation, task_id=task_id, model=resolved, response=resp,
+                )
         status, reason = parse_verdict(reply)
         return apply_truncation(status, reason, clip, "judge_max_chars")
 
