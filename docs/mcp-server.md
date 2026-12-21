@@ -171,6 +171,6 @@ Returns `{"id", "run_id", "type", "content", "lineage"}`. Content is **not trunc
 ## Notes
 
 - **Response truncation**: all tools except `get_artifact` truncate artifact content at 4 000 characters. Truncated values include a suffix of the form `... [truncated N chars — use get_artifact('<id>') for full content]`.
-- **Error shape**: on failure, tools return `{"error": "<human message>", "code": "<error_code>"}` where `code` is one of: `not_found`, `invalid_input`, `unsupported`, `execution_error`.
+- **Error shape**: on failure, tools return `{"error": "<human message>", "code": "<error_code>"}` with the MCP result's `isError` flag set, where `code` is one of: `not_found`, `invalid_input`, `unsupported`, `workflow_drift` (`replay_node` on a changed workflow — see `allow_drift`), `execution_error`.
 - **Store isolation**: the server reads and writes the same `.binex/` directory as the CLI. Run the server from your project root so it finds the correct stores.
 - **Logging**: all server-side logs go to stderr and do not interfere with the JSON-RPC framing on stdout.

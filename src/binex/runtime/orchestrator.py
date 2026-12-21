@@ -7,12 +7,12 @@ import contextlib
 import logging
 import os
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 import click
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from binex.graph.dag import DAG
 from binex.graph.scheduler import Scheduler
@@ -31,7 +31,7 @@ from binex.runtime.budget import (
     skip_all_remaining,
 )
 from binex.runtime.concurrency import ConcurrencyLimiter
-from binex.runtime.dispatcher import Dispatcher, _backoff_delay
+from binex.runtime.dispatcher import Dispatcher
 from binex.settings import Settings
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
@@ -55,11 +55,18 @@ class Orchestrator:
         interactive: bool = True,
         cache: bool = False,
         offline: bool = False,
+        dispatcher: Dispatcher | None = None,
     ) -> None:
         self.artifact_store = artifact_store
         self.execution_store = execution_store
-        self.dispatcher = Dispatcher(event_callback=self._emit_event)
+        # Replay/resume hand in the dispatcher their caller registered adapters on.
+        if dispatcher is None:
+            dispatcher = Dispatcher(event_callback=self._emit_event)
+        elif dispatcher.event_callback is None:
+            dispatcher.event_callback = self._emit_event
+        self.dispatcher = dispatcher
         self._pending_feedback: dict[str, list[Artifact]] = {}
+        self._active_run = False
         # Dynamic fan-out (#77): per-run foreach bookkeeping.
         self._foreach_groups: dict[str, Any] = {}  # aggregator_id -> ForeachGroup
         self._worker_group: dict[str, Any] = {}     # worker_id -> ForeachGroup
@@ -71,6 +78,8 @@ class Orchestrator:
         self._stream_callback = stream_callback
         self._event_callback = event_callback
         self._interactive = interactive
+        # Serializes terminal prompts from concurrently running nodes.
+        self._prompt_lock = asyncio.Lock()
         # Node caching: run-level flags. Per-node `cache: true` also opts in.
         self._cache = cache
         self._offline = offline  # only-from-cache; a miss fails the node
@@ -90,16 +99,43 @@ class Orchestrator:
         *,
         user_vars: dict[str, str] | None = None,
         run_id: str | None = None,
+        seeded: Mapping[str, list[Artifact]] | None = None,
+        prior_cost: float = 0.0,
     ) -> RunSummary:
+        """Run *workflow* to completion.
+
+        ``seeded`` marks nodes as already done with the given output artifacts
+        (replay and resume reuse an earlier run's results this way, so every
+        other node goes through exactly the same engine as a fresh run).
+        ``prior_cost`` is spend already attributed to this run's lineage; it
+        counts toward the workflow budget and the reported total.
+        """
         if isinstance(workflow, dict):
             spec = WorkflowSpec(**workflow)
         else:
-            spec = workflow
+            # Dynamic fan-out adds worker/aggregator nodes to the spec during the
+            # run; work on a copy so the caller's spec (UI, re-runs) stays intact.
+            spec = workflow.model_copy(deep=True)
 
-        tracer = get_tracer()
-        with tracer.start_as_current_span("binex.run") as span:
-            span.set_attribute("workflow.name", spec.name)
-            return await self._run_workflow_inner(spec, span, run_id=run_id)
+        # Per-run bookkeeping (foreach groups, workspace, pending feedback) lives
+        # on the instance, so one Orchestrator runs one workflow at a time.
+        # Fail loudly instead of letting two runs corrupt each other's state.
+        if self._active_run:
+            raise RuntimeError(
+                "Orchestrator is already running a workflow; "
+                "create one Orchestrator per concurrent run",
+            )
+        self._active_run = True
+        try:
+            tracer = get_tracer()
+            with tracer.start_as_current_span("binex.run") as span:
+                span.set_attribute("workflow.name", spec.name)
+                return await self._run_workflow_inner(
+                    spec, span, run_id=run_id,
+                    seeded=seeded or {}, prior_cost=prior_cost,
+                )
+        finally:
+            self._active_run = False
 
     async def _run_workflow_inner(
         self,
@@ -107,12 +143,15 @@ class Orchestrator:
         span: Any,
         *,
         run_id: str | None = None,
+        seeded: Mapping[str, list[Artifact]],
+        prior_cost: float,
     ) -> RunSummary:
         dag = DAG.from_workflow(spec)
         scheduler = Scheduler(dag)
         self._foreach_groups = {}
         self._worker_group = {}
         self._tolerated_failures = set()
+        self._pending_feedback = {}
         run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
 
@@ -168,7 +207,10 @@ class Orchestrator:
         # node_id -> list of output artifacts
         node_artifacts: dict[str, list[Artifact]] = {}
         node_artifacts_history: dict[str, list[list[Artifact]]] = {}
-        accumulated_cost = 0.0
+        for node_id, artifacts in seeded.items():
+            node_artifacts[node_id] = list(artifacts)
+            scheduler.mark_completed(node_id)
+        accumulated_cost = prior_cost
         budget_exceeded = False
         budget_warned = False
 
@@ -231,7 +273,7 @@ class Orchestrator:
 
             # Update accumulated cost from store
             cost_summary = await self.execution_store.get_run_cost_summary(run_id)
-            accumulated_cost = cost_summary.total_cost
+            accumulated_cost = prior_cost + cost_summary.total_cost
 
         summary.completed_at = datetime.now(UTC)
         summary.completed_nodes = len(scheduler.completed)
@@ -505,13 +547,65 @@ class Orchestrator:
 
             scheduler.mark_running(node_id)
             tasks.append(
-                self._execute_node(
+                self._guarded_execute_node(
                     spec, dag, scheduler, run_id, trace_id,
                     node_id, node_artifacts, accumulated_cost,
                     node_artifacts_history,
                 )
             )
         return tasks
+
+    async def _guarded_execute_node(
+        self,
+        spec: WorkflowSpec,
+        dag: DAG,
+        scheduler: Scheduler,
+        run_id: str,
+        trace_id: str,
+        node_id: str,
+        node_artifacts: dict[str, list[Artifact]],
+        accumulated_cost: float,
+        node_artifacts_history: dict[str, list[list[Artifact]]],
+    ) -> None:
+        """Run a node; if its coroutine crashes, fail the node *visibly*.
+
+        `_execute_node` records failures it anticipates (adapter errors,
+        assertions). Anything it does not — a store error, a bug — used to be
+        only logged by the run loop: the node stayed "running", no
+        ``node:failed`` event fired and the cause never reached the history.
+        """
+        try:
+            await self._execute_node(
+                spec, dag, scheduler, run_id, trace_id,
+                node_id, node_artifacts, accumulated_cost,
+                node_artifacts_history,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Node '%s' crashed", node_id)
+            if node_id not in scheduler.running:
+                return  # already resolved before the crash; nothing to fix up
+            scheduler.mark_failed(node_id)
+            error_msg = f"internal error: {type(exc).__name__}: {exc}"
+            await self._emit_event({
+                "type": "node:failed",
+                "run_id": run_id,
+                "node_id": node_id,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "error": error_msg,
+            })
+            try:
+                await record_execution(
+                    self.execution_store,
+                    run_id=run_id, node_id=node_id,
+                    agent_id=spec.nodes[node_id].agent,
+                    status=TaskStatus.FAILED,
+                    input_artifacts=[], output_artifacts=[],
+                    latency_ms=0, trace_id=trace_id, error=error_msg,
+                )
+            except Exception:  # the store itself may be what failed
+                logger.exception("Could not record crash of node '%s'", node_id)
 
     @staticmethod
     def _determine_final_status(
@@ -601,11 +695,10 @@ class Orchestrator:
 
         # warn — interactive prompt or safe default
         if self._interactive:
-            proceed = click.confirm(
+            proceed = await self._confirm(
                 f"\u26a0 Node '{node_id}' retry will likely exceed budget "
                 f"(${remaining:.2f} remaining of ${node_max:.2f}). "
                 f"Continue?",
-                default=False,
             )
         else:
             proceed = False
@@ -616,6 +709,17 @@ class Orchestrator:
         if not proceed:
             return f"Node '{node_id}': retry cancelled by user (budget)"
         return None
+
+    async def _confirm(self, message: str) -> bool:
+        """Ask the user a yes/no question without blocking the event loop.
+
+        ``click.confirm`` blocks on stdin; called directly from a coroutine it
+        froze every in-flight node until the human answered. It now runs in a
+        worker thread, one prompt at a time so concurrent nodes do not
+        interleave questions on the terminal.
+        """
+        async with self._prompt_lock:
+            return await asyncio.to_thread(click.confirm, message, default=False)
 
     async def _budget_post_check(
         self,
@@ -670,8 +774,8 @@ class Orchestrator:
         )
         node_max = get_node_max_cost(node_spec, spec, accumulated_cost)
 
-        task, max_retries = self._build_task_node(
-            spec, run_id, node_id, node_spec, retry_policy, node_max,
+        task = self._build_task_node(
+            spec, run_id, node_id, node_spec, retry_policy,
         )
 
         input_artifacts = collect_input_artifacts(
@@ -714,9 +818,9 @@ class Orchestrator:
         # share. Snapshot the workspace after a successful write, inside the lock.
         async with self._workspace_access(node_spec):
             async with self._limiter.slot(node_spec.agent):
-                succeeded, error_msg, output_artifacts = await self._retry_loop(
+                succeeded, error_msg, output_artifacts = await self._run_node_task(
                     spec, run_id, node_id, task, input_artifacts, trace_id,
-                    node_max, max_retries, retry_policy, node_artifacts,
+                    node_max, node_artifacts,
                 )
             if (
                 succeeded and self._workspace is not None
@@ -739,7 +843,7 @@ class Orchestrator:
 
         if succeeded:
             scheduler.mark_completed(node_id)
-            status = task.status.__class__("completed")
+            status = TaskStatus.COMPLETED
             # Evaluate back-edge after successful completion
             await evaluate_back_edge(
                 spec, scheduler, dag, node_id,
@@ -749,7 +853,7 @@ class Orchestrator:
             )
         else:
             scheduler.mark_failed(node_id)
-            status = task.status.__class__("failed")
+            status = TaskStatus.FAILED
             # Dynamic fan-out (#77): a failed worker under on_item_failure=continue
             # must not block its aggregator — record the failure and let it proceed.
             group = self._worker_group.get(node_id)
@@ -798,7 +902,9 @@ class Orchestrator:
         start_ms: int,
     ) -> str | None:
         """Evaluate a node's declared assertions. Returns an error message if any
-        fail (so the caller can fail the node), or None when all pass.
+        do not pass (so the caller can fail the node), or None when all pass.
+        The message starts with ``assertion failed:`` when an assertion was
+        violated, or ``assertion error:`` when only the judge could not answer.
         """
         from binex.eval.judge import make_judge
         from binex.eval.node_assertions import evaluate_assertions, summarize_failures
@@ -817,7 +923,9 @@ class Orchestrator:
         )
         if all(o.passed for o in outcomes):
             return None
-        return "assertion failed: " + summarize_failures(outcomes)
+        # A rejection anywhere wins; only judge errors → "assertion error" (#145).
+        kind = "failed" if any(o.status == "failed" for o in outcomes) else "error"
+        return f"assertion {kind}: " + summarize_failures(outcomes)
 
     # ------------------------------------------------------------------
     # Node cache
@@ -932,20 +1040,8 @@ class Orchestrator:
         node_id: str,
         node_spec: NodeSpec,
         retry_policy: RetryPolicy | None,
-        node_max: float | None,
-    ) -> tuple[TaskNode, int]:
-        """Build a TaskNode and determine max retries.
-
-        Returns (task, max_retries).
-        """
-        has_node_budget = node_spec.budget is not None
-        if has_node_budget:
-            max_retries = retry_policy.max_retries if retry_policy else 1
-            task_retry_policy = None  # orchestrator handles retry
-        else:
-            max_retries = 1  # single attempt, dispatcher handles retry
-            task_retry_policy = retry_policy
-
+    ) -> TaskNode:
+        """Build the TaskNode for a node; the dispatcher owns its retry policy."""
         # Build config dict, injecting output_schema / repair if present
         config = dict(node_spec.config)
         if node_spec.output_schema is not None:
@@ -967,15 +1063,15 @@ class Orchestrator:
             system_prompt=node_spec.system_prompt,
             tools=node_spec.tools,
             inputs=node_spec.inputs,
-            retry_policy=task_retry_policy,
+            retry_policy=retry_policy,
             deadline_ms=node_spec.deadline_ms or (
                 spec.defaults.deadline_ms if spec.defaults else None
             ),
             config=config,
         )
-        return task, max_retries
+        return task
 
-    async def _execute_single_attempt(
+    async def _run_node_task(
         self,
         spec: WorkflowSpec,
         run_id: str,
@@ -986,78 +1082,47 @@ class Orchestrator:
         node_max: float | None,
         node_artifacts: dict[str, list[Artifact]],
     ) -> tuple[bool, str | None, list[Artifact]]:
-        """Execute a single dispatch attempt with cost recording and artifact storage.
+        """Dispatch a node (retries live in the dispatcher) and store its output.
+
+        Every attempt's cost is recorded as it happens — including attempts the
+        dispatcher discards for an invalid schema. A node budget vetoes retries
+        through the dispatcher's ``before_retry`` hook.
 
         Returns (succeeded, error_msg, output_artifacts).
-        Raises on dispatch failure so the caller can handle retries.
         """
-        result = await self.dispatcher.dispatch(
-            task, input_artifacts, trace_id,
-            stream=self._stream,
-            stream_callback=self._stream_callback,
-        )
-        output_artifacts = result.artifacts
+        recorded: set[str] = set()
 
-        if result.cost:
+        async def record(cost: CostRecord) -> None:
             if node_max is not None:
-                result.cost.node_budget = node_max
-            await self.execution_store.record_cost(result.cost)
+                cost.node_budget = node_max
+            recorded.add(cost.id)
+            await self.execution_store.record_cost(cost)
+
+        async def budget_gate(_attempt: int) -> str | None:
+            assert node_max is not None  # only installed for budgeted nodes
+            return await self._budget_pre_check(spec, run_id, node_id, node_max)
+
+        try:
+            result = await self.dispatcher.dispatch(
+                task, input_artifacts, trace_id,
+                stream=self._stream,
+                stream_callback=self._stream_callback,
+                before_retry=budget_gate if node_max is not None else None,
+                on_cost=record,
+            )
+        except Exception as exc:  # incl. RetryAbortedError (budget veto)
+            return False, str(exc), []
+
+        # A dispatcher that doesn't report through on_cost (a replacement or
+        # plugin) still gets its final cost recorded.
+        if result.cost is not None and result.cost.id not in recorded:
+            await record(result.cost)
 
         if node_max is not None and result.cost:
-            if await self._budget_post_check(
-                spec, run_id, node_id, node_max,
-            ):
-                error_msg = (
-                    f"Node '{node_id}': exceeded budget "
-                    f"(stop policy)"
-                )
-                return False, error_msg, []
+            if await self._budget_post_check(spec, run_id, node_id, node_max):
+                return False, f"Node '{node_id}': exceeded budget (stop policy)", []
 
-        for art in output_artifacts:
+        for art in result.artifacts:
             await self.artifact_store.store(art)
-        node_artifacts[node_id] = output_artifacts
-        return True, None, output_artifacts
-
-    async def _retry_loop(
-        self,
-        spec: WorkflowSpec,
-        run_id: str,
-        node_id: str,
-        task: TaskNode,
-        input_artifacts: list[Artifact],
-        trace_id: str,
-        node_max: float | None,
-        max_retries: int,
-        retry_policy: RetryPolicy | None,
-        node_artifacts: dict[str, list[Artifact]],
-    ) -> tuple[bool, str | None, list[Artifact]]:
-        """Execute dispatch with retries and budget checks.
-
-        Returns (succeeded, error_msg, output_artifacts).
-        """
-        error_msg: str | None = None
-        output_artifacts: list[Artifact] = []
-
-        for attempt in range(1, max_retries + 1):
-            if attempt > 1 and node_max is not None:
-                pre_check_err = await self._budget_pre_check(
-                    spec, run_id, node_id, node_max,
-                )
-                if pre_check_err:
-                    return False, pre_check_err, output_artifacts
-
-            try:
-                return await self._execute_single_attempt(
-                    spec, run_id, node_id, task, input_artifacts,
-                    trace_id, node_max, node_artifacts,
-                )
-            except Exception as exc:
-                error_msg = str(exc)
-                if attempt < max_retries:
-                    backoff = (
-                        retry_policy.backoff if retry_policy else "exponential"
-                    )
-                    delay = _backoff_delay(attempt, backoff)
-                    await asyncio.sleep(delay)
-
-        return False, error_msg, output_artifacts
+        node_artifacts[node_id] = result.artifacts
+        return True, None, result.artifacts

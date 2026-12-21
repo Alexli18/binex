@@ -161,6 +161,7 @@ Navigate to **Analyze → Eval** in the `binex ui` dashboard to:
 
 - **Baselines live in SQLite**: `baseline_run_id` in YAML is tolerated but ignored.
 - **`llm_judge` requires a model**: no default judge model is contacted implicitly.
+- **`llm_judge` verdicts must be a JSON boolean**: the judge runs at temperature 0 and must reply with `{"pass": true|false, "reason": "..."}`. A reply wrapped in a ```` ```json ```` fence is accepted. A `pass` that is not a boolean (`"false"`, `1`, `null`, missing) is an `error`, not a pass — the case fails either way.
 - **Sequential by default**: use `--parallel N` for faster suites.
 - **Non-interactive only**: `human://` nodes are driven by `inputs` in the case definition.
 
@@ -217,8 +218,20 @@ spends an LLM judge call.
 ### LLM-as-judge
 
 For qualitative rubrics, use `judge`. A judge model is asked to answer
-`PASS`/`FAIL` with a reason; an ambiguous or errored judge **fails closed** (the
-assertion fails) so a broken judge can never green-light a regression.
+`PASS`/`FAIL` with a reason. A judge that cannot answer **fails closed**, so a
+broken judge can never green-light a regression. Its outcome is still kept
+separate from a rejection:
+
+| Judge outcome | Node | Error recorded on the node |
+|---|---|---|
+| `PASS` | completes | — |
+| `FAIL` | blocked | `assertion failed: <name>: judge rejected: <reason>` |
+| API error, ambiguous or empty reply | blocked | `assertion error: <name>: [error] judge error: <cause>` |
+
+The record starts with `assertion error:` only when no assertion was actually
+violated. If one was, it starts with `assertion failed:`, and any judge errors
+are still listed with an `[error]` tag. A `judge:` assertion on a node with no
+judge configured is also an `error`.
 
 ```yaml
     assertions:

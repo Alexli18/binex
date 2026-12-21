@@ -6,7 +6,7 @@ import json
 import sys
 
 import click
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from binex.plugins import PluginRegistry
 

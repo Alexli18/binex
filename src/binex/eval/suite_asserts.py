@@ -32,7 +32,7 @@ async def evaluate_asserts(
     return results
 
 
-def _find_terminal_nodes(records: list) -> list[str]:
+def _find_terminal_nodes(records: list[Any]) -> list[str]:
     """Nodes that are not a parent of any other node."""
     all_ids = {r.task_id for r in records}
     parent_ids = {r.parent_task_id for r in records if r.parent_task_id}
@@ -43,7 +43,7 @@ def _find_terminal_nodes(records: list) -> list[str]:
 async def _get_content_for_node(
     node_id: str,
     run_id: str,
-    record_by_node: dict,
+    record_by_node: dict[str, Any],
     art_store: ArtifactStore,
 ) -> str | None:
     """Get concatenated output artifact content for a node."""
@@ -64,7 +64,7 @@ async def _evaluate_one(
     idx: int,
     assert_def: EvalAssert,
     run_id: str,
-    record_by_node: dict,
+    record_by_node: dict[str, Any],
     terminal_nodes: list[str],
     art_store: ArtifactStore,
 ) -> AssertResult:
@@ -134,7 +134,7 @@ async def _evaluate_one(
 
 
 def _eval_json_path(idx: int, assert_def: EvalAssert, content: str) -> AssertResult:
-    from jsonpath_ng.ext import parse as jp_parse  # type: ignore[import-untyped]
+    from jsonpath_ng.ext.parser import parse as jp_parse
 
     try:
         data = json.loads(content)
@@ -170,8 +170,14 @@ def _eval_json_path(idx: int, assert_def: EvalAssert, content: str) -> AssertRes
 
 
 async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, Any]:
-    """Call litellm for an llm_judge assert. Returns {"pass": bool, "reason": str}."""
-    import litellm  # type: ignore[import-untyped]
+    """Call litellm for an llm_judge assert and return the parsed JSON object.
+
+    The reply goes through the shared ``repair_json_text`` (strips a Markdown
+    fence, trailing commas). The type of ``pass`` is checked by the caller.
+    """
+    import litellm
+
+    from binex.runtime.json_repair import repair_json_text
 
     system = (
         "You are an AI output evaluator. Respond ONLY with valid JSON: "
@@ -186,16 +192,30 @@ async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, An
             {"role": "system", "content": system},
             {"role": "user", "content": user_msg},
         ],
+        temperature=0,
     )
     raw = response.choices[0].message.content or ""
-    return json.loads(raw)
+    repaired = repair_json_text(raw)
+    if repaired is None:
+        raise ValueError(f"judge reply is not JSON: {raw[:120]!r}")
+    verdict = json.loads(repaired)
+    if not isinstance(verdict, dict):
+        raise ValueError(f"judge returned {type(verdict).__name__}, expected a JSON object")
+    return verdict
 
 
 async def _eval_llm_judge(idx: int, assert_def: EvalAssert, content: str) -> AssertResult:
     try:
         verdict = await _call_llm_judge(content, assert_def.prompt, assert_def.model)  # type: ignore[arg-type]
-        passed = bool(verdict.get("pass"))
-        reason = verdict.get("reason", "")
+        passed = verdict.get("pass")
+        # Only a JSON boolean is a verdict: bool("false") is True (#144).
+        if not isinstance(passed, bool):
+            return AssertResult(
+                assert_index=idx, type="llm_judge", status="error",
+                reason=f'judge returned non-boolean "pass": {passed!r}',
+            )
+        raw_reason = verdict.get("reason", "")
+        reason = raw_reason if isinstance(raw_reason, str) else str(raw_reason)
         return AssertResult(
             assert_index=idx, type="llm_judge",
             status="passed" if passed else "failed",

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import click
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from binex.cli import has_rich
 from binex.cli.dsl_parser import PATTERNS, parse_dsl

@@ -33,7 +33,7 @@ async def get_diagnose(run_id: str) -> JSONResponse:
                 {"error": f"Run '{run_id}' not found"}, status_code=404,
             )
 
-        report = await diagnose_run(exec_store, art_store, run_id)  # type: ignore[arg-type]
+        report = await diagnose_run(exec_store, art_store, run_id)
         result = report_to_dict(report)
 
         # Add severity based on status and issues

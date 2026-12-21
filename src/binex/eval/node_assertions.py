@@ -10,13 +10,20 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from binex.eval import checks
 from binex.models.assertion import Assertion
 
-# (assertion, content) -> (passed, reason). The judge reads the rubric from
-# ``assertion.judge`` and may honor ``assertion.judge_model``.
-JudgeFn = Callable[[Assertion, str], Awaitable[tuple[bool, str]]]
+# Same vocabulary as eval suite asserts (``AssertResult.status``): ``failed``
+# means the output was judged and rejected, ``error`` means no verdict could be
+# reached (API outage, unparseable reply, no judge configured). Both block.
+JudgeStatus = Literal["passed", "failed", "error"]
+
+# (assertion, content) -> (status, reason). The judge reads the rubric from
+# ``assertion.judge`` and may honor ``assertion.judge_model``. On ``error`` the
+# reason is the bare cause; the "judge error:" prefix is added here.
+JudgeFn = Callable[[Assertion, str], Awaitable[tuple[JudgeStatus, str]]]
 
 
 @dataclass
@@ -24,8 +31,12 @@ class AssertionOutcome:
     """Result of evaluating one assertion against a node."""
 
     assertion: Assertion
-    passed: bool
+    status: JudgeStatus
     detail: str
+
+    @property
+    def passed(self) -> bool:
+        return self.status == "passed"
 
     @property
     def label(self) -> str:
@@ -90,36 +101,41 @@ async def evaluate_assertions(
     outcomes: list[AssertionOutcome] = []
 
     for a in assertions:
+        status: JudgeStatus = "passed"
         detail = _check_content(a, text) or _check_metrics(a, cost, latency_ms)
+        if detail is not None:
+            status = "failed"
 
         if detail is None and a.judge is not None:
             if judge is None:
+                status = "error"
                 detail = "judge assertion declared but no judge is configured"
             else:
-                passed, reason = await judge(a, text)
-                if not passed:
-                    detail = f"judge rejected: {reason}"
+                verdict, reason = await judge(a, text)
+                if verdict == "failed":
+                    status, detail = "failed", f"judge rejected: {reason}"
+                elif verdict != "passed":
+                    # Anything but an explicit pass/fail is an error — never a pass.
+                    status, detail = "error", f"judge error: {reason}"
 
-        outcomes.append(
-            AssertionOutcome(
-                assertion=a,
-                passed=detail is None,
-                detail=detail or "ok",
-            )
-        )
+        outcomes.append(AssertionOutcome(assertion=a, status=status, detail=detail or "ok"))
 
     return outcomes
 
 
 def summarize_failures(outcomes: list[AssertionOutcome]) -> str:
-    """Join failing-assertion details into a single error message."""
+    """Join non-passing assertion details into one message; errors are tagged."""
     fails = [o for o in outcomes if not o.passed]
-    return "; ".join(f"{o.label}: {o.detail}" for o in fails)
+    return "; ".join(
+        f"{o.label}: [error] {o.detail}" if o.status == "error" else f"{o.label}: {o.detail}"
+        for o in fails
+    )
 
 
 __all__ = [
     "AssertionOutcome",
     "JudgeFn",
+    "JudgeStatus",
     "evaluate_assertions",
     "summarize_failures",
 ]

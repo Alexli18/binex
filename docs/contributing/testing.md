@@ -8,7 +8,22 @@ Run the full suite:
 python -m pytest tests/
 ```
 
-The Python suite collects **3315 tests** across 260 test files. 53 of them are marked `e2e` and deselected by default (`addopts = "-m 'not e2e'"`); see [E2E Tests](#e2e-tests-playwright).
+The Python suite has roughly 3,500 tests across ~280 files — run
+`python -m pytest tests/ --collect-only -q` for the exact count rather than
+trusting a number in a doc. Tests marked `e2e` are deselected by default
+(`addopts = "-m 'not e2e'"`); see [E2E Tests](#e2e-tests-playwright).
+
+## Type checking
+
+`mypy --strict` runs over `src/` in CI (the `typecheck` job) and must stay at
+zero errors:
+
+```bash
+mypy src
+```
+
+CI installs from `uv.lock` (`uv sync --locked --extra dev --extra rich`), so
+the dependency set a test passes against is the one committed.
 
 ## Frontend tests (vitest)
 
@@ -49,14 +64,10 @@ python -m pytest tests/ -v
 ```
 tests/
 ├── conftest.py                     # Shared fixtures (sample workflows)
-├── unit/                           # Unit tests (~75 files, ~860 tests)
-│   ├── test_models_*.py            # Pydantic model validation
-│   ├── test_cli_*.py               # CLI command tests
-│   ├── test_dag.py                 # DAG construction and traversal
-│   ├── test_scheduler.py           # Scheduler logic (dependency resolution)
-│   ├── test_dispatcher.py          # Dispatcher and adapter routing
-│   ├── test_qa_*.py                # QA regression tests (see below)
-│   └── ...
+├── unit/                           # One package per layer, mirroring src/binex/
+│   ├── adapters/  cli/  eval/  graph/  mcp_server/  models/
+│   ├── runtime/  stores/  trace/  ui_api/  workflow_spec/  …
+│   └── qa/                         # QA-plan regression tests (see below)
 └── integration/
     └── test_orchestrator.py        # End-to-end orchestrator tests
 ```
@@ -359,9 +370,10 @@ something else; a test would assert "the wrapper calls the library":
   (client disconnect)
 
 **Environment-gated paths** — dead in the default test environment because an
-optional dependency is absent; not dead in the matrix:
+optional dependency is absent:
 
-- `telemetry.py` OTel emission paths (require the `telemetry` extra)
+- `telemetry.py` OTel emission paths (require the `telemetry` extra, which no
+  CI job installs — these paths are currently untested in CI)
 - protobuf decode paths in `importers/collector.py` (require
   `opentelemetry-proto`; the 415 gate is tested)
 - `observe_crewai.py` attribution paths — covered by the dedicated

@@ -9,21 +9,16 @@ are re-executed. See issue #54 for the full design.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from binex.graph.dag import DAG
-from binex.graph.scheduler import Scheduler
 from binex.models.artifact import Artifact
-from binex.models.execution import RunSummary
+from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 from binex.models.workflow import WorkflowSpec
-from binex.runtime.back_edge import evaluate_when
-from binex.runtime.budget import check_batch_budget, skip_all_remaining
 from binex.runtime.replay import ReplayEngine, node_definition_changed
 
 # Node statuses whose output can be reused (cached) on resume. Skipped nodes
@@ -60,6 +55,32 @@ def _drifted(node_id: str, spec: WorkflowSpec, parent_spec: WorkflowSpec) -> boo
     return node_definition_changed(current, stored)
 
 
+def _node_statuses(
+    spec: WorkflowSpec, records: list[ExecutionRecord],
+) -> dict[str, TaskStatus]:
+    """Per-node status of the parent run, as resume should see it.
+
+    Dynamic fan-out records workers (``<node>::<item>``) and an aggregator
+    (``<node>::aggregate``) that are not in the workflow file. They are folded
+    into their foreach node — which counts as done only if its aggregator
+    completed — instead of being mistaken for removed nodes.
+    """
+    foreach = {nid for nid, ns in spec.nodes.items() if ns.foreach}
+    statuses: dict[str, TaskStatus] = {}
+    aggregates: dict[str, TaskStatus] = {}
+    for rec in records:
+        owner, sep, rest = rec.task_id.partition("::")
+        if sep and owner in foreach:
+            if rest == "aggregate":
+                aggregates[owner] = rec.status
+            continue
+        statuses[rec.task_id] = rec.status
+    for nid in foreach:
+        if nid in statuses:
+            statuses[nid] = aggregates.get(nid, TaskStatus.FAILED)
+    return statuses
+
+
 class ResumeEngine(ReplayEngine):
     """Resumes a failed/interrupted run, reusing cached artifacts of done nodes."""
 
@@ -92,7 +113,7 @@ class ResumeEngine(ReplayEngine):
         topo = dag.topological_order()
 
         parent_records = await self.execution_store.list_records(run_id)
-        status_by_node = {r.task_id: r.status for r in parent_records}
+        status_by_node = _node_statuses(spec, parent_records)
 
         self._check_topology_drift(spec, status_by_node, force=force)
 
@@ -243,51 +264,14 @@ class ResumeEngine(ReplayEngine):
         node_artifacts: dict[str, list[Artifact]] = {}
         await self._cache_upstream_steps(
             parent.run_id, child_id, trace_id, topo, cached, node_artifacts,
+            foreach_nodes={n for n, ns in spec.nodes.items() if ns.foreach},
         )
 
-        scheduler = Scheduler(dag)
-        for nid in cached:
-            scheduler.mark_completed(nid)
-
-        accumulated_cost = prior_cost
-        budget_exceeded = False
-        while not scheduler.is_complete() and not scheduler.is_blocked():
-            ready = [n for n in scheduler.ready_nodes() if n in re_run]
-            if not ready:
-                await asyncio.sleep(0.01)
-                continue
-
-            if check_batch_budget(spec, accumulated_cost) == "stop":
-                budget_exceeded = True
-                skip_all_remaining(scheduler, ready)
-                break
-
-            tasks = []
-            for nid in ready:
-                node_spec = spec.nodes[nid]
-                if node_spec.when and not evaluate_when(node_spec.when, node_artifacts):
-                    scheduler.mark_skipped(nid)
-                    continue
-                scheduler.mark_running(nid)
-                tasks.append(
-                    self._execute_node(
-                        spec, dag, scheduler, child_id, trace_id,
-                        nid, node_artifacts, {},
-                    )
-                )
-            if tasks:
-                await asyncio.gather(*tasks)
-
-            cost_summary = await self.execution_store.get_run_cost_summary(child_id)
-            accumulated_cost = prior_cost + cost_summary.total_cost
-
-        summary.completed_at = datetime.now(UTC)
-        summary.completed_nodes = len(scheduler.completed)
-        summary.failed_nodes = len(scheduler.failed)
-        summary.skipped_nodes = len(scheduler.skipped)
-        summary.total_cost = accumulated_cost
-        summary.status = self._final_status(budget_exceeded, scheduler)
-        await self.execution_store.update_run(summary)
+        # The rest runs on the normal engine (foreach, schema/repair, budgets,
+        # assertions, ...). Budget is cumulative across the resume lineage.
+        summary = await self._orchestrator().run_workflow(
+            spec, run_id=child_id, seeded=node_artifacts, prior_cost=prior_cost,
+        )
 
         return ResumeResult(
             summary=summary,
@@ -295,13 +279,3 @@ class ResumeEngine(ReplayEngine):
             cached_nodes=len(cached),
             warnings=warnings,
         )
-
-    @staticmethod
-    def _final_status(budget_exceeded: bool, scheduler: Scheduler) -> str:
-        if budget_exceeded:
-            return "over_budget"
-        if scheduler.failed:
-            return "failed"
-        if scheduler.is_complete():
-            return "completed"
-        return "failed"

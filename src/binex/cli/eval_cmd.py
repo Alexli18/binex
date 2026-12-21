@@ -116,9 +116,9 @@ def _print_table(result: EvalResult) -> None:
     click.echo("-" * sum(col_w))
     for case_result in result.cases:
         sim = f"{case_result.similarity:.3f}" if case_result.similarity is not None else "-"
-        cost = f"{case_result.cost_delta:.4f}" if case_result.cost_delta is not None else "-"
+        cost = f"{case_result.cost_delta:+.4f}" if case_result.cost_delta is not None else "-"
         lat = (
-            str(case_result.latency_delta_ms)
+            f"{case_result.latency_delta_ms:+d}"
             if case_result.latency_delta_ms is not None
             else "-"
         )

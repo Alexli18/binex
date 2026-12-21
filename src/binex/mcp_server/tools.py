@@ -6,7 +6,13 @@ wires them up.
 
 All handlers return JSON-serialisable dicts.  On error they return::
 
-    {"error": "<human message>", "code": "<not_found|invalid_input|unsupported|execution_error>"}
+    {"error": "<human message>", "code": "<code>"}
+
+where ``code`` is one of ``not_found``, ``invalid_input``, ``unsupported``,
+``workflow_drift`` or ``execution_error``.
+
+The server (``server.py``) returns such payloads with ``isError`` set at the
+MCP protocol level.
 
 Artifact content anywhere in a response is truncated to 4 000 characters with
 a pointer to ``get_artifact`` for full content.
@@ -99,7 +105,7 @@ async def _load_workflow_for_replay(
     if run.workflow_hash:
         snapshot = await exec_store.get_workflow_snapshot(run.workflow_hash)
         if snapshot:
-            import yaml  # type: ignore[import-untyped]
+            import yaml
 
             data = yaml.safe_load(snapshot["content"])
             from binex.models.workflow import WorkflowSpec
@@ -222,17 +228,18 @@ async def run_workflow(
         interactive=False,
     )
 
-    dispatcher = orchestrator._dispatcher  # noqa: SLF001
     register_workflow_adapters(
-        dispatcher,
+        orchestrator.dispatcher,
         spec,
         plugin_registry=plugin_registry,
     )
-    # Override human:// scheme with scripted adapter
-    dispatcher.register("human", scripted)
+    # An MCP client can't answer prompts: script every human:// node.
+    for node in spec.nodes.values():
+        if node.agent.startswith("human://"):
+            orchestrator.dispatcher.register_adapter(node.agent, scripted)
 
     try:
-        summary = await orchestrator.run(spec)
+        summary = await orchestrator.run_workflow(spec)
     except Exception as exc:
         return {"error": str(exc), "code": "execution_error"}
 
@@ -332,7 +339,7 @@ async def diagnose_run(
         from binex.trace.diagnose import diagnose_run as _diagnose
         from binex.trace.diagnose import report_to_dict
 
-        report = await _diagnose(run_id, exec_store, art_store)
+        report = await _diagnose(exec_store, art_store, run_id)
         result = report_to_dict(report)
         # Truncate any long string values in the report
         _truncate_dict_strings(result)
@@ -356,8 +363,9 @@ async def diff_runs(
     try:
         from binex.trace.diff import diff_runs as _diff
 
-        report = await _diff(run_id_a, run_id_b, exec_store, art_store)
-        result = _diff_report_to_dict(report)
+        report = await _diff(exec_store, art_store, run_id_a, run_id_b)
+        # trace.diff.diff_runs already returns a plain, JSON-ready dict.
+        result = dict(report)
         _truncate_dict_strings(result)
         return result
     except Exception as exc:
@@ -532,23 +540,3 @@ def _truncate_dict_strings(obj: Any, *, depth: int = 0) -> None:
                 _truncate_dict_strings(item, depth=depth + 1)
 
 
-def _diff_report_to_dict(report: Any) -> dict[str, Any]:
-    """Convert a DiffReport to a serialisable dict for MCP output."""
-    try:
-        # Prefer model_dump if available (Pydantic model)
-        return report.model_dump(mode="json")
-    except AttributeError:
-        pass
-
-    # Fallback: manual extraction of common DiffReport fields
-    steps: list[dict[str, Any]] = []
-    for step in getattr(report, "steps", []):
-        try:
-            steps.append(step.model_dump(mode="json"))
-        except AttributeError:
-            steps.append({"node_id": getattr(step, "node_id", None)})
-
-    return {
-        "summary": getattr(report, "summary", None),
-        "steps": steps,
-    }

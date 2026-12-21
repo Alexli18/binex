@@ -16,6 +16,8 @@ HandlerType = Callable[..., Coroutine[Any, Any, list[Artifact]]]
 class LocalPythonAdapter:
     """Adapter that runs agent logic as an in-process async callable."""
 
+    supports_progress = True
+
     def __init__(self, handler: HandlerType) -> None:
         self._handler = handler
 

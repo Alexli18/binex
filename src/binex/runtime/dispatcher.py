@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from binex.adapters.base import AgentAdapter
 from binex.models.artifact import Artifact, Lineage
-from binex.models.cost import ExecutionResult
+from binex.models.cost import CostRecord, ExecutionResult
 from binex.models.task import TaskNode
 from binex.runtime.progress import ProgressReporter, run_with_heartbeat
 from binex.telemetry import get_tracer
@@ -17,6 +17,15 @@ from binex.telemetry import get_tracer
 
 class SchemaValidationError(Exception):
     """Raised when node output fails schema validation."""
+
+
+class RetryAbortedError(Exception):
+    """A ``before_retry`` hook vetoed the next attempt (e.g. node budget)."""
+
+
+# Hook types: before_retry(attempt) -> veto message or None; on_cost(record).
+BeforeRetry = Callable[[int], Awaitable[str | None]]
+OnCost = Callable[[CostRecord], Awaitable[None]]
 
 
 class Dispatcher:
@@ -27,7 +36,7 @@ class Dispatcher:
         event_callback: Callable[[dict[str, Any]], Any] | None = None,
     ) -> None:
         self._adapters: dict[str, AgentAdapter] = {}
-        self._event_callback = event_callback
+        self.event_callback = event_callback
 
     def register_adapter(self, agent_key: str, adapter: AgentAdapter) -> None:
         self._adapters[agent_key] = adapter
@@ -47,50 +56,22 @@ class Dispatcher:
         stream_callback: Callable[[str], None] | None,
         progress: ProgressReporter | None = None,
     ) -> ExecutionResult | list[Artifact]:
-        """Call adapter.execute, forwarding stream/progress to adapters that accept them."""
-        from binex.adapters.llm import LLMAdapter
-        from binex.adapters.local import LocalPythonAdapter
-
-        if stream and isinstance(adapter, LLMAdapter):
-            return await adapter.execute(
+        """Call adapter.execute, forwarding stream/progress to adapters that declare
+        the capability (see :class:`~binex.adapters.base.AgentAdapter`)."""
+        # The protocol's execute() takes no extras; capable adapters accept them.
+        # `is True`, not truthiness: a mock or proxy answers any getattr().
+        execute: Any = adapter.execute
+        result: ExecutionResult | list[Artifact]
+        if stream and getattr(adapter, "supports_streaming", False) is True:
+            result = await execute(
                 task, input_artifacts, trace_id,
                 stream=stream, stream_callback=stream_callback,
             )
-        if progress is not None and isinstance(adapter, LocalPythonAdapter):
-            return await adapter.execute(
-                task, input_artifacts, trace_id, progress=progress,
-            )
-        return await adapter.execute(task, input_artifacts, trace_id)
-
-    async def _attempt_dispatch(
-        self,
-        adapter: AgentAdapter,
-        task: TaskNode,
-        input_artifacts: list[Artifact],
-        trace_id: str,
-        stream: bool,
-        stream_callback: Callable[[str], None] | None,
-        output_schema: dict[str, Any] | None,
-        attempt: int,
-        max_retries: int,
-    ) -> tuple[ExecutionResult | None, list[Artifact]]:
-        """Execute a single dispatch attempt.
-
-        Returns (result, updated_artifacts). Result is None if schema retry needed.
-        """
-        result = await self._execute_with_timeout(
-            adapter, task, input_artifacts, trace_id,
-            stream, stream_callback,
-        )
-
-        if output_schema and result.artifacts:
-            retry_feedback = self._handle_schema_feedback(
-                result, output_schema, task, attempt, max_retries,
-            )
-            if retry_feedback is not None:
-                return None, list(input_artifacts) + [retry_feedback]
-
-        return result, input_artifacts
+        elif progress is not None and getattr(adapter, "supports_progress", False) is True:
+            result = await execute(task, input_artifacts, trace_id, progress=progress)
+        else:
+            result = await adapter.execute(task, input_artifacts, trace_id)
+        return result
 
     async def dispatch(
         self,
@@ -100,7 +81,17 @@ class Dispatcher:
         *,
         stream: bool = False,
         stream_callback: Callable[[str], None] | None = None,
+        before_retry: BeforeRetry | None = None,
+        on_cost: OnCost | None = None,
     ) -> ExecutionResult:
+        """Run a task with the node's retry policy — the single retry loop.
+
+        ``before_retry`` runs before every attempt after the first and may veto
+        it (raises :class:`RetryAbortedError`). ``on_cost`` receives the cost of
+        *every* attempt as it happens, including attempts discarded for an
+        invalid schema; without it those costs are folded into the returned
+        result so they are never silently dropped.
+        """
         tracer = get_tracer()
         with tracer.start_as_current_span(f"binex.node.{task.node_id}") as span:
             span.set_attribute("node.id", task.node_id)
@@ -109,6 +100,7 @@ class Dispatcher:
                 result = await self._dispatch_inner(
                     task, input_artifacts, trace_id,
                     stream=stream, stream_callback=stream_callback,
+                    before_retry=before_retry, on_cost=on_cost,
                 )
                 span.set_attribute("node.status", "completed")
                 return result
@@ -125,29 +117,51 @@ class Dispatcher:
         *,
         stream: bool = False,
         stream_callback: Callable[[str], None] | None = None,
+        before_retry: BeforeRetry | None = None,
+        on_cost: OnCost | None = None,
     ) -> ExecutionResult:
         adapter = self.get_adapter(task.agent)
         max_retries = task.retry_policy.max_retries if task.retry_policy else 1
         backoff = task.retry_policy.backoff if task.retry_policy else "exponential"
         last_error: Exception | None = None
         output_schema = task.config.get("output_schema")
+        unreported: list[CostRecord] = []  # discarded-attempt costs, no on_cost
 
         for attempt in range(1, max_retries + 1):
+            if attempt > 1:
+                await asyncio.sleep(_backoff_delay(attempt - 1, backoff))
+                if before_retry is not None:
+                    veto = await before_retry(attempt)
+                    if veto:
+                        raise RetryAbortedError(veto)
             try:
-                result, input_artifacts = await self._attempt_dispatch(
+                result = await self._execute_with_timeout(
                     adapter, task, input_artifacts, trace_id,
-                    stream, stream_callback, output_schema,
-                    attempt, max_retries,
+                    stream, stream_callback,
                 )
-                if result is not None:
-                    return result
-                await asyncio.sleep(_backoff_delay(attempt, backoff))
             except (TimeoutError, SchemaValidationError):
                 raise
             except Exception as exc:
                 last_error = exc
-                if attempt < max_retries:
-                    await asyncio.sleep(_backoff_delay(attempt, backoff))
+                continue
+
+            if result.cost is not None and on_cost is not None:
+                await on_cost(result.cost)
+
+            if output_schema and result.artifacts:
+                # Raises SchemaValidationError once attempts are exhausted.
+                feedback = self._handle_schema_feedback(
+                    result, output_schema, task, attempt, max_retries,
+                )
+                if feedback is not None:
+                    if result.cost is not None and on_cost is None:
+                        unreported.append(result.cost)
+                    input_artifacts = list(input_artifacts) + [feedback]
+                    continue
+
+            if unreported and result.cost is not None:
+                result.cost.cost += sum(c.cost for c in unreported)
+            return result
 
         raise last_error  # type: ignore[misc]
 
@@ -169,9 +183,9 @@ class Dispatcher:
     def _make_progress_reporter(self, task: TaskNode) -> ProgressReporter:
         """A reporter that forwards node progress to the runtime event stream."""
         def _on_progress(fraction: float, message: str) -> None:
-            if self._event_callback is None:
+            if self.event_callback is None:
                 return
-            result = self._event_callback({
+            result = self.event_callback({
                 "type": "node:progress",
                 "run_id": task.run_id,
                 "node_id": task.node_id,

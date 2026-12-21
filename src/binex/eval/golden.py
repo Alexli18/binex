@@ -13,18 +13,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from binex.eval.models import EvalThresholds, threshold_violations
+
 
 class EvalError(Exception):
     """Raised for setup problems (invalid workflow, missing baseline run)."""
 
 
-@dataclass
-class EvalThresholds:
-    """Tolerances for a baseline comparison. Defaults gate on any regression."""
-
-    min_similarity: float = 1.0
-    max_latency_delta_ms: float | None = None
-    max_cost_delta: float | None = None
+def strict_thresholds() -> EvalThresholds:
+    """Golden-run default: any content change is a regression."""
+    return EvalThresholds(min_similarity=1.0)
 
 
 @dataclass
@@ -47,33 +45,13 @@ def check_divergences(
     diff: dict[str, Any], thresholds: EvalThresholds,
 ) -> list[str]:
     """List the ways a diff exceeds the thresholds (empty = within tolerance)."""
-    out: list[str] = []
     summary = diff["summary"]
-
-    similarity = summary.get("content_similarity", 1.0)
-    if similarity < thresholds.min_similarity:
-        out.append(
-            f"content similarity {similarity:.4g} < min {thresholds.min_similarity:.4g}"
-        )
-
-    latency_delta = summary.get("latency_delta_ms", 0.0)
-    if (
-        thresholds.max_latency_delta_ms is not None
-        and latency_delta > thresholds.max_latency_delta_ms
-    ):
-        out.append(
-            f"latency delta {latency_delta:.0f}ms > max "
-            f"{thresholds.max_latency_delta_ms:.0f}ms"
-        )
-
-    cost_delta = summary.get("cost_delta", 0.0)
-    if (
-        thresholds.max_cost_delta is not None
-        and cost_delta > thresholds.max_cost_delta
-    ):
-        out.append(
-            f"cost delta {cost_delta:.6g} > max {thresholds.max_cost_delta:.6g}"
-        )
+    out = threshold_violations(
+        thresholds,
+        similarity=summary.get("content_similarity", 1.0),
+        cost_delta=summary.get("cost_delta", 0.0),
+        latency_delta_ms=summary.get("latency_delta_ms", 0.0),
+    )
 
     for step in diff["steps"]:
         if step["status_changed"]:
@@ -102,7 +80,7 @@ async def run_eval(
     from binex.workflow_spec.loader import load_workflow
     from binex.workflow_spec.validator import validate_workflow
 
-    thresholds = thresholds or EvalThresholds()
+    thresholds = thresholds or strict_thresholds()
     spec = load_workflow(workflow_file, user_vars=user_vars or {})
 
     validation_errors = validate_workflow(spec)
@@ -114,7 +92,10 @@ async def run_eval(
         if baseline is not None and await exec_store.get_run(baseline) is None:
             raise EvalError(f"baseline run '{baseline}' not found")
 
-        orch = Orchestrator(artifact_store=art_store, execution_store=exec_store)
+        # An eval gate runs unattended (CI, bisect): never prompt.
+        orch = Orchestrator(
+            artifact_store=art_store, execution_store=exec_store, interactive=False,
+        )
         registry = PluginRegistry()
         registry.discover()
         register_workflow_adapters(

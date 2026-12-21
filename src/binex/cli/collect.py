@@ -41,7 +41,7 @@ def collect_cmd(port: int, host: str, quiet_period: int, timeout: int) -> None:
       OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 python my_app.py
     """
     try:
-        import uvicorn  # type: ignore[import-untyped]
+        import uvicorn
     except ImportError:
         click.echo(
             "Error: uvicorn is required to run the collector. "

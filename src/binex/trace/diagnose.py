@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from binex.models.execution import ExecutionRecord
-    from binex.stores.backends.filesystem import FilesystemArtifactStore
-    from binex.stores.backends.sqlite import SqliteExecutionStore
+    from binex.stores.artifact_store import ArtifactStore
+    from binex.stores.execution_store import ExecutionStore
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -224,8 +224,8 @@ def generate_recommendations(
 # ---------------------------------------------------------------------------
 
 async def diagnose_run(
-    exec_store: SqliteExecutionStore,
-    art_store: FilesystemArtifactStore,
+    exec_store: ExecutionStore,
+    art_store: ArtifactStore,
     run_id: str,
 ) -> DiagnosticReport:
     """Run full diagnostic analysis on a workflow run."""

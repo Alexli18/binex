@@ -5,7 +5,11 @@ from __future__ import annotations
 import pytest
 
 from binex.eval.judge import parse_verdict, resolve_judge_model
-from binex.eval.node_assertions import evaluate_assertions, summarize_failures
+from binex.eval.node_assertions import (
+    JudgeStatus,
+    evaluate_assertions,
+    summarize_failures,
+)
 from binex.models.assertion import Assertion
 
 
@@ -65,8 +69,8 @@ async def test_non_string_content_is_stringified() -> None:
 
 @pytest.mark.asyncio
 async def test_judge_pass_and_fail() -> None:
-    async def judge(assertion: Assertion, content: str) -> tuple[bool, str]:
-        return ("good" in content, "verdict")
+    async def judge(assertion: Assertion, content: str) -> tuple[JudgeStatus, str]:
+        return ("passed" if "good" in content else "failed", "verdict")
 
     ok = await evaluate_assertions(
         [Assertion(judge="is it good?")], content="this is good",
@@ -79,7 +83,41 @@ async def test_judge_pass_and_fail() -> None:
         judge=judge,
     )
     assert not bad[0].passed
+    assert bad[0].status == "failed"
     assert "judge rejected" in bad[0].detail
+
+
+@pytest.mark.asyncio
+async def test_judge_error_is_distinct_from_rejection() -> None:
+    """#145: a judge that could not answer blocks, but is not a rejection."""
+    async def judge(assertion: Assertion, content: str) -> tuple[JudgeStatus, str]:
+        return "error", "503 upstream"
+
+    outcomes = await evaluate_assertions(
+        [Assertion(judge="rubric")], content="anything", judge=judge,
+    )
+    assert outcomes[0].status == "error"
+    assert outcomes[0].passed is False
+    assert outcomes[0].detail == "judge error: 503 upstream"
+    assert "judge rejected" not in outcomes[0].detail
+
+
+@pytest.mark.asyncio
+async def test_summary_marks_errors_separately() -> None:
+    async def judge(assertion: Assertion, content: str) -> tuple[JudgeStatus, str]:
+        return "error", "timeout"
+
+    outcomes = await evaluate_assertions(
+        [
+            Assertion(name="cited", contains="Source:"),
+            Assertion(name="polite", judge="be polite"),
+        ],
+        content="no citation", judge=judge,
+    )
+    assert [o.status for o in outcomes] == ["failed", "error"]
+    summary = summarize_failures(outcomes)
+    assert "cited: output does not contain" in summary
+    assert "polite: [error] judge error: timeout" in summary
 
 
 @pytest.mark.asyncio
@@ -88,6 +126,7 @@ async def test_judge_declared_but_missing_fails_closed() -> None:
         [Assertion(judge="rubric")], content="anything", judge=None,
     )
     assert not outcomes[0].passed
+    assert outcomes[0].status == "error"
     assert "no judge" in outcomes[0].detail
 
 
@@ -95,10 +134,10 @@ async def test_judge_declared_but_missing_fails_closed() -> None:
 async def test_content_failure_short_circuits_judge() -> None:
     called = False
 
-    async def judge(assertion: Assertion, content: str) -> tuple[bool, str]:
+    async def judge(assertion: Assertion, content: str) -> tuple[JudgeStatus, str]:
         nonlocal called
         called = True
-        return True, "ok"
+        return "passed", "ok"
 
     # contains fails first, so the judge must not be invoked.
     outcomes = await evaluate_assertions(
@@ -110,10 +149,10 @@ async def test_content_failure_short_circuits_judge() -> None:
 
 
 def test_parse_verdict() -> None:
-    assert parse_verdict("PASS: ok") == (True, "ok")
-    assert parse_verdict("FAIL: nope")[0] is False
-    # Unparseable → fail closed.
-    assert parse_verdict("hmm")[0] is False
+    assert parse_verdict("PASS: ok") == ("passed", "ok")
+    assert parse_verdict("FAIL: nope") == ("failed", "nope")
+    # Unparseable → error (still blocks), never a pass and never a rejection.
+    assert parse_verdict("hmm")[0] == "error"
 
 
 def test_resolve_judge_model(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -38,7 +38,7 @@ def _resolve_workflow_path(run: Any) -> Path | None:
     if not run.workflow_name:
         return None
 
-    import yaml as _yaml  # type: ignore[import-untyped]
+    import yaml as _yaml
 
     for search_dir in [Path.cwd(), Path.cwd() / "examples"]:
         for f in search_dir.rglob("*.yaml"):

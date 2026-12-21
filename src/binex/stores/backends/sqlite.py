@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
+import os
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
 
@@ -16,6 +20,73 @@ from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 
 logger = logging.getLogger(__name__)
+
+# Additive schema migrations, applied in order and recorded in
+# ``PRAGMA user_version``. Append only — never reorder or remove an entry.
+MIGRATIONS: list[tuple[str, str, str]] = [
+    ("runs", "total_cost", "REAL DEFAULT 0.0"),
+    ("runs", "workflow_path", "TEXT"),
+    ("runs", "skipped_nodes", "INTEGER DEFAULT 0"),
+    ("runs", "workflow_hash", "TEXT"),
+    ("runs", "resumed_from", "TEXT"),
+    ("runs", "git_sha", "TEXT"),                       # #72
+    ("runs", "git_dirty", "INTEGER DEFAULT 0"),        # #72
+    ("runs", "observed", "INTEGER DEFAULT 0"),         # #73
+    ("execution_records", "trace_events", "TEXT"),
+    ("execution_records", "requested_model", "TEXT"),  # #66
+    ("execution_records", "actual_model", "TEXT"),     # #66
+    ("cost_records", "unit", "TEXT DEFAULT 'tokens'"),       # #79
+    ("cost_records", "quantity", "REAL"),                    # #79
+    ("cost_records", "unit_price", "REAL"),                  # #79
+    ("cost_records", "provenance", "TEXT DEFAULT 'litellm'"),  # #79
+    ("cao_sessions", "session_name", "TEXT"),
+    ("runs", "eval_suite_id", "TEXT"),
+    ("runs", "eval_case_id", "TEXT"),
+    ("runs", "source", "TEXT"),
+]
+
+
+def _copy_database(src: sqlite3.Connection, dst: sqlite3.Connection) -> None:
+    """Copy a whole database with SQLite's online backup API (WAL included)."""
+    src.backup(dst)
+
+
+def backup_path(db_path: str, version: int) -> str:
+    """Where the copy taken before migrating from ``version`` is written."""
+    return f"{db_path}.pre-migration-v{version}.bak"
+
+
+def backup_before_migration(db_path: str) -> str | None:
+    """Copy an existing database before any migration touches it.
+
+    Returns the backup path, or ``None`` when there is nothing to protect: no
+    file yet, an empty database, or one already at the latest version. An
+    existing backup for the same version is kept (it is the older, untouched
+    copy). If the copy fails, the partial file is removed and the error
+    propagates — the caller must not migrate without a backup.
+    """
+    if not os.path.exists(db_path):
+        return None
+    with closing(sqlite3.connect(db_path)) as src:
+        (version,) = src.execute("PRAGMA user_version").fetchone()
+        (tables,) = src.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table'"
+        ).fetchone()
+        if tables == 0 or version >= len(MIGRATIONS):
+            return None
+        target = backup_path(db_path, version)
+        if os.path.exists(target):
+            return target
+        try:
+            with closing(sqlite3.connect(target)) as dst:
+                _copy_database(src, dst)
+        except BaseException:
+            if os.path.exists(target):
+                os.remove(target)
+            raise
+    logger.info("Backed up %s before migrating from schema v%d: %s",
+                db_path, version, target)
+    return target
 
 
 class SqliteExecutionStore:
@@ -35,13 +106,15 @@ class SqliteExecutionStore:
         return self._db
 
     async def initialize(self) -> None:
-        import os
         if self._db is not None:
             # Idempotent re-init: close the old connection or its aiosqlite
             # worker thread leaks and blocks interpreter shutdown.
             await self._db.close()
             self._db = None
         os.makedirs(os.path.dirname(self._db_path) or ".", exist_ok=True)
+        # Before anything below changes the file (journal mode, new tables,
+        # ALTERs): an older database is copied aside, or we stop here.
+        await asyncio.to_thread(backup_before_migration, self._db_path)
         self._db = await aiosqlite.connect(self._db_path)
         # WAL lets the Web UI read run data while the orchestrator writes,
         # instead of raising "database is locked" in rollback-journal mode.
@@ -158,106 +231,7 @@ class SqliteExecutionStore:
             CREATE INDEX IF NOT EXISTS idx_eval_results_suite
                 ON eval_results (suite_name);
         """)
-        # Migration: add total_cost column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN total_cost REAL DEFAULT 0.0")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add workflow_path column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN workflow_path TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add skipped_nodes column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN skipped_nodes INTEGER DEFAULT 0")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add workflow_hash column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN workflow_hash TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add resumed_from column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN resumed_from TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add git provenance columns to existing runs table (#72)
-        for _col, _decl in (("git_sha", "TEXT"), ("git_dirty", "INTEGER DEFAULT 0")):
-            try:
-                await self._db.execute(f"ALTER TABLE runs ADD COLUMN {_col} {_decl}")
-                await self._db.commit()
-            except Exception as exc:
-                logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add observed column to existing runs table (#73)
-        try:
-            await self._db.execute(
-                "ALTER TABLE runs ADD COLUMN observed INTEGER DEFAULT 0"
-            )
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add trace_events column to existing execution_records table
-        try:
-            await self._db.execute(
-                "ALTER TABLE execution_records ADD COLUMN trace_events TEXT"
-            )
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add requested_model / actual_model (fallback chains, #66)
-        for _col in ("requested_model", "actual_model"):
-            try:
-                await self._db.execute(
-                    f"ALTER TABLE execution_records ADD COLUMN {_col} TEXT"
-                )
-                await self._db.commit()
-            except Exception as exc:
-                logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: generalized cost columns (issue #79)
-        for _col, _decl in (
-            ("unit", "TEXT DEFAULT 'tokens'"), ("quantity", "REAL"),
-            ("unit_price", "REAL"), ("provenance", "TEXT DEFAULT 'litellm'"),
-        ):
-            try:
-                await self._db.execute(
-                    f"ALTER TABLE cost_records ADD COLUMN {_col} {_decl}"
-                )
-                await self._db.commit()
-            except Exception as exc:
-                logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add session_name column to existing cao_sessions table
-        try:
-            await self._db.execute(
-                "ALTER TABLE cao_sessions ADD COLUMN session_name TEXT"
-            )
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add eval_suite_id column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN eval_suite_id TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add eval_case_id column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN eval_case_id TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
-        # Migration: add source column to existing runs table
-        try:
-            await self._db.execute("ALTER TABLE runs ADD COLUMN source TEXT")
-            await self._db.commit()
-        except Exception as exc:
-            logger.debug("Migration already applied or failed: %s", exc)
+        await self._apply_migrations()
         await self._db.commit()
 
         # Must be set before the orphan check below: mark_cao_sessions_orphaned
@@ -280,6 +254,31 @@ class SqliteExecutionStore:
                 )
         except Exception as exc:
             logger.debug("CAO session orphan check failed: %s", exc)
+
+    async def _apply_migrations(self) -> None:
+        """Bring an older database up to the current schema.
+
+        ``PRAGMA user_version`` records how many entries of :data:`MIGRATIONS`
+        have been applied; only newer ones run. Each adds a column only if it
+        is missing (databases from before versioning already have some), and
+        any other error propagates instead of being logged at debug level and
+        leaving a half-migrated schema behind.
+        """
+        assert self._db is not None
+        cursor = await self._db.execute("PRAGMA user_version")
+        row = await cursor.fetchone()
+        version = row[0] if row else 0
+        for index in range(version, len(MIGRATIONS)):
+            table, column, decl = MIGRATIONS[index]
+            cursor = await self._db.execute(f"PRAGMA table_info({table})")
+            existing = {r[1] for r in await cursor.fetchall()}
+            if not existing:
+                raise RuntimeError(f"migration {index + 1}: table {table!r} does not exist")
+            if column not in existing:
+                await self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            # PRAGMA can't take bound parameters; index is a trusted int.
+            await self._db.execute(f"PRAGMA user_version = {index + 1}")
+            await self._db.commit()
 
     async def close(self) -> None:
         if self._db:

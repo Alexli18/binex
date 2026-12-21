@@ -106,7 +106,7 @@ def _descendants(dag: Any, node: str) -> set[str]:
 
 async def _load_dag(execution_store: Any, run: Any) -> Any | None:
     """Rebuild the run's DAG from its stored workflow snapshot (best-effort)."""
-    import yaml  # type: ignore[import-untyped]
+    import yaml
 
     from binex.graph.dag import DAG
     from binex.models.workflow import WorkflowSpec

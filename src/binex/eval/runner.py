@@ -41,7 +41,7 @@ async def run_suite(
     passed = sum(1 for r in case_results if r.verdict == "pass")
     failed = sum(1 for r in case_results if r.verdict == "fail")
     no_baseline = sum(1 for r in case_results if r.verdict == "no_baseline")
-    total_cost = sum(r.cost_delta or 0.0 for r in case_results if r.run_id)
+    total_cost = sum(r.cost or 0.0 for r in case_results)
 
     result = EvalResult(
         suite_name=suite.name,
@@ -127,15 +127,25 @@ async def _execute_case(
     if any_assert_failed and final_verdict != "fail":
         final_verdict = "fail"
 
+    # A run that did not complete is a failure on its own, whatever the
+    # baseline comparison says — with no thresholds set, an identical-looking
+    # partial run would otherwise pass the gate.
+    error = case_result.error
+    if summary.status != "completed":
+        final_verdict = "fail"
+        status_error = f"run {summary.status}"
+        error = f"{status_error}; {error}" if error else status_error
+
     return EvalCaseResult(
         case_id=case.id,
         verdict=final_verdict,
         run_id=run_id,
         baseline_run_id=baseline_run_id,
         similarity=case_result.similarity,
+        cost=summary.total_cost,
         cost_delta=case_result.cost_delta,
         latency_delta_ms=case_result.latency_delta_ms,
         violated_thresholds=case_result.violated_thresholds,
         assert_results=assert_results,
-        error=case_result.error,
+        error=error,
     )

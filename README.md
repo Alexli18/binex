@@ -374,8 +374,9 @@ production traces from any agent framework as runs: `binex import otel trace.jso
 claude mcp add binex -- binex mcp serve
 ```
 
-Exposes runs, evals, and artifacts as MCP tools (`binex_debug`, `binex_eval_run`,
-`binex_diff`) for Claude Code, Cursor, or any MCP-compatible agent.
+Exposes runs, evals, and artifacts as 10 MCP tools (`run_workflow`, `debug_node`,
+`eval_run`, `diff_runs`, `replay_node`, …) for Claude Code, Cursor, or any
+MCP-compatible agent — see [docs/mcp-server.md](docs/mcp-server.md).
 
 ### Pattern Nodes
 

@@ -300,6 +300,8 @@ class TestStreaming:
 
         adapter = MagicMock(spec=LLMAdapter)
         adapter.execute = AsyncMock(return_value=ExecutionResult(artifacts=[]))
+        # Capability flags must be literally True (a mock answers any getattr).
+        adapter.supports_streaming = LLMAdapter.supports_streaming
 
         dispatcher = Dispatcher()
         dispatcher.register_adapter("llm://test", adapter)

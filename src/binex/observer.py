@@ -131,7 +131,7 @@ def _make_logger(capture: _Capture) -> Any:
     """
     from litellm.integrations.custom_logger import CustomLogger
 
-    class _ObserverLogger(CustomLogger):  # type: ignore[misc]
+    class _ObserverLogger(CustomLogger):
         def log_success_event(
             self, kwargs: dict[str, Any], response_obj: Any,
             start_time: Any, end_time: Any,

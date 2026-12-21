@@ -53,6 +53,11 @@ class Scheduler:
             if self._dep_count[dep] == 0:
                 self._ready.add(dep)
 
+    @property
+    def running(self) -> frozenset[str]:
+        """Nodes dispatched and not yet resolved."""
+        return frozenset(self._running)
+
     def mark_running(self, node_id: str) -> None:
         self._pending.discard(node_id)
         self._ready.discard(node_id)

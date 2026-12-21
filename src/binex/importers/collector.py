@@ -15,19 +15,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-try:
-    from fastapi import FastAPI, HTTPException, Request, Response  # noqa: F401
-    from fastapi.responses import JSONResponse
-except ImportError:  # pragma: no cover
-    FastAPI = None  # type: ignore[assignment,misc]
-    HTTPException = None  # type: ignore[assignment]
-    Request = None  # type: ignore[assignment]
-    Response = None  # type: ignore[assignment]
-    JSONResponse = None  # type: ignore[assignment]
+# fastapi is a core dependency (pyproject `dependencies`), no import guard.
+from fastapi import FastAPI, HTTPException, Request, Response  # noqa: F401
+from fastapi.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
 
@@ -69,11 +64,6 @@ def create_collector_app(
         quiet_period: Seconds of inactivity after root span before finalising.
         hard_timeout: Maximum seconds before force-finalising with "partial".
     """
-    if FastAPI is None:  # pragma: no cover
-        raise ImportError(
-            "fastapi is required for the collector. "
-            "Install it with: pip install fastapi"
-        )
 
     # In-memory buffer: trace_id → TraceBuffer
     _buffers: dict[str, TraceBuffer] = {}
@@ -166,7 +156,7 @@ def create_collector_app(
                 await _finalise(tid, partial=partial)
 
     @asynccontextmanager
-    async def _lifespan(app: FastAPI):  # type: ignore[valid-type]
+    async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         task = asyncio.create_task(_watch_buffers())
         yield
         task.cancel()
@@ -184,14 +174,14 @@ def create_collector_app(
         if "application/x-protobuf" in content_type or "application/grpc" in content_type:
             # Try protobuf
             try:
-                from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (  # type: ignore[import]
+                from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (  # type: ignore[import-not-found]
                     ExportTraceServiceRequest,
                 )
                 raw = await request.body()
                 pb = ExportTraceServiceRequest()
                 pb.ParseFromString(raw)
                 # Convert protobuf to dict — use json_format
-                from google.protobuf import json_format  # type: ignore[import]
+                from google.protobuf import json_format  # type: ignore[import-untyped]
                 payload = json_format.MessageToDict(pb)
             except ImportError:
                 raise HTTPException(
