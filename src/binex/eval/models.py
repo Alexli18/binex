@@ -180,7 +180,8 @@ class EvalCaseResult(BaseModel):
     run_id: str | None = None
     baseline_run_id: str | None = None
     similarity: float | None = None
-    cost: float | None = None  # actual cost of this case's run
+    cost: float | None = None  # actual cost of this case's run, judges included
+    judge_cost: float | None = None  # of which LLM judges (node + suite asserts, #147)
     cost_delta: float | None = None  # signed: current minus baseline (negative = cheaper)
     latency_delta_ms: int | None = None  # signed: current minus baseline (negative = faster)
     violated_thresholds: list[str] = Field(default_factory=list)
@@ -198,7 +199,8 @@ class EvalResult(BaseModel):
     passed: int
     failed: int
     no_baseline: int
-    total_cost: float  # sum of the actual cost of every case run
+    total_cost: float  # sum of the actual cost of every case run, judges included
+    judge_cost: float = 0.0  # of which LLM judges (#147)
     cases: list[EvalCaseResult]
 
 

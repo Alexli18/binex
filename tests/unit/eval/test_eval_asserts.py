@@ -274,7 +274,7 @@ async def test_llm_judge_pass(monkeypatch):
     es, ats = InMemoryExecutionStore(), InMemoryArtifactStore()
     await _setup_run(es, ats, content="some output")
 
-    async def _good_completion(content: str, prompt: str, model: str) -> dict:
+    async def _good_completion(content: str, prompt: str, model: str, **_kw) -> dict:
         return {"pass": True, "reason": "looks good"}
 
     import binex.eval.suite_asserts as asserts_mod
@@ -293,7 +293,7 @@ async def test_llm_judge_fail(monkeypatch):
     es, ats = InMemoryExecutionStore(), InMemoryArtifactStore()
     await _setup_run(es, ats, content="bad output")
 
-    async def _fail_completion(content: str, prompt: str, model: str) -> dict:
+    async def _fail_completion(content: str, prompt: str, model: str, **_kw) -> dict:
         return {"pass": False, "reason": "does not cite sources"}
 
     import binex.eval.suite_asserts as asserts_mod

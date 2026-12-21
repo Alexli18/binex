@@ -105,6 +105,7 @@ def _print_table(result: EvalResult) -> None:
         f"  Total: {result.total}  Pass: {result.passed}  "
         f"Fail: {result.failed}  No baseline: {result.no_baseline}"
     )
+    click.echo(f"  Cost: ${result.total_cost:.6f}  (judge ${result.judge_cost:.6f})")
     click.echo()
     col_w = [20, 12, 12, 12, 12, 20]
     header = (

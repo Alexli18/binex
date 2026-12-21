@@ -20,7 +20,6 @@ import logging
 import uuid
 from dataclasses import dataclass
 
-from binex.cost_simulation import price_tokens, response_spend
 from binex.models.cost import BudgetConfig, CostRecord
 from binex.stores.execution_store import ExecutionStore
 
@@ -40,6 +39,8 @@ def judge_task_id(node_id: str) -> str:
 
 def estimate_judge_cost(model: str, prompt_text: str) -> float | None:
     """Estimated cost of one judge call, or None when the model is unpriced."""
+    # Lazy: cost_simulation imports litellm, which costs ~1.5s at CLI startup.
+    from binex.cost_simulation import price_tokens
     from binex.trace.semantic_judge import count_tokens
 
     return price_tokens(model, count_tokens(model, prompt_text), JUDGE_COMPLETION_TOKENS)
@@ -108,6 +109,8 @@ class JudgeLedger:
         """Record the actual spend of a call (if it returned) and free its hold."""
         try:
             if response is not None:
+                from binex.cost_simulation import response_spend
+
                 spend = response_spend(response, model)
                 record = CostRecord(
                     id=f"cost_{uuid.uuid4().hex[:12]}",
