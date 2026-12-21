@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable
 from typing import Any
 
-from binex.tools._core import ToolDefinition, build_tool_schema, tool
+from binex.tools._core import ToolDefinition, tool, tool_definition_from_function
 
 _BUILTIN_REGISTRY: dict[str, ToolDefinition] = {}
 
@@ -33,15 +32,7 @@ def list_builtins() -> list[str]:
 
 def _register_tool(func: Callable[..., Any]) -> None:
     """Helper to register a @tool-decorated function."""
-    schema = build_tool_schema(func)
-    fn_schema = schema["function"]
-    register_builtin(ToolDefinition(
-        name=fn_schema["name"],
-        description=fn_schema["description"],
-        parameters=fn_schema["parameters"],
-        callable=func,
-        is_async=inspect.iscoroutinefunction(func),
-    ))
+    register_builtin(tool_definition_from_function(func))
 
 
 # ---------------------------------------------------------------------------

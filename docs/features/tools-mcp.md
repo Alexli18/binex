@@ -152,6 +152,28 @@ def celsius_to_fahrenheit(celsius: float) -> str:
 
 Async functions are supported — Binex detects `async def` and awaits them automatically.
 
+**Where the module is found.** `python://tools.celsius_to_fahrenheit` imports
+`tools.py` from the **workflow file's directory**, whatever directory you run
+`binex` from. This applies to `binex run`, `resume`, `replay`, `start`, the Web
+UI and `eval run`.
+
+**Synchronous tools run in a worker thread.** A plain `def` tool is called
+through `asyncio.to_thread`. This includes all built-in tools: `shell_command`,
+file I/O and `fetch_url`. A slow tool therefore no longer freezes the other
+nodes of the run, judge calls or the UI's live events. If a tool must run on the
+event-loop thread, for example because it touches the running loop or uses a
+library that is not thread-safe, mark it with `inline=True`:
+
+```python
+@tool(inline=True)
+def uses_the_loop() -> str:
+    ...
+```
+
+Better still, make such a tool `async def`, because async tools are always
+awaited on the loop. A thread cannot be interrupted: if a run is cancelled
+while a sync tool is working, the tool finishes in the background.
+
 ## MCP Server Configuration
 
 The [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) lets Binex connect to external tool servers. Declare MCP servers at the workflow level under `mcp_servers:`, then reference them in node `tools:` via `mcp://server_name`.
