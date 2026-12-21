@@ -197,7 +197,9 @@ async def _call_llm_judge(
     """
     import litellm
 
+    from binex.llm_runtime import quiet_litellm
     from binex.runtime.json_repair import repair_json_text
+    quiet_litellm()
 
     system = (
         "You are an AI output evaluator. Respond ONLY with valid JSON: "

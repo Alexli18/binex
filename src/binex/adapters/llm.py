@@ -11,11 +11,14 @@ from typing import Any
 
 import litellm
 
+from binex.llm_runtime import quiet_litellm
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord, CostSource, ExecutionResult
 from binex.models.task import TaskNode
 from binex.tools import execute_tool_call, resolve_tools
+
+quiet_litellm()
 
 logger = logging.getLogger(__name__)
 
@@ -655,6 +658,9 @@ class LLMAdapter:
     def _model_supports_vision(self) -> bool:
         try:
             import litellm
+
+            from binex.llm_runtime import quiet_litellm
+            quiet_litellm()
 
             return bool(litellm.supports_vision(self._model))
         except Exception:

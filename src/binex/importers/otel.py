@@ -476,6 +476,9 @@ def convert_trace(
             elif prompt_tokens is not None and model_name is not None:
                 try:
                     import litellm
+
+                    from binex.llm_runtime import quiet_litellm
+                    quiet_litellm()
                     cost_val = litellm.completion_cost(
                         model=model_name,
                         prompt_tokens=prompt_tokens or 0,

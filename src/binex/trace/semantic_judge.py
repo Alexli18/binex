@@ -47,6 +47,9 @@ def count_tokens(model: str, text: str) -> int:
     try:
         import litellm
 
+        from binex.llm_runtime import quiet_litellm
+        quiet_litellm()
+
         return int(litellm.token_counter(model=model, text=text))
     except Exception:
         return max(1, len(text) // _CHARS_PER_TOKEN)
@@ -150,7 +153,9 @@ class SemanticJudge:
     async def __call__(self, content_a: str, content_b: str) -> dict[str, dict[str, Any]]:
         import litellm
 
+        from binex.llm_runtime import quiet_litellm
         from binex.runtime.json_repair import repair_json_text
+        quiet_litellm()
 
         model = self.model
         messages = [

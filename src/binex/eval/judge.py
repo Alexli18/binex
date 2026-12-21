@@ -129,6 +129,9 @@ def make_judge(
     async def _judge(assertion: Assertion, content: str) -> tuple[JudgeStatus, str]:
         import litellm
 
+        from binex.llm_runtime import quiet_litellm
+        quiet_litellm()
+
         resolved = resolve_judge_model(assertion.judge_model or default_model)
         rubric = assertion.judge or ""
         try:

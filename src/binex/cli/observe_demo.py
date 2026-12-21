@@ -40,7 +40,9 @@ def observe_demo_cmd(name: str) -> None:
     """Generate a demo observed run to verify observer mode (offline, no API key)."""
     import litellm
 
+    from binex.llm_runtime import quiet_litellm
     from binex.observer import observe
+    quiet_litellm()
 
     click.echo(
         f"Simulating a {len(_DEMO_STEPS)}-agent flow under observe('{name}') "

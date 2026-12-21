@@ -135,3 +135,29 @@ async def test_cost_delta_compares_workflow_cost_without_judges() -> None:
 
     assert result.cost_delta == pytest.approx(0.0)
     assert result.violated_thresholds == []
+
+
+def test_eval_run_json_stays_clean_with_an_unpriced_judge_model(
+    tmp_path: Path, store: Path,
+) -> None:
+    """Found in a live run: litellm prints "Provider List: ..." to stdout when a
+    model is not in its price map, which broke `eval run --json` (and would
+    break `binex mcp serve`, whose stdout is the JSON-RPC channel)."""
+    import sys
+
+    sys.modules["litellm"].suppress_debug_info = False  # as in a fresh process
+    model = "openrouter/no-such-vendor/free-model:free"
+    suite = _suite(tmp_path)
+    suite.write_text(suite.read_text().replace("gpt-4o-mini", model))
+    fake, calls = _judge_says('{"pass": true, "reason": "fine"}')
+    try:
+        runner = CliRunner(mix_stderr=False)
+    except TypeError:  # click >= 8.2 separates stdout/stderr already
+        runner = CliRunner()
+    with patch("litellm.acompletion", fake):
+        result = runner.invoke(cli, ["eval", "run", str(suite), "--json"])
+
+    assert len(calls) == 1
+    assert "Provider List" not in result.stdout
+    case = json.loads(result.stdout)["cases"][0]  # parses: stdout is pure JSON
+    assert case["assert_results"][0]["status"] == "passed"

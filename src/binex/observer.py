@@ -86,6 +86,9 @@ def _build_success_call(
     """Build a CapturedCall for a successful LiteLLM call (with attribution/cost)."""
     import litellm
 
+    from binex.llm_runtime import quiet_litellm
+    quiet_litellm()
+
     try:
         cost = litellm.completion_cost(completion_response=response_obj)
     except Exception:
@@ -130,6 +133,9 @@ def _make_logger(capture: _Capture) -> Any:
     drop a callback-based observer.
     """
     from litellm.integrations.custom_logger import CustomLogger
+
+    from binex.llm_runtime import quiet_litellm
+    quiet_litellm()
 
     class _ObserverLogger(CustomLogger):
         def log_success_event(
@@ -259,6 +265,9 @@ def observe(run_name: str) -> Iterator[_Capture]:
     teardown, or flush is logged, never raised.
     """
     import litellm
+
+    from binex.llm_runtime import quiet_litellm
+    quiet_litellm()
 
     capture = _Capture()
     # Intercept at the function level (not litellm.callbacks): CrewAI reassigns

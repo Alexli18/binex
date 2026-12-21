@@ -13,7 +13,10 @@ from dataclasses import dataclass, field
 
 import litellm
 
+from binex.llm_runtime import quiet_litellm
 from binex.models.cost import CostRecord
+
+quiet_litellm()
 
 # Tokenizers differ between models, shifting counts by roughly ±10%.
 TOKENIZER_BAND = 0.10
@@ -29,6 +32,7 @@ DISCLAIMER = (
 
 def price_tokens(model: str, prompt_tokens: int, completion_tokens: int) -> float | None:
     """Cost of the given token counts on ``model``, or None if the model is unpriced."""
+    quiet_litellm()  # on every lookup: robust to anything resetting the flag
     try:
         prompt_cost, completion_cost = litellm.cost_per_token(
             model=model,
@@ -60,6 +64,7 @@ def response_spend(response: object, model: str) -> ResponseSpend:
     Cost is litellm's own ``completion_cost``; if that fails, the usage tokens
     are priced with :func:`price_tokens`. ``None`` means no price is known.
     """
+    quiet_litellm()  # on every lookup: robust to anything resetting the flag
     usage = (
         response.get("usage") if isinstance(response, dict)
         else getattr(response, "usage", None)
