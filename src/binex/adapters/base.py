@@ -6,7 +6,7 @@ from typing import Protocol
 
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact
-from binex.models.cost import ExecutionResult
+from binex.models.cost import CostRecord, ExecutionResult
 from binex.models.task import TaskNode
 
 # Agent URI schemes handled by built-in adapters. Single source of truth: the
@@ -17,6 +17,18 @@ from binex.models.task import TaskNode
 BUILTIN_AGENT_PREFIXES: frozenset[str] = frozenset(
     {"local", "llm", "human", "a2a", "cao"}
 )
+
+
+class ChargedAdapterError(Exception):
+    """An adapter call that failed after spending money (#157).
+
+    Carries the spend so the dispatcher can record it: a failed call is still
+    billed, and dropping it would under-report exactly the runs that failed.
+    """
+
+    def __init__(self, message: str, *, cost: CostRecord | None = None) -> None:
+        super().__init__(message)
+        self.cost = cost
 
 
 class AgentAdapter(Protocol):

@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from binex.adapters.base import AgentAdapter
+from binex.adapters.base import AgentAdapter, ChargedAdapterError
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord, ExecutionResult
 from binex.models.task import TaskNode
@@ -141,6 +141,15 @@ class Dispatcher:
                 )
             except (TimeoutError, SchemaValidationError):
                 raise
+            except ChargedAdapterError as exc:
+                # Failed, but billed (#157): record the spend, then retry.
+                last_error = exc
+                if exc.cost is not None:
+                    if on_cost is not None:
+                        await on_cost(exc.cost)
+                    else:
+                        unreported.append(exc.cost)
+                continue
             except Exception as exc:
                 last_error = exc
                 continue
