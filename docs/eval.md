@@ -74,7 +74,53 @@ cases:
         prompt: "Does the answer cite a source?"
         model: "ollama/llama3.2"
         max_chars: 20000       # optional — default $BINEX_JUDGE_MAX_CHARS or 8000
+      - type: tool_called      # the agent actually did it, not just said so
+        tool: fetch_url
+        args: {url: "https://example.com/report"}   # optional — subset of the arguments
+        result_contains: "Q3"  # optional
+        min_calls: 1           # optional (default 1); max_calls: optional
+      - type: tool_not_called
+        tool: shell_command
+      - type: command          # check the environment after the run
+        run: 'test -f "$BINEX_WORKSPACE/report.md"'
+        stdout_contains: "ok"  # optional
+        timeout_s: 30          # optional (default 30)
 ```
+
+### Did the agent actually do it?
+
+An agent can report success without having taken the action. Two kinds of
+assert check the action itself rather than the text.
+
+**Tool calls.** Every tool call an `llm://` node makes is recorded on its
+execution record (`tool_calls`). Each entry holds the round, the tool name, the
+parsed arguments (`null` if they were not valid JSON), the result (cut to 2,000
+characters, with `result_truncated: true` when cut) and an `error` when the
+call failed: unknown tool, invalid arguments, or an exception in the tool.
+
+- `tool_called` passes when the tool was called at least `min_calls` times
+  (default 1), and at most `max_calls` when that is set. `args` narrows the
+  count to calls whose arguments contain those keys with those values;
+  `result_contains` narrows it to calls whose result contains the text.
+- `tool_not_called` passes when the tool was never called.
+- Without `node`, both look at **every** node of the run. Tools are usually
+  called by intermediate nodes, not by the terminal ones that content asserts
+  default to.
+
+**Environment.** A `command` assert runs after the workflow, from the suite's
+directory, through the shell:
+
+- exit code 0 passes, provided that `stdout_contains`, when set, appears in the
+  output;
+- any other exit code fails, and the reason shows the exit code and the end of
+  stderr;
+- running longer than `timeout_s` is an `error`, and the process is killed.
+
+The command gets `BINEX_RUN_ID` and, when the workflow declares a `workspace`,
+`BINEX_WORKSPACE`, the absolute path of the run's workspace. A Python check is
+`run: "python checks/orders.py"`. The command runs with the suite author's
+trust, the same as a workflow's `shell_command` tool, so only run suites you
+trust.
 
 ## Verdict Semantics
 

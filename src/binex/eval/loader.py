@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import yaml
 from pydantic import ValidationError
 
-from binex.eval.models import EvalSuite
+from binex.eval.models import EvalAssert, EvalSuite
 
 
 def load_suite(path: str | Path) -> EvalSuite:
@@ -46,6 +46,7 @@ def load_suite(path: str | Path) -> EvalSuite:
     if not workflow_path.exists():
         raise ValueError(f"Workflow not found: {workflow_path}")
     data["workflow"] = str(workflow_path)
+    data["suite_dir"] = str(path.parent.resolve())
 
     # Strip and warn about baseline_run_id in cases (ignored field)
     cases = data.get("cases") or []
@@ -73,7 +74,9 @@ def load_suite(path: str | Path) -> EvalSuite:
 
 def _check_assert_types(cases: list[Any]) -> None:
     """Raise a clear error for unknown assert types before Pydantic validation."""
-    valid_types = {"contains", "not_contains", "regex", "json_path", "llm_judge"}
+    # Single source of truth: the EvalAssert.type Literal (a hand-kept list here
+    # rejected the #155 types the model already accepted).
+    valid_types = set(get_args(EvalAssert.model_fields["type"].annotation))
     for case in cases:
         if not isinstance(case, dict):
             continue
@@ -114,5 +117,8 @@ def _format_validation_error(exc: ValidationError) -> str:
     if "min_similarity" in msg or "max_cost_delta" in msg or "max_latency_delta_ms" in msg:
         return msg.replace("Value error, ", "")
 
-    # Fallback
+    # Fallback. A built-in check ("Input should be greater than or equal to 0")
+    # does not name the field, so prefix its location: cases.0.asserts.1.min_calls
+    if not msg.startswith("Value error, ") and loc:
+        return f"{'.'.join(str(part) for part in loc)}: {msg}"
     return msg.replace("Value error, ", "")

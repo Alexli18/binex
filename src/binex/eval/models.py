@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -74,7 +74,10 @@ def threshold_violations(
 class EvalAssert(BaseModel):
     """A single assertion on a case's output."""
 
-    type: Literal["contains", "not_contains", "regex", "json_path", "llm_judge"]
+    type: Literal[
+        "contains", "not_contains", "regex", "json_path", "llm_judge",
+        "tool_called", "tool_not_called", "command",
+    ]
     node: str | None = None
 
     # contains / not_contains
@@ -93,9 +96,43 @@ class EvalAssert(BaseModel):
     # How much of the output the judge sees (default: BINEX_JUDGE_MAX_CHARS or 8000).
     max_chars: int | None = Field(default=None, gt=0)
 
+    # tool_called / tool_not_called (#155): recorded tool calls of the node (or
+    # of every node when `node` is not set).
+    tool: str | None = None
+    args: dict[str, Any] | None = None       # subset of the call's arguments
+    result_contains: str | None = None
+    min_calls: int | None = Field(default=None, ge=0)  # tool_called; default 1
+    max_calls: int | None = Field(default=None, ge=0)
+
+    # command (#155): a check of the environment after the run.
+    run: str | None = None
+    stdout_contains: str | None = None
+    timeout_s: float = Field(default=30.0, gt=0)
+
     @model_validator(mode="after")
     def _validate_per_type(self) -> EvalAssert:
         t = self.type
+        tool_types = ("tool_called", "tool_not_called")
+        if t in tool_types and not self.tool:
+            raise ValueError(f"Assert of type '{t}' requires 'tool'")
+        if self.tool is not None and t not in tool_types:
+            raise ValueError("'tool' applies only to tool_called / tool_not_called asserts")
+        only_called = {
+            "args": self.args, "result_contains": self.result_contains,
+            "min_calls": self.min_calls, "max_calls": self.max_calls,
+        }
+        for name, value in only_called.items():
+            if value is not None and t != "tool_called":
+                raise ValueError(f"'{name}' applies only to tool_called asserts")
+        if (
+            self.min_calls is not None and self.max_calls is not None
+            and self.max_calls < self.min_calls
+        ):
+            raise ValueError("'max_calls' must be >= 'min_calls'")
+        if t == "command" and not self.run:
+            raise ValueError("Assert of type 'command' requires 'run'")
+        if (self.run is not None or self.stdout_contains is not None) and t != "command":
+            raise ValueError("'run' / 'stdout_contains' apply only to command asserts")
         if t in ("contains", "not_contains") and self.value is None:
             raise ValueError(f"Assert of type '{t}' requires 'value'")
         if t == "regex" and self.pattern is None:
@@ -135,6 +172,8 @@ class EvalSuite(BaseModel):
     workflow: str
     thresholds: EvalThresholds = Field(default_factory=EvalThresholds)
     cases: list[EvalCase]
+    # Directory of the suite file, set by the loader: `command` asserts run there.
+    suite_dir: str | None = None
 
     @field_validator("name")
     @classmethod

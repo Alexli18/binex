@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from typing import Any
 
 from binex.graph.dag import DAG
 from binex.models.artifact import Artifact
@@ -46,6 +47,7 @@ async def record_execution(
     error: str | None,
     requested_model: str | None = None,
     actual_model: str | None = None,
+    tool_calls: list[dict[str, Any]] | None = None,
 ) -> None:
     """Create and store an ExecutionRecord."""
     record = ExecutionRecord(
@@ -62,5 +64,6 @@ async def record_execution(
         requested_model=requested_model,
         actual_model=actual_model,
         model=actual_model,
+        tool_calls=tool_calls,
     )
     await execution_store.record(record)

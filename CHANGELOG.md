@@ -34,6 +34,13 @@
 
 ### Features
 
+- **Eval asserts on what the agent did, not what it said** — tool calls made by `llm://` nodes are now recorded on the execution record. `ExecutionRecord.tool_calls` existed but was never filled. Each entry holds the round, name, arguments, result (cut to 2,000 characters) and an error if the call failed. New suite assert types use them:
+  - `tool_called` checks a tool was called, with optional `args` (a subset match), `result_contains`, `min_calls` and `max_calls`;
+  - `tool_not_called` checks a forbidden tool was not called;
+  - `command` runs a shell check of the environment after the run. Exit 0 passes, with optional `stdout_contains` and `timeout_s`. The command gets `BINEX_RUN_ID` and `BINEX_WORKSPACE`.
+
+  Suite validation errors from built-in field checks now name the field (`cases.0.asserts.1.min_calls: …`). (#155)
+
 - **`binex eval calibrate` — measure a judge against human labels** — a YAML file holds the judge, written exactly as it is used (a node `judge:` block or a suite `type: llm_judge` assert), and items labelled `pass` / `fail` by a human in `dev` / `test` splits. The judge runs through the production code. The report has the confusion matrix, TPR, TNR and agreement with 95% Wilson intervals, coverage (`unknown` and `error` counted separately per label), and the list of disagreements with the judge's reasons. `--split dev|test|all` (default `dev`) runs one split; the test split comes with a reminder not to tune the prompt on it. The cost is estimated and confirmed before any call (`--yes` skips the prompt), and the actual spend is reported afterwards. (#152)
 
 - **Uncertainty in eval results: Wilson intervals and `eval compare`** — `eval run` prints the pass rate of cases with a 95% Wilson interval. With `--trials`, it also prints an interval for each case and one for all trials together. In `--json` these are `pass_rate_ci`, `trials_pass_rate_ci` and `trials_passed`. `binex eval history <suite>` lists past executions with their ids. `binex eval compare <A> <B>` pairs two executions of one suite by case and runs an exact McNemar test: it lists the cases that flipped pass → fail and fail → pass, and gives the p-value. A and B can be ids, or `latest` / `previous` with `--suite`. (#153)

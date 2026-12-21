@@ -301,31 +301,53 @@ def resolve_tools(
     return result
 
 
-async def execute_tool_call(
+@dataclass(frozen=True)
+class ToolCallOutcome:
+    """What a tool call returned (``result``, the text sent back to the model),
+    and ``error`` set when the tool failed rather than answered (#155)."""
+
+    result: str
+    error: str | None = None
+
+
+async def run_tool_call(
     tool_def: ToolDefinition,
     arguments: dict[str, Any],
-) -> str:
-    """Execute a tool call and return the result as a string."""
+) -> ToolCallOutcome:
+    """Execute a tool call; failures are reported in ``error``, never raised."""
     if tool_def.callable is None:
-        return (
+        message = (
             f"Error: Tool '{tool_def.name}' has no handler function. "
             f"Define it via python:// URI."
         )
-
+        return ToolCallOutcome(message, error="no handler")
     try:
         if tool_def.is_async:
             result = await tool_def.callable(**arguments)
         else:
             result = tool_def.callable(**arguments)
-        return str(result)
+        return ToolCallOutcome(str(result))
     except Exception as exc:
-        return f"Error executing tool '{tool_def.name}': {exc}"
+        return ToolCallOutcome(
+            f"Error executing tool '{tool_def.name}': {exc}",
+            error=f"{type(exc).__name__}: {exc}",
+        )
+
+
+async def execute_tool_call(
+    tool_def: ToolDefinition,
+    arguments: dict[str, Any],
+) -> str:
+    """Execute a tool call and return the result as a string."""
+    return (await run_tool_call(tool_def, arguments)).result
 
 
 __all__ = [
     "ToolDefinition",
     "build_tool_schema",
+    "ToolCallOutcome",
     "execute_tool_call",
+    "run_tool_call",
     "load_python_tool",
     "resolve_tools",
     "tool",

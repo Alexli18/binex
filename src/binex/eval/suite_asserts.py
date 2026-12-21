@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from binex.eval import checks
@@ -20,11 +21,13 @@ async def evaluate_asserts(
     art_store: ArtifactStore,
     *,
     ledger: JudgeLedger | None = None,
+    cwd: str | None = None,
 ) -> list[AssertResult]:
     """Evaluate all asserts for a case against the run's artifacts.
 
     With a ``ledger`` (#147), ``llm_judge`` calls are checked against the run's
-    budget and their spend is recorded in the run.
+    budget and their spend is recorded in the run. ``command`` asserts run in
+    ``cwd`` (the suite's directory).
     """
     records = await exec_store.list_records(run_id)
     record_by_node = {r.task_id: r for r in records}
@@ -33,11 +36,123 @@ async def evaluate_asserts(
 
     results: list[AssertResult] = []
     for idx, assert_def in enumerate(case.asserts):
+        if assert_def.type in ("tool_called", "tool_not_called"):
+            results.append(_eval_tool(idx, assert_def, run_id, records))
+            continue
+        if assert_def.type == "command":
+            results.append(await _eval_command(idx, assert_def, run_id, cwd))
+            continue
         result = await _evaluate_one(
             idx, assert_def, run_id, record_by_node, terminal_nodes, art_store, ledger,
         )
         results.append(result)
     return results
+
+
+def _args_match(expected: dict[str, Any], actual: Any) -> bool:
+    return isinstance(actual, dict) and all(
+        k in actual and actual[k] == v for k, v in expected.items()
+    )
+
+
+def _eval_tool(
+    idx: int, assert_def: EvalAssert, run_id: str, records: list[Any],
+) -> AssertResult:
+    """tool_called / tool_not_called against ExecutionRecord.tool_calls (#155).
+
+    Without ``node`` every node of the run is searched: tools are usually
+    called by intermediate nodes, not by the terminal ones content asserts use.
+    """
+    t = assert_def.type
+    if assert_def.node is not None:
+        records = [r for r in records if r.task_id == assert_def.node]
+        if not records:
+            return AssertResult(
+                assert_index=idx, type=t, status="error",
+                reason=f"Node '{assert_def.node}' not found in run '{run_id}'",
+            )
+    named = [
+        c for r in records for c in (r.tool_calls or []) if c.get("name") == assert_def.tool
+    ]
+    if t == "tool_not_called":
+        ok = not named
+        return AssertResult(
+            assert_index=idx, type=t, status="passed" if ok else "failed",
+            reason="" if ok else f"tool '{assert_def.tool}' was called {len(named)} time(s)",
+        )
+    matching = [
+        c for c in named
+        if (assert_def.args is None or _args_match(assert_def.args, c.get("arguments")))
+        and (assert_def.result_contains is None
+             or assert_def.result_contains in str(c.get("result", "")))
+    ]
+    qualifier = ""
+    if assert_def.args is not None:
+        qualifier += f" with args {assert_def.args}"
+    if assert_def.result_contains is not None:
+        qualifier += f" with result containing {assert_def.result_contains!r}"
+    low = 1 if assert_def.min_calls is None else assert_def.min_calls
+    count = len(matching)
+    called = f"tool '{assert_def.tool}' was called {count} time(s){qualifier}"
+    if count < low:
+        return AssertResult(assert_index=idx, type=t, status="failed",
+                            reason=f"{called}, expected at least {low}")
+    if assert_def.max_calls is not None and count > assert_def.max_calls:
+        return AssertResult(assert_index=idx, type=t, status="failed",
+                            reason=f"{called}, expected at most {assert_def.max_calls}")
+    return AssertResult(assert_index=idx, type=t, status="passed", reason="")
+
+
+async def _eval_command(
+    idx: int, assert_def: EvalAssert, run_id: str, cwd: str | None,
+) -> AssertResult:
+    """Run the suite author's check of the environment after the run (#155).
+
+    Exit 0 passes (and ``stdout_contains`` must hold); any other exit fails; a
+    timeout is an ``error``. The command gets BINEX_RUN_ID, and BINEX_WORKSPACE
+    when the run had a workspace. It runs with the suite author's trust, like a
+    workflow's shell_command tool.
+    """
+    import asyncio
+    import os
+
+    from binex.runtime.workspace import DEFAULT_BASE_DIR
+
+    env = {**os.environ, "BINEX_RUN_ID": run_id}
+    workspace = (Path(DEFAULT_BASE_DIR) / run_id).resolve()
+    if workspace.is_dir():
+        env["BINEX_WORKSPACE"] = str(workspace)
+    else:
+        env.pop("BINEX_WORKSPACE", None)
+
+    proc = await asyncio.create_subprocess_shell(
+        assert_def.run or "", cwd=cwd, env=env,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=assert_def.timeout_s)
+    except TimeoutError:
+        return AssertResult(
+            assert_index=idx, type="command", status="error",
+            reason=f"command timed out after {assert_def.timeout_s:g}s",
+        )
+    finally:
+        if proc.returncode is None:  # timed out or cancelled: never leave it running
+            proc.kill()
+            await proc.wait()
+    stdout = out.decode(errors="replace")
+    if proc.returncode != 0:
+        tail = (err.decode(errors="replace") or stdout).strip()[-300:]
+        return AssertResult(
+            assert_index=idx, type="command", status="failed",
+            reason=f"exit code {proc.returncode}" + (f": {tail}" if tail else ""),
+        )
+    if assert_def.stdout_contains is not None and assert_def.stdout_contains not in stdout:
+        return AssertResult(
+            assert_index=idx, type="command", status="failed",
+            reason=f"{assert_def.stdout_contains!r} not in stdout",
+        )
+    return AssertResult(assert_index=idx, type="command", status="passed", reason="")
 
 
 def _find_terminal_nodes(records: list[Any]) -> list[str]:
