@@ -51,11 +51,14 @@ This is the first feature where Binex spends *your* tokens, so it is never autom
 - It runs only when you pass `--semantic`.
 - Before any model call, it prints an **estimate** — number of judge calls, token count, and dollar cost on the chosen model — and asks you to confirm. `--yes` skips the prompt for scripts.
 - The judge model is configurable; point `--semantic-model` at a local Ollama model for a fully no-cloud run (cost shown as free).
+- After the run it prints what was **actually** spent, on stderr: `Semantic analysis used 2 judge call(s) on 'gpt-4o-mini', 1388 tokens, actual cost $0.000590.` With `--json` the same figures are in `semantic_spend` (`calls`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `cost`, `model`). `cost` is `null` when the model has no known price, never `0`.
 - A judge error or unparseable reply **fails safe** — the aspect is conservatively reported as *changed*, never silently collapsed.
 
 ### In the Web UI
 
 The Compare page has a **Semantic** checkbox with the same guarantee: ticking it does not start anything. The page first calls `POST /api/v1/diff/estimate`, shows the judge calls, model, token count and dollar cost in a dialog, and runs only on an explicit **Run analysis**. Cancelling costs nothing. The browser is not a way around the confirmation the CLI enforces.
+
+After the run, the page shows the actual spend under **Semantic analysis** (`Actual: 2 judge calls on gpt-4o-mini · 1,388 tokens · $0.000590`). `POST /api/v1/diff` returns it as `semantic_spend`.
 
 Verdicts appear above the node table, one line per node — `⚠ meaningful change: facts` or `· cosmetic only`, with the changed questions and their confidence beneath.
 

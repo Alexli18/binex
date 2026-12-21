@@ -74,6 +74,36 @@ budget:
 
 All nodes execute. A warning is logged to stderr when cost exceeds `max_cost`.
 
+### LLM judges count toward the budget
+
+Calls made by LLM judges (a node assertion `judge:` or an eval-suite
+`llm_judge`) are part of what the run costs, so they count toward
+`max_cost`. Unlike nodes, a judge call is checked **before** it is made:
+
+1. Binex estimates the call (prompt tokens plus a short verdict) on the judge
+   model's price.
+2. It reserves that amount against what the run has spent plus what other
+   judge calls have already reserved. Concurrent judges therefore cannot share
+   the last of the budget.
+3. If the call would exceed `max_cost`:
+    - `policy: stop`: the judge is **not called**. The assertion is an
+      `error` (`judge skipped: would exceed budget $0.0500 ($0.0495 spent,
+      est. $0.0008)`), the node is blocked, no further nodes are started, and
+      the run ends `over_budget`.
+    - `policy: warn`: the judge is called and a warning is logged.
+
+The recorded cost is always the actual one, not the estimate. If the judge
+model has no known price (a custom model behind a proxy), the call cannot be
+checked in advance. It is made, and a warning is logged.
+
+Judge spend is recorded under `<node>::judge` with source `judge`. It is in the
+run's total, but **not** in the node's own cost: a node's `cost_max` assertion
+and per-node budget measure the node, whether or not a judge checks it.
+
+!!! note
+    Node calls are still checked only between scheduling batches, so nodes
+    that start together can jointly overshoot a budget. See issue #150.
+
 ## Per-Node Budget
 
 Individual nodes can have their own `max_cost` limit. Policy is inherited from the workflow level (default: `stop`).
@@ -161,7 +191,11 @@ Remaining: $1.53
 Node breakdown:
 summarize            $1.23
 translate            $2.24
+
+Judge: $0.000812 (2 calls; included in the total and the budget)
 ```
+
+The `Judge` line appears only when the run has LLM-judge calls.
 
 JSON output (for scripts/CI):
 
@@ -173,6 +207,7 @@ $ binex cost show run_f7a1b2c3 --json
 {
   "run_id": "run_f7a1b2c3",
   "total_cost": 3.47,
+  "judge_cost": 0.0,
   "currency": "USD",
   "budget": 5.0,
   "remaining_budget": 1.53,
@@ -249,6 +284,8 @@ $ binex cost history run_f7a1b2c3 --json
 | `agent_report` | A2A | Cost reported by the remote agent |
 | `local` | Local, Human | Always $0 |
 | `unknown` | A2A | Remote agent did not report cost |
+| `judge` | LLM judges | Node-assertion, eval-suite `llm_judge` and their budget checks. Task id `<node>::judge`; in the run total and `judge_cost`, not in node costs. Unpriced models are recorded with tokens, cost $0 and `provenance: unpriced` |
+| `replay` | `binex replay-call` | Experimentation spend; excluded from run totals |
 
 ## Common Patterns
 
