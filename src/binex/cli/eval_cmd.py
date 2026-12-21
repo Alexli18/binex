@@ -230,6 +230,108 @@ def _print_github_annotations(result: EvalResult, suite_path: Path) -> None:
 # binex eval bless
 # ---------------------------------------------------------------------------
 
+@eval_group.command("calibrate")
+@click.argument("calibration_file", type=click.Path(exists=False))
+@click.option("--split", type=click.Choice(["dev", "test", "all"]), default="dev",
+              show_default=True, help="Which labelled items to judge")
+@click.option("--parallel", default=4, show_default=True, help="Concurrent judge calls")
+@click.option("--yes", "assume_yes", is_flag=True, help="Skip the cost confirmation")
+@click.option("--json", "json_out", is_flag=True, help="Output as JSON")
+def eval_calibrate(
+    calibration_file: str, split: str, parallel: int, assume_yes: bool, json_out: bool,
+) -> None:
+    """Measure an LLM judge against human labels (TPR, TNR, agreement).
+
+    CALIBRATION_FILE holds the judge, written as it is used (a node
+    `judge:` block or a suite `type: llm_judge` assert), and items labelled
+    pass/fail by a human in a dev or test split. Spends tokens: the cost is
+    estimated and confirmed first.
+    """
+    from binex.eval.calibration import (
+        compute_metrics,
+        estimate,
+        load_calibration_set,
+        run_calibration,
+    )
+
+    try:
+        cal = load_calibration_set(Path(calibration_file))
+    except FileNotFoundError:
+        click.echo(f"Error: Calibration file not found: {calibration_file}", err=True)
+        sys.exit(2)
+    except ValueError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        sys.exit(2)
+    items = cal.select(split)
+    if not items:
+        click.echo(f"Error: no items in split '{split}'", err=True)
+        sys.exit(2)
+
+    est = estimate(cal, items)
+    cost = f"~${est['cost']:.4f}" if est["cost"] is not None else "unknown (unpriced model)"
+    # Always shown (on stderr): Binex spending tokens is never silent.
+    click.echo(
+        f"Calibration: {est['calls']} judge call(s) on '{est['model']}', "
+        f"~{est['total_tokens']} tokens, estimated cost {cost}.",
+        err=True,
+    )
+    if not assume_yes and not click.confirm("Proceed?", default=False, err=True):
+        click.echo("Skipped calibration.", err=True)
+        return
+
+    verdicts, spend = asyncio.run(run_calibration(cal, items, parallel=parallel))
+    actual = f"${spend['cost']:.6f}" if spend["cost"] is not None else "unknown (unpriced model)"
+    click.echo(
+        f"Judge spend: {spend['calls']} calls, "
+        f"{spend['prompt_tokens'] + spend['completion_tokens']} tokens, actual cost {actual}",
+        err=True,
+    )
+    report = {
+        "name": cal.name, "judge_kind": cal.kind, "model": cal.model, "split": split,
+        **compute_metrics(verdicts), "spend": spend,
+    }
+    if json_out:
+        click.echo(json.dumps(report, indent=2))
+        return
+    _print_calibration(report)
+
+
+def _print_calibration(r: dict[str, Any]) -> None:
+    def rate(value: float | None, ci: list[float] | None, n: int) -> str:
+        if value is None or ci is None:
+            return "n/a (no items with this label were decided)"
+        return f"{value:.0%} (95% CI {_pct_range(ci)}, n={n})"
+
+    c = r["confusion"]
+    click.echo(f"Judge calibration: {r['name']} ({r['judge_kind']}, {r['model']}), "
+               f"split: {r['split']}")
+    if r["split"] in ("test", "all"):
+        click.echo("  Test split: do not tune the judge prompt on these results — "
+                   "that turns the test set into a dev set.")
+    click.echo()
+    click.echo("                 judge pass   judge fail")
+    click.echo(f"  human pass     {c['tp']:>10}   {c['fn']:>10}")
+    click.echo(f"  human fail     {c['fp']:>10}   {c['tn']:>10}")
+    click.echo()
+    click.echo(f"  TPR (judge passes what humans pass): "
+               f"{rate(r['tpr'], r['tpr_ci'], c['tp'] + c['fn'])}")
+    click.echo(f"  TNR (judge fails what humans fail): "
+               f"{rate(r['tnr'], r['tnr_ci'], c['tn'] + c['fp'])}")
+    click.echo(f"  Agreement: {rate(r['agreement'], r['agreement_ci'], r['decided'])}")
+    unknown = r["unknown"]["pass"] + r["unknown"]["fail"]
+    error = r["error"]["pass"] + r["error"]["fail"]
+    click.echo(f"  Coverage: {r['decided']}/{r['total']} decided "
+               f"({unknown} unknown, {error} error — not in the rates above)")
+    if r["disagreements"]:
+        click.echo("\nDisagreements:")
+        for d in r["disagreements"]:
+            click.echo(f"  {d['id']}: human {d['label']}, judge {d['judge']} — {d['reason']}")
+    if r["undecided"]:
+        click.echo("\nNot decided:")
+        for d in r["undecided"]:
+            click.echo(f"  {d['id']}: human {d['label']}, judge {d['judge']} — {d['reason']}")
+
+
 @eval_group.command("history")
 @click.argument("suite", type=click.Path(exists=False))
 @click.option("--limit", default=20, show_default=True, help="Executions to list")

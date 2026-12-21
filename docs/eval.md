@@ -235,6 +235,70 @@ cases. It does not mean there was no change. Cases present in only one
 execution are listed and left out of the test. Comparing executions of
 different suites exits with code 2.
 
+### `binex eval calibrate <calibration.yaml>`
+
+```
+Options:
+  --split dev|test|all   Which labelled items to judge (default: dev)
+  --parallel N           Concurrent judge calls (default: 4)
+  --yes                  Skip the cost confirmation
+  --json                 Output as JSON
+```
+
+This measures how far an LLM judge can be trusted. You compare its verdicts
+with labels a human assigned to the same outputs. The file holds the judge,
+written exactly as you use it, and the labelled items:
+
+```yaml
+name: polite-judge
+judge:                          # a node assertion's judge block…
+  judge: "The reply to a customer must be polite."
+  judge_model: gpt-4o-mini
+# judge: {type: llm_judge, prompt: "…", model: gpt-4o-mini}   # …or a suite assert
+items:
+  - {id: thanks, output: "Thank you for reaching out! …", label: pass}
+  - {id: rude,   output: "Read the manual yourself.",     label: fail}
+  - {id: held,   output: "Thanks for your patience.",     label: pass, split: test}
+```
+
+The judge runs through the same code as in a real run, so the numbers describe
+the judge you will actually use. `output` may be text or structured content,
+which is rendered the same way node assertions render it. Items without a
+`split` are `dev`.
+
+```text
+Judge calibration: polite-judge (node_judge, gpt-4o-mini), split: dev
+
+                 judge pass   judge fail
+  human pass             18            2
+  human fail              3           17
+
+  TPR (judge passes what humans pass): 90% (95% CI 70–97%, n=20)
+  TNR (judge fails what humans fail): 85% (95% CI 64–95%, n=20)
+  Agreement: 88% (95% CI 74–95%, n=40)
+  Coverage: 40/42 decided (2 unknown, 0 error — not in the rates above)
+
+Disagreements:
+  rude2: human fail, judge passed — polite tone overall
+```
+
+- **TPR** and **TNR** are computed over the items the judge *decided*
+  (`passed` / `failed`). Each has a 95% Wilson interval: on 20 items, 90% means
+  roughly 70–97%.
+- `unknown` and `error` verdicts are counted apart, per human label. **Coverage**
+  is reported next to the rates, so a judge that answers `unknown` on every hard
+  item cannot look perfect.
+- **Disagreements** lists each item where the judge and the human differ, with
+  the judge's reason, so you can see what the rubric gets wrong.
+- **dev / test.** Tune the rubric against `dev`, which is the default. Run
+  `--split test` only to measure the result. The command reminds you of this,
+  because changing the prompt after looking at test results turns the test set
+  into a second dev set.
+- **Cost.** Every item is one judge call. As with `diff --semantic`, an estimate
+  is printed to stderr and you confirm before any call. `--yes` skips the
+  confirmation in scripts. The actual spend is printed afterwards and is in
+  `spend` in `--json`.
+
 ### `binex eval bless <suite.yaml>`
 
 ```
