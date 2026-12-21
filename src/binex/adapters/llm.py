@@ -11,6 +11,7 @@ from typing import Any
 
 import litellm
 
+from binex.adapters.base import ChargedAdapterError
 from binex.llm_runtime import quiet_litellm
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
@@ -21,6 +22,35 @@ from binex.tools import execute_tool_call, resolve_tools
 quiet_litellm()
 
 logger = logging.getLogger(__name__)
+
+
+class EmptyModelOutputError(ChargedAdapterError):
+    """The model's final reply had no content (#157). Its spend is attached."""
+
+
+def _final_finish_reason(response: Any) -> str | None:
+    try:
+        reason = response.choices[0].finish_reason
+    except (AttributeError, IndexError, TypeError):
+        return None
+    return str(reason) if reason else None
+
+
+def _check_not_empty(content: Any, response: Any, cost: CostRecord | None) -> None:
+    """Fail the node on an empty final reply instead of passing ``null`` on.
+
+    A reasoning model that spends all of ``max_tokens`` on reasoning returns
+    ``content=None`` with ``finish_reason="length"``; that used to complete the
+    node with a null artifact.
+    """
+    if content is not None and (not isinstance(content, str) or content.strip()):
+        return
+    reason = _final_finish_reason(response)
+    if reason == "length":
+        detail = "finish_reason: length — the token limit was reached; raise max_tokens"
+    else:
+        detail = f"finish_reason: {reason or 'unknown'}"
+    raise EmptyModelOutputError(f"model returned no content ({detail})", cost=cost)
 
 MAX_RETRIES = 3
 RETRY_BACKOFF = 2  # seconds, doubles each attempt
@@ -445,6 +475,8 @@ class LLMAdapter:
         if stream and not resolved_tools:
             try:
                 response, content = await self._streaming_completion(kwargs, stream_callback)
+                cost_record = self._accumulate_cost([response], task, self._model)
+                _check_not_empty(content, response, cost_record)
                 artifacts = [
                     Artifact(
                         id=f"art_{uuid.uuid4().hex[:12]}",
@@ -457,8 +489,9 @@ class LLMAdapter:
                         ),
                     )
                 ]
-                cost_record = self._accumulate_cost([response], task, self._model)
                 return ExecutionResult(artifacts=artifacts, cost=cost_record)
+            except EmptyModelOutputError:
+                raise  # a reply arrived (and was billed): no second, non-streaming call
             except Exception as exc:
                 logger.warning("Streaming failed, falling back to non-streaming: %s", exc)
 
@@ -502,6 +535,9 @@ class LLMAdapter:
                 if escalated is not None:
                     content, actual_model, repair_metadata = escalated
 
+        cost_record = self._accumulate_cost(all_responses, task, actual_model)
+        _check_not_empty(content, all_responses[-1], cost_record)
+
         metadata: dict[str, Any] = dict(repair_metadata or {})
         metadata["requested_model"] = self._model
         metadata["actual_model"] = actual_model
@@ -522,7 +558,6 @@ class LLMAdapter:
             )
         ]
 
-        cost_record = self._accumulate_cost(all_responses, task, actual_model)
         return ExecutionResult(artifacts=artifacts, cost=cost_record)
 
     async def _complete_with_fallback(

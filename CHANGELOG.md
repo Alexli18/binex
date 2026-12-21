@@ -24,6 +24,8 @@
 
 - **Judge calls now count toward the budget.** A workflow with a `budget` and judge assertions spends more of it than before, because judge calls used to be free in the accounting. With `policy: stop`, a judge whose estimated call would exceed the remaining budget is not called, and the node fails with `assertion error: … judge skipped: would exceed budget …`. Raise `max_cost` to cover the judges. `RunSummary.total_cost` and `EvalCaseResult.cost` include judge spend; use `judge_cost` for the judges' share. (#147)
 
+- **Empty model replies fail the node.** A workflow whose `llm://` node sometimes gets an empty reply (for example a reasoning model with a small `max_tokens`) used to "complete" with `null` output and now fails. Raise `max_tokens`, or set a `retry_policy` to try again. (#157)
+
 - **The database is backed up before a schema upgrade.** The first time this version opens a `.binex/binex.db` written by an older release, it copies the file to `.binex/binex.db.pre-migration-v<N>.bak` before migrating. Expect one such file per existing store after upgrading; it is safe to delete once you are satisfied. If the backup cannot be written (for example, the disk is full), Binex stops with the error and leaves the database untouched. To roll back, stop Binex and copy the `.bak` over `binex.db`. The migrations themselves only add columns. A database written by v0.8.1 upgrades with no schema change and stays readable by v0.8.1; this is checked against a fixture written by the v0.8.1 release.
 
 ### Features
@@ -36,6 +38,8 @@
 - **`diff --semantic` / `bisect --semantic` report actual spend** — they used to show only the pre-flight estimate. After the run they now print the actual calls, tokens and cost (stderr), return `semantic_spend` in `--json` and in `POST /api/v1/diff` and `POST /api/v1/bisect`, and show it on the Compare and Bisect pages. An unpriced model is reported as unknown, never as free. (#147)
 
 ### Bug Fixes
+
+- **An `llm://` node with an empty model reply now fails** — when a model returned no content (`None` or whitespace), the node was marked `completed` and passed a `null` artifact to its dependents. It now fails with `model returned no content (finish_reason: …)`, and adds a hint to raise `max_tokens` when the reply was cut off by the token limit (typical of reasoning models). The call's cost is still recorded; `ChargedAdapterError` carries it to the dispatcher, which records it for every attempt. An empty streamed reply no longer triggers a second, non-streaming call. (#157)
 
 - **Eval suite `llm_judge` no longer passes on `"pass": "false"`** — the verdict was `bool(verdict.get("pass"))`, so any non-empty string (including `"false"`) passed the case. Only a JSON boolean is a verdict now; anything else is an `error`. A reply in a Markdown code fence is accepted instead of erroring, and the judge runs at `temperature=0`. (#144)
 - **Node assertion judge: an outage is no longer reported as a rejection** — an API error or unparseable reply used to produce the same `assertion failed: … judge rejected: …` as a real `FAIL`. It now blocks the node with `assertion error: … [error] judge error: <cause>`. `binex.eval.JudgeFn` returns a status (`"passed" | "failed" | "error"`) instead of a bool, and `AssertionOutcome` gains `status` (`passed` remains as a property). (#145)

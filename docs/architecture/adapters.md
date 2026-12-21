@@ -69,6 +69,21 @@ class LLMAdapter:
     ) -> list[Artifact]: ...
 ```
 
+**An empty reply fails the node.** If the model's final reply has no content
+(`None` or whitespace), the adapter raises `EmptyModelOutputError` instead of
+passing a `null` artifact downstream:
+
+```text
+[writer] Error: model returned no content (finish_reason: length — the token
+limit was reached; raise max_tokens)
+```
+
+The usual cause is a reasoning model that spends all of `max_tokens` on
+reasoning. The call is still billed, so the error carries its cost
+(`ChargedAdapterError.cost` in `adapters/base.py`), and the dispatcher records
+it for every attempt. A streamed empty reply does not fall back to a second,
+non-streaming call.
+
 ### A2AAgentAdapter
 
 Communicates with remote agents over the A2A protocol. The remote agent must
