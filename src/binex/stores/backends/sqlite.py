@@ -98,6 +98,7 @@ class SqliteExecutionStore:
         self._initialized = False
         # In-memory running totals: invalidated on close/reinit
         self._node_costs: dict[str, dict[str, float]] = {}
+        self._judge_costs: dict[str, float] = {}  # run_id -> judge spend (#147)
 
     async def _ensure_initialized(self) -> aiosqlite.Connection:
         if not self._initialized:
@@ -499,8 +500,13 @@ class SqliteExecutionStore:
         )
         await db.commit()
         # Update in-memory running totals. Replay (#74) is experimentation spend
-        # and is excluded from run-level aggregation.
-        if cost_record.source != "replay":
+        # and is excluded from run-level aggregation; judge spend (#147) is kept
+        # apart from the nodes' costs.
+        if cost_record.source == "judge":
+            self._judge_costs[cost_record.run_id] = (
+                self._judge_costs.get(cost_record.run_id, 0.0) + cost_record.cost
+            )
+        elif cost_record.source != "replay":
             run_totals = self._node_costs.setdefault(cost_record.run_id, {})
             run_totals[cost_record.task_id] = (
                 run_totals.get(cost_record.task_id, 0.0) + cost_record.cost
@@ -587,27 +593,35 @@ class SqliteExecutionStore:
 
     async def get_run_cost_summary(self, run_id: str) -> RunCostSummary:
         # Serve from in-memory totals if available (populated by record_cost)
-        if run_id in self._node_costs:
-            node_costs = dict(self._node_costs[run_id])
+        if run_id in self._node_costs or run_id in self._judge_costs:
+            node_costs = dict(self._node_costs.get(run_id, {}))
+            judge_cost = self._judge_costs.get(run_id, 0.0)
             return RunCostSummary(
                 run_id=run_id,
-                total_cost=sum(node_costs.values()),
+                total_cost=sum(node_costs.values()) + judge_cost,
                 node_costs=node_costs,
+                judge_cost=judge_cost,
             )
         # Fallback to SQL for runs recorded by other store instances or before restart
         db = await self._ensure_initialized()
         cursor = await db.execute(
             "SELECT task_id, SUM(cost) FROM cost_records "
-            "WHERE run_id = ? AND source != 'replay' GROUP BY task_id",
+            "WHERE run_id = ? AND source NOT IN ('replay', 'judge') GROUP BY task_id",
             (run_id,),
         )
-        rows = await cursor.fetchall()
-        node_costs = {row[0]: float(row[1]) for row in rows}
-        total_cost = sum(node_costs.values())
+        node_costs = {row[0]: float(row[1]) for row in await cursor.fetchall()}
+        cursor = await db.execute(
+            "SELECT COALESCE(SUM(cost), 0) FROM cost_records "
+            "WHERE run_id = ? AND source = 'judge'",
+            (run_id,),
+        )
+        row = await cursor.fetchone()
+        judge_cost = float(row[0]) if row is not None else 0.0
         return RunCostSummary(
             run_id=run_id,
-            total_cost=total_cost,
+            total_cost=sum(node_costs.values()) + judge_cost,
             node_costs=node_costs,
+            judge_cost=judge_cost,
         )
 
     @staticmethod

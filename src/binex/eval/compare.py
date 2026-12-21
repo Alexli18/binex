@@ -58,11 +58,17 @@ async def compare_case(
     latency_raw = summary.get("latency_delta_ms")
     latency_delta_ms = int(latency_raw) if latency_raw is not None else None
 
-    # Run-level totals are authoritative for cost (per-step costs can be absent)
+    # Run-level totals are authoritative for cost (per-step costs can be absent).
+    # Judge spend is taken out (#147): the delta is about the workflow, and a
+    # baseline blessed before judges were costed must not read as a regression.
     run_obj = await exec_store.get_run(run_id)
     baseline_obj = await exec_store.get_run(baseline_run_id)
     if run_obj is not None and baseline_obj is not None:
-        cost_delta = run_obj.total_cost - baseline_obj.total_cost
+        run_judges = (await exec_store.get_run_cost_summary(run_id)).judge_cost
+        base_judges = (await exec_store.get_run_cost_summary(baseline_run_id)).judge_cost
+        cost_delta = (
+            (run_obj.total_cost - run_judges) - (baseline_obj.total_cost - base_judges)
+        )
 
     violated = threshold_violations(
         thresholds,

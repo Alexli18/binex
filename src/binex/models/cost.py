@@ -17,6 +17,7 @@ CostSource = Literal[
     "subscription_based",
     "cache",
     "replay",  # experimentation spend (#74) — excluded from run cost aggregation
+    "judge",   # LLM-judge calls (#147) — in the run total and budget, in no node's cost
     "unknown",
 ]
 
@@ -98,7 +99,8 @@ class RunCostSummary(BaseModel):
     currency: str = "USD"
     budget: float | None = None
     remaining_budget: float | None = None
-    node_costs: dict[str, float] = Field(default_factory=dict)
+    node_costs: dict[str, float] = Field(default_factory=dict)  # workflow nodes only
+    judge_cost: float = 0.0  # LLM-judge spend (#147); included in total_cost
 
 
 class ExecutionResult(BaseModel):

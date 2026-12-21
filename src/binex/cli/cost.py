@@ -225,6 +225,7 @@ def _print_cost_json(run_id: str, cost_summary: Any, cost_records: Any) -> None:
     data = {
         "run_id": run_id,
         "total_cost": cost_summary.total_cost,
+        "judge_cost": cost_summary.judge_cost,
         "currency": cost_summary.currency,
     }
     if cost_summary.budget is not None:
@@ -247,7 +248,7 @@ def _print_cost_json(run_id: str, cost_summary: Any, cost_records: Any) -> None:
     click.echo(json.dumps(data, default=str, indent=2))
 
 
-def _print_cost_rich(run_id: str, cost_summary: Any) -> None:
+def _print_cost_rich(run_id: str, cost_summary: Any, cost_records: Any = ()) -> None:
     """Render cost data using Rich panels and tables."""
     from rich.console import Group
     from rich.text import Text
@@ -274,9 +275,13 @@ def _print_cost_rich(run_id: str, cost_summary: Any) -> None:
         )
 
     summary = _build_cost_summary_text(cost_summary)
+    parts: list[Any] = [header, Text(), table, Text(), summary]
+    judge_line = _judge_line(cost_summary, cost_records)
+    if judge_line:
+        parts.append(Text(judge_line, style="dim"))
 
     panel = make_panel(
-        Group(header, Text(), table, Text(), summary),
+        Group(*parts),
         title="Cost",
         subtitle=f"run: {run_id}",
     )
@@ -311,6 +316,21 @@ def _print_cost_plain(run_id: str, cost_summary: Any, cost_records: Any) -> None
         click.echo("  (no billed nodes)")
     for task_id, cost in billed_nodes.items():
         _print_node_cost_line(cost_records, task_id, cost)
+    judge_line = _judge_line(cost_summary, cost_records)
+    if judge_line:
+        click.echo(f"\n{judge_line}")
+
+
+def _judge_line(cost_summary: Any, cost_records: Any) -> str | None:
+    """One line for LLM-judge spend (#147): in the total, but not a node."""
+    calls = sum(1 for r in cost_records if r.source == "judge")
+    if not calls:
+        return None
+    plural = "call" if calls == 1 else "calls"
+    return (
+        f"Judge: ${cost_summary.judge_cost:.6f} ({calls} {plural}; "
+        "included in the total and the budget)"
+    )
 
 
 def _print_node_cost_line(cost_records: Any, task_id: str, cost: float) -> None:
@@ -331,7 +351,7 @@ def print_cost_text(run_id: str, cost_summary: Any, cost_records: Any) -> None:
     from binex.cli import has_rich
 
     if has_rich():
-        _print_cost_rich(run_id, cost_summary)
+        _print_cost_rich(run_id, cost_summary, cost_records)
     else:
         _print_cost_plain(run_id, cost_summary, cost_records)
 

@@ -79,6 +79,8 @@ Proceed? [y/N]:
 
 Use `--yes` to skip the prompt (CI), `--semantic-model` to pick a model (default: `BINEX_JUDGE_MODEL`). The notice goes to stderr, so `--json` stays machine-readable.
 
+After the walk, the actual spend is printed to stderr as well (`Semantic analysis used 1 judge call(s) on 'gpt-4o-mini', 402 tokens, actual cost $0.000118.`), and `--json` and `POST /api/v1/bisect` include it as `semantic_spend`. Because the walk stops early, it is usually less than the estimate.
+
 If the judge cannot be reached, the node falls back to the similarity threshold rather than silently passing, and the JSON records `could not analyze (...)`.
 
 ### In the Web UI

@@ -7,6 +7,9 @@ from typing import Any
 import litellm
 
 from binex.agents.common.llm_config import LLMConfig
+from binex.llm_runtime import quiet_litellm
+
+quiet_litellm()
 
 
 class LLMClient:

@@ -7,6 +7,7 @@ from typing import Any
 
 from binex.eval import checks
 from binex.eval.judge import apply_truncation, clip_for_judge, resolve_judge_max_chars
+from binex.eval.judge_ledger import JudgeLedger, judge_task_id
 from binex.eval.models import AssertResult, EvalAssert, EvalCase
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
@@ -17,8 +18,14 @@ async def evaluate_asserts(
     run_id: str,
     exec_store: ExecutionStore,
     art_store: ArtifactStore,
+    *,
+    ledger: JudgeLedger | None = None,
 ) -> list[AssertResult]:
-    """Evaluate all asserts for a case against the run's artifacts."""
+    """Evaluate all asserts for a case against the run's artifacts.
+
+    With a ``ledger`` (#147), ``llm_judge`` calls are checked against the run's
+    budget and their spend is recorded in the run.
+    """
     records = await exec_store.list_records(run_id)
     record_by_node = {r.task_id: r for r in records}
 
@@ -27,7 +34,7 @@ async def evaluate_asserts(
     results: list[AssertResult] = []
     for idx, assert_def in enumerate(case.asserts):
         result = await _evaluate_one(
-            idx, assert_def, run_id, record_by_node, terminal_nodes, art_store
+            idx, assert_def, run_id, record_by_node, terminal_nodes, art_store, ledger,
         )
         results.append(result)
     return results
@@ -68,6 +75,7 @@ async def _evaluate_one(
     record_by_node: dict[str, Any],
     terminal_nodes: list[str],
     art_store: ArtifactStore,
+    ledger: JudgeLedger | None = None,
 ) -> AssertResult:
     t = assert_def.type
 
@@ -126,7 +134,7 @@ async def _evaluate_one(
             return _eval_json_path(idx, assert_def, combined)
 
         if t == "llm_judge":
-            return await _eval_llm_judge(idx, assert_def, combined)
+            return await _eval_llm_judge(idx, assert_def, combined, ledger=ledger)
 
     except Exception as exc:
         return AssertResult(assert_index=idx, type=t, status="error", reason=str(exc))
@@ -170,7 +178,18 @@ def _eval_json_path(idx: int, assert_def: EvalAssert, content: str) -> AssertRes
     )
 
 
-async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, Any]:
+class JudgeSkippedError(RuntimeError):
+    """The judge was not called: the call would exceed the workflow budget."""
+
+
+async def _call_llm_judge(
+    content: str,
+    prompt: str,
+    model: str,
+    *,
+    ledger: JudgeLedger | None = None,
+    task_id: str = "judge",
+) -> dict[str, Any]:
     """Call litellm for an llm_judge assert and return the parsed JSON object.
 
     The reply goes through the shared ``repair_json_text`` (strips a Markdown
@@ -178,7 +197,9 @@ async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, An
     """
     import litellm
 
+    from binex.llm_runtime import quiet_litellm
     from binex.runtime.json_repair import repair_json_text
+    quiet_litellm()
 
     system = (
         "You are an AI output evaluator. Respond ONLY with valid JSON: "
@@ -187,14 +208,22 @@ async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, An
     )
     user_msg = f"Output to evaluate:\n{content}\n\nEvaluation instruction:\n{prompt}"
 
-    response = await litellm.acompletion(
-        model=model,
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": user_msg},
-        ],
-        temperature=0,
-    )
+    reservation = await ledger.reserve(model, system + user_msg) if ledger else None
+    if reservation is not None and not reservation.allowed:
+        raise JudgeSkippedError(reservation.reason)
+    response = None
+    try:
+        response = await litellm.acompletion(
+            model=model,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user_msg},
+            ],
+            temperature=0,
+        )
+    finally:
+        if ledger is not None and reservation is not None:
+            await ledger.settle(reservation, task_id=task_id, model=model, response=response)
     raw = response.choices[0].message.content or ""
     repaired = repair_json_text(raw)
     if repaired is None:
@@ -205,10 +234,15 @@ async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, An
     return verdict
 
 
-async def _eval_llm_judge(idx: int, assert_def: EvalAssert, content: str) -> AssertResult:
+async def _eval_llm_judge(
+    idx: int, assert_def: EvalAssert, content: str, *, ledger: JudgeLedger | None = None,
+) -> AssertResult:
     try:
         clip = clip_for_judge(content, resolve_judge_max_chars(assert_def.max_chars))
-        verdict = await _call_llm_judge(clip.text, assert_def.prompt, assert_def.model)  # type: ignore[arg-type]
+        verdict = await _call_llm_judge(
+            clip.text, assert_def.prompt, assert_def.model,  # type: ignore[arg-type]
+            ledger=ledger, task_id=judge_task_id(assert_def.node or "terminal"),
+        )
         passed = verdict.get("pass")
         # Only a JSON boolean is a verdict: bool("false") is True (#144).
         if not isinstance(passed, bool):

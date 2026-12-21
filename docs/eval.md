@@ -162,6 +162,7 @@ Navigate to **Analyze → Eval** in the `binex ui` dashboard to:
 
 - **Baselines live in SQLite**: `baseline_run_id` in YAML is tolerated but ignored.
 - **`llm_judge` requires a model**: no default judge model is contacted implicitly.
+- **`llm_judge` spend is part of the case's run**: it is recorded in the run (`binex cost show <run_id>` lists it), checked against the workflow's `budget` before each call, and reported per case as `judge_cost`, with the suite total in `EvalResult.judge_cost`. `cost` is the full spend, judges included. `cost_delta` against the baseline compares workflow cost **without** judges, so adding or costing a judge never reads as a regression.
 - **`llm_judge` sees at most `max_chars` characters** of the output (per assert → `$BINEX_JUDGE_MAX_CHARS` → `8000`), the same rule as the node judge (see [Long outputs](#long-outputs)). A `{"pass": false}` on the visible part fails the case. A `{"pass": true}` on output that was cut is an `error`, because the rest was never judged. Set `max_chars:` on the assert to raise the limit.
 - **`llm_judge` verdicts must be a JSON boolean**: the judge runs at temperature 0 and must reply with `{"pass": true|false, "reason": "..."}`. A reply wrapped in a ```` ```json ```` fence is accepted. A `pass` that is not a boolean (`"false"`, `1`, `null`, missing) is an `error`, not a pass — the case fails either way.
 - **Sequential by default**: use `--parallel N` for faster suites.
@@ -243,6 +244,16 @@ judge configured is also an `error`.
 
 The judge model is resolved as: per-assertion `judge_model` → `$BINEX_JUDGE_MODEL`
 → `gpt-4o-mini`.
+
+#### Judge cost
+
+Every judge call is recorded as a cost of the run (source `judge`, task id
+`<node>::judge`) and counts toward the workflow `budget`. Under `policy: stop`,
+a call that would exceed the budget is not made, and the assertion is an
+`assertion error: … judge skipped: would exceed budget …`. See
+[LLM judges count toward the budget](cli/budget-guide.md#llm-judges-count-toward-the-budget).
+The judge's spend is not part of the node's own cost, so `cost_max` on the same
+assertion measures only the node.
 
 #### Long outputs
 

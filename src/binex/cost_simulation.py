@@ -13,7 +13,10 @@ from dataclasses import dataclass, field
 
 import litellm
 
+from binex.llm_runtime import quiet_litellm
 from binex.models.cost import CostRecord
+
+quiet_litellm()
 
 # Tokenizers differ between models, shifting counts by roughly ±10%.
 TOKENIZER_BAND = 0.10
@@ -29,6 +32,7 @@ DISCLAIMER = (
 
 def price_tokens(model: str, prompt_tokens: int, completion_tokens: int) -> float | None:
     """Cost of the given token counts on ``model``, or None if the model is unpriced."""
+    quiet_litellm()  # on every lookup: robust to anything resetting the flag
     try:
         prompt_cost, completion_cost = litellm.cost_per_token(
             model=model,
@@ -38,6 +42,44 @@ def price_tokens(model: str, prompt_tokens: int, completion_tokens: int) -> floa
         return float(prompt_cost + completion_cost)
     except Exception:
         return None
+
+
+@dataclass(frozen=True)
+class ResponseSpend:
+    """Tokens and cost of one litellm response; ``cost`` is None if unpriced."""
+
+    cost: float | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+
+
+def _usage_value(usage: object, key: str) -> int | None:
+    value = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+    return int(value) if isinstance(value, (int, float)) else None
+
+
+def response_spend(response: object, model: str) -> ResponseSpend:
+    """Read tokens and cost from a litellm response.
+
+    Cost is litellm's own ``completion_cost``; if that fails, the usage tokens
+    are priced with :func:`price_tokens`. ``None`` means no price is known.
+    """
+    quiet_litellm()  # on every lookup: robust to anything resetting the flag
+    usage = (
+        response.get("usage") if isinstance(response, dict)
+        else getattr(response, "usage", None)
+    )
+    prompt = _usage_value(usage, "prompt_tokens") if usage is not None else None
+    completion = _usage_value(usage, "completion_tokens") if usage is not None else None
+    cost: float | None
+    try:
+        cost = float(litellm.completion_cost(completion_response=response))
+    except Exception:
+        cost = (
+            price_tokens(model, prompt, completion)
+            if prompt is not None and completion is not None else None
+        )
+    return ResponseSpend(cost=cost, prompt_tokens=prompt, completion_tokens=completion)
 
 
 @dataclass

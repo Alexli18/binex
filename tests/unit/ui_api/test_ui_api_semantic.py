@@ -216,3 +216,46 @@ async def test_diff_without_the_flag_has_no_semantic_key(client, stores):
 
     assert judge.calls == []
     assert resp.json().get("semantic") is None
+
+
+# ---------------------------------------------------------------------------
+# Actual spend (#147): the real judge, litellm with mock_response
+# ---------------------------------------------------------------------------
+
+def _real_judge_reply(reply: dict[str, Any]):
+    import json
+
+    import litellm
+
+    real = litellm.acompletion
+
+    async def fake(**kwargs):
+        return await real(**kwargs, mock_response=json.dumps(reply))
+
+    return patch("litellm.acompletion", fake)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint, body", [
+    ("/api/v1/diff", {"run_a": "good", "run_b": "bad", "semantic": True}),
+    ("/api/v1/bisect", {"good_run": "good", "bad_run": "bad", "semantic": True}),
+])
+async def test_semantic_reports_actual_spend(client, stores, endpoint, body):
+    await _seed(stores, {"draft": PROSE})
+    module = endpoint.rsplit("/", 1)[1]
+    with patch(f"binex.ui.api.{module}._get_stores", return_value=stores), \
+            _real_judge_reply(COSMETIC):
+        resp = await client.post(endpoint, json={**body, "semantic_model": "gpt-4o-mini"})
+
+    assert resp.status_code == 200
+    spend = resp.json()["semantic_spend"]
+    assert spend["calls"] == 1 and spend["model"] == "gpt-4o-mini"
+    assert spend["cost"] > 0 and spend["total_tokens"] > 0
+
+
+@pytest.mark.asyncio
+async def test_no_spend_key_without_semantic(client, stores):
+    await _seed(stores, {"draft": PROSE})
+    with patch("binex.ui.api.diff._get_stores", return_value=stores):
+        resp = await client.post("/api/v1/diff", json={"run_a": "good", "run_b": "bad"})
+    assert "semantic_spend" not in resp.json()

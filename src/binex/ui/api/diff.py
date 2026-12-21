@@ -134,10 +134,13 @@ async def diff_runs(body: DiffRequest) -> JSONResponse:
         if body.semantic:
             from binex.eval.judge import resolve_judge_model
             from binex.trace.semantic_diff import analyze_diff, verdicts_to_json
-            from binex.trace.semantic_judge import make_semantic_judge
+            from binex.trace.semantic_judge import make_semantic_judge, semantic_spend_json
 
             judge = make_semantic_judge(resolve_judge_model(body.semantic_model))
             payload["semantic"] = verdicts_to_json(await analyze_diff(result, judge))
+            spend = semantic_spend_json(judge)
+            if spend is not None:
+                payload["semantic_spend"] = spend
 
         return JSONResponse(payload)
     finally:

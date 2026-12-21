@@ -42,6 +42,7 @@ async def run_suite(
     failed = sum(1 for r in case_results if r.verdict == "fail")
     no_baseline = sum(1 for r in case_results if r.verdict == "no_baseline")
     total_cost = sum(r.cost or 0.0 for r in case_results)
+    judge_cost = sum(r.judge_cost or 0.0 for r in case_results)
 
     result = EvalResult(
         suite_name=suite.name,
@@ -52,6 +53,7 @@ async def run_suite(
         failed=failed,
         no_baseline=no_baseline,
         total_cost=total_cost,
+        judge_cost=judge_cost,
         cases=list(case_results),
     )
 
@@ -118,8 +120,20 @@ async def _execute_case(
         case, run_id, baseline_run_id, suite.thresholds, exec_store, art_store
     )
 
-    # Evaluate asserts
-    assert_results = await evaluate_asserts(case, run_id, exec_store, art_store)
+    # Evaluate asserts. llm_judge spend goes into this case's run and is
+    # checked against the workflow's budget (#147).
+    ledger = None
+    if any(a.type == "llm_judge" for a in case.asserts):
+        from binex.eval.judge_ledger import JudgeLedger
+
+        ledger = JudgeLedger(exec_store, run_id, spec.budget)
+    assert_results = await evaluate_asserts(
+        case, run_id, exec_store, art_store, ledger=ledger,
+    )
+    if ledger is not None and ledger.calls:
+        summary.total_cost += ledger.spent
+        await exec_store.update_run(summary)
+    judge_cost = (await exec_store.get_run_cost_summary(run_id)).judge_cost
     any_assert_failed = any(r.status in ("failed", "error") for r in assert_results)
 
     # Merge assert results into case result
@@ -143,6 +157,7 @@ async def _execute_case(
         baseline_run_id=baseline_run_id,
         similarity=case_result.similarity,
         cost=summary.total_cost,
+        judge_cost=judge_cost,
         cost_delta=case_result.cost_delta,
         latency_delta_ms=case_result.latency_delta_ms,
         violated_thresholds=case_result.violated_thresholds,

@@ -13,7 +13,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from binex.trace.semantic_diff import QUESTIONS, SemanticJudgeFn
+from binex.trace.semantic_diff import QUESTIONS
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,9 @@ def count_tokens(model: str, text: str) -> int:
     """Best-effort token count for ``text`` on ``model`` (coarse fallback)."""
     try:
         import litellm
+
+        from binex.llm_runtime import quiet_litellm
+        quiet_litellm()
 
         return int(litellm.token_counter(model=model, text=text))
     except Exception:
@@ -84,31 +87,93 @@ def estimate_cost(
     )
 
 
-def make_semantic_judge(
-    model: str, *, max_chars: int = 6000,
-) -> SemanticJudgeFn:
-    """Build a temperature-0 judge that answers the narrow rubric questions.
+@dataclass
+class SemanticSpend:
+    """What a semantic judge actually spent (#147), next to the estimate.
 
-    Any error (or unparseable reply) yields an empty answer dict, which the
-    analysis layer treats conservatively (assumes the aspect changed).
+    ``cost`` is None once any call had no known price: the total is then
+    unknown, and is never shown as free.
     """
 
-    async def _judge(content_a: str, content_b: str) -> dict[str, dict[str, Any]]:
+    model: str
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cost: float | None = 0.0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+    def add(self, response: object) -> None:
+        from binex.cost_simulation import response_spend
+
+        spend = response_spend(response, self.model)
+        self.calls += 1
+        self.prompt_tokens += spend.prompt_tokens or 0
+        self.completion_tokens += spend.completion_tokens or 0
+        if spend.cost is None or self.cost is None:
+            self.cost = None
+        else:
+            self.cost += spend.cost
+
+    def to_json(self) -> dict[str, Any]:
+        """Same keys as the pre-flight estimate, so the UI can show both."""
+        return {
+            "calls": self.calls,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "cost": self.cost,
+            "model": self.model,
+        }
+
+    def describe(self) -> str:
+        cost = (
+            f"actual cost ${self.cost:.6f}" if self.cost is not None
+            else "actual cost unknown (unpriced model)"
+        )
+        return f"{self.calls} judge call(s) on '{self.model}', {self.total_tokens} tokens, {cost}"
+
+
+class SemanticJudge:
+    """A temperature-0 judge that answers the narrow rubric questions.
+
+    Callable as a ``SemanticJudgeFn``. Any error (or unparseable reply) yields
+    an empty answer dict, which the analysis layer treats conservatively
+    (assumes the aspect changed). Every call that returned is added to
+    :attr:`spend`, including one whose reply could not be parsed.
+    """
+
+    def __init__(self, model: str, *, max_chars: int = 6000) -> None:
+        self.model = model
+        self.max_chars = max_chars
+        self.spend = SemanticSpend(model=model)
+
+    async def __call__(self, content_a: str, content_b: str) -> dict[str, dict[str, Any]]:
         import litellm
 
+        from binex.llm_runtime import quiet_litellm
         from binex.runtime.json_repair import repair_json_text
+        quiet_litellm()
 
+        model = self.model
         messages = [
             {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": _build_user_prompt(content_a, content_b, max_chars)},
+            {"role": "user", "content": _build_user_prompt(content_a, content_b, self.max_chars)},
         ]
         try:
             resp = await litellm.acompletion(
                 model=model, messages=messages, temperature=0,
             )
-            reply = resp["choices"][0]["message"]["content"] or ""
         except Exception as exc:  # noqa: BLE001 — never crash the diff
             logger.warning("semantic judge call failed (%s): %s", model, exc)
+            return {}
+        self.spend.add(resp)
+        try:
+            reply = resp["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError) as exc:
+            logger.warning("semantic judge reply had no content (%s): %s", model, exc)
             return {}
 
         repaired = repair_json_text(reply)
@@ -121,12 +186,25 @@ def make_semantic_judge(
             return {}
         return parsed if isinstance(parsed, dict) else {}
 
-    return _judge
+
+def make_semantic_judge(model: str, *, max_chars: int = 6000) -> SemanticJudge:
+    """Build the judge for ``diff --semantic`` / ``bisect --semantic``."""
+    return SemanticJudge(model, max_chars=max_chars)
+
+
+def semantic_spend_json(judge: object) -> dict[str, Any] | None:
+    """The judge's actual spend as JSON, or None for a judge that does not
+    track it (test stubs, custom callables)."""
+    spend = getattr(judge, "spend", None)
+    return spend.to_json() if isinstance(spend, SemanticSpend) else None
 
 
 __all__ = [
     "CostEstimate",
+    "SemanticJudge",
+    "SemanticSpend",
     "count_tokens",
     "estimate_cost",
     "make_semantic_judge",
+    "semantic_spend_json",
 ]

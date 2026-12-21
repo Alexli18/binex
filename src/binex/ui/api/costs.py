@@ -31,6 +31,7 @@ async def get_costs(run_id: str) -> JSONResponse:
         return JSONResponse({
             "run_id": run_id,
             "total_cost": summary.total_cost,
+            "judge_cost": summary.judge_cost,
             "records": [
                 {
                     "run_id": r.run_id,

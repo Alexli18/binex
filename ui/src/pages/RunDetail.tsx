@@ -353,6 +353,11 @@ export default function RunDetail() {
                 <>
                   <p className="text-sm text-[#80808a] mb-3">
                     Total: <span className="font-mono font-bold">${(costSummary.total_cost ?? 0).toFixed(4)}</span>
+                    {(costSummary.judge_cost ?? 0) > 0 && (
+                      <span className="ml-2" data-testid="cost-judge-share">
+                        (incl. judge <span className="font-mono">${(costSummary.judge_cost ?? 0).toFixed(6)}</span>)
+                      </span>
+                    )}
                   </p>
                   <table className="min-w-full text-sm">
                     <thead>
@@ -364,8 +369,8 @@ export default function RunDetail() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#252528]">
-                      {costSummary.records.map((c) => (
-                        <tr key={`${c.node_id}:${c.model ?? 'unknown'}`}>
+                      {costSummary.records.map((c, i) => (
+                        <tr key={`${c.node_id}:${c.model ?? 'unknown'}:${i}`}>
                           <td className="py-2 font-mono text-xs">{c.node_id}</td>
                           <td className="py-2">{c.model ?? '-'}</td>
                           <td className="py-2">{c.source}</td>

@@ -406,6 +406,9 @@ def check_fallback_chains(spec: WorkflowSpec) -> list[str]:
     """
     import litellm
 
+    from binex.llm_runtime import quiet_litellm
+    quiet_litellm()
+
     def _context(model: str) -> int | None:
         try:
             info = litellm.get_model_info(model) or {}

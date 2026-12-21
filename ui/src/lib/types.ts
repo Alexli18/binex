@@ -44,6 +44,8 @@ export interface CostRecord {
 export interface CostSummary {
   run_id: string;
   total_cost: number;
+  /** LLM-judge spend (#147): included in total_cost, recorded as `<node>::judge`. */
+  judge_cost?: number;
   records: CostRecord[];
 }
 

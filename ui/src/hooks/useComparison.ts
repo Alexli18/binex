@@ -13,6 +13,17 @@ export interface SemanticEstimate {
   nodes: string[];
 }
 
+/** What a semantic analysis actually spent (#147) — same keys as the estimate. */
+export interface SemanticSpend {
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  /** null when any call had no known price — render as "unknown", never free. */
+  cost: number | null;
+  model: string;
+}
+
 /** One node's judge verdict from `diff --semantic`. */
 export interface SemanticVerdict {
   node_id: string;
@@ -69,6 +80,8 @@ export interface DiffResult {
   node_diffs: NodeDiff[];
   /** Present only when the request asked for semantic analysis. */
   semantic?: SemanticVerdict[] | null;
+  /** Actual judge spend; present only when a semantic judge ran. */
+  semantic_spend?: SemanticSpend | null;
   summary?: {
     total_changed: number;
     total_failed: number;
@@ -117,6 +130,8 @@ export interface BisectResult {
   details: BisectDetails | null;
   node_map?: BisectNodeStatus[];
   downstream_impact?: string[];
+  /** Actual judge spend; present only when a semantic judge ran. */
+  semantic_spend?: SemanticSpend | null;
 }
 
 export function useDiff() {

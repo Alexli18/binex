@@ -129,8 +129,10 @@ async def replay_call(
     import litellm
 
     from binex.cli import get_stores
+    from binex.llm_runtime import quiet_litellm
     from binex.models.artifact import Artifact, Lineage
     from binex.models.cost import CostRecord
+    quiet_litellm()
 
     exec_store, art_store = get_stores()
     try:

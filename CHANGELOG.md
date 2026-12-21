@@ -22,11 +22,18 @@
 
 - **Judges now block on outputs they could not read in full.** A node assertion `judge:` or a suite `llm_judge` whose output is longer than 8000 characters used to pass on whatever the first 8000 showed; a `PASS` there is now an `error`. Workflows with long node outputs and a judge should set `judge_max_chars:` (node) / `max_chars:` (suite), or `BINEX_JUDGE_MAX_CHARS`, to cover the output. The eval-suite judge used to send the whole output, however long; it is now capped by the same limit. (#146)
 
+- **Judge calls now count toward the budget.** A workflow with a `budget` and judge assertions spends more of it than before, because judge calls used to be free in the accounting. With `policy: stop`, a judge whose estimated call would exceed the remaining budget is not called, and the node fails with `assertion error: … judge skipped: would exceed budget …`. Raise `max_cost` to cover the judges. `RunSummary.total_cost` and `EvalCaseResult.cost` include judge spend; use `judge_cost` for the judges' share. (#147)
+
 - **The database is backed up before a schema upgrade.** The first time this version opens a `.binex/binex.db` written by an older release, it copies the file to `.binex/binex.db.pre-migration-v<N>.bak` before migrating. Expect one such file per existing store after upgrading; it is safe to delete once you are satisfied. If the backup cannot be written (for example, the disk is full), Binex stops with the error and leaves the database untouched. To roll back, stop Binex and copy the `.bak` over `binex.db`. The migrations themselves only add columns. A database written by v0.8.1 upgrades with no schema change and stays readable by v0.8.1; this is checked against a fixture written by the v0.8.1 release.
 
 ### Features
 
 - **`binex eval golden --baseline SUITE:CASE`** — a blessed eval baseline can be used as the golden run directly instead of looking up and pasting its run id; an unblessed case exits 2 naming the `bless` command that fixes it. `--json` is accepted on `golden` too (`--json-output` stays as an alias). (#138)
+
+### Features
+
+- **LLM-judge spend is recorded and budgeted** — judge calls were discarded after reading the verdict, so their spend appeared nowhere. Node-assertion and eval-suite judges now record each call as a cost of the run (source `judge`, task id `<node>::judge`): it is included in `total_cost` and the workflow `budget`, reported separately as `judge_cost` (`binex cost show`, `--json`, the run costs API, RunDetail, eval results), and excluded from the node's own cost, so `cost_max` still measures the node. Under a budget each judge call is checked before it is made, and concurrent judges reserve under a lock. With `policy: stop`, a call that would exceed the budget is not made: the assertion becomes an error and the run ends `over_budget`. Eval `cost_delta` compares workflow cost without judges. (#147)
+- **`diff --semantic` / `bisect --semantic` report actual spend** — they used to show only the pre-flight estimate. After the run they now print the actual calls, tokens and cost (stderr), return `semantic_spend` in `--json` and in `POST /api/v1/diff` and `POST /api/v1/bisect`, and show it on the Compare and Bisect pages. An unpriced model is reported as unknown, never as free. (#147)
 
 ### Bug Fixes
 
