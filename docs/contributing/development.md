@@ -95,6 +95,24 @@ binex doctor
 
 Data is persisted under `.binex/` (gitignored): `binex.db` (sqlite) and `artifacts/` (JSON files).
 
+### Database upgrades
+
+The schema of `binex.db` changes only through `MIGRATIONS` in
+`src/binex/stores/backends/sqlite.py`: an append-only list of additive column
+changes, with progress recorded in `PRAGMA user_version`. To change the schema,
+**append** an entry; never edit, reorder or remove one.
+
+When a newer Binex opens an older database, it first copies it to
+`binex.db.pre-migration-v<N>.bak` (where `<N>` is the old `user_version`) using
+SQLite's backup API, and only then migrates. A fresh or already-current
+database gets no backup. An existing backup for the same version is never
+overwritten. If the copy fails, the store refuses to open and nothing is
+migrated. To roll back, stop Binex and copy the `.bak` file over `binex.db`.
+
+Every release adds an upgrade test: a database written by that release goes in
+`tests/fixtures/sqlite/` (see its README), and
+`tests/unit/stores/test_sqlite_migrations.py` opens it with the current code.
+
 ## Code Style
 
 Linter is **ruff**, type checker is **mypy** (strict mode).

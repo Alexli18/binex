@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
+import os
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
 
@@ -42,6 +46,49 @@ MIGRATIONS: list[tuple[str, str, str]] = [
 ]
 
 
+def _copy_database(src: sqlite3.Connection, dst: sqlite3.Connection) -> None:
+    """Copy a whole database with SQLite's online backup API (WAL included)."""
+    src.backup(dst)
+
+
+def backup_path(db_path: str, version: int) -> str:
+    """Where the copy taken before migrating from ``version`` is written."""
+    return f"{db_path}.pre-migration-v{version}.bak"
+
+
+def backup_before_migration(db_path: str) -> str | None:
+    """Copy an existing database before any migration touches it.
+
+    Returns the backup path, or ``None`` when there is nothing to protect: no
+    file yet, an empty database, or one already at the latest version. An
+    existing backup for the same version is kept (it is the older, untouched
+    copy). If the copy fails, the partial file is removed and the error
+    propagates — the caller must not migrate without a backup.
+    """
+    if not os.path.exists(db_path):
+        return None
+    with closing(sqlite3.connect(db_path)) as src:
+        (version,) = src.execute("PRAGMA user_version").fetchone()
+        (tables,) = src.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table'"
+        ).fetchone()
+        if tables == 0 or version >= len(MIGRATIONS):
+            return None
+        target = backup_path(db_path, version)
+        if os.path.exists(target):
+            return target
+        try:
+            with closing(sqlite3.connect(target)) as dst:
+                _copy_database(src, dst)
+        except BaseException:
+            if os.path.exists(target):
+                os.remove(target)
+            raise
+    logger.info("Backed up %s before migrating from schema v%d: %s",
+                db_path, version, target)
+    return target
+
+
 class SqliteExecutionStore:
     """SQLite-backed execution store."""
 
@@ -59,13 +106,15 @@ class SqliteExecutionStore:
         return self._db
 
     async def initialize(self) -> None:
-        import os
         if self._db is not None:
             # Idempotent re-init: close the old connection or its aiosqlite
             # worker thread leaks and blocks interpreter shutdown.
             await self._db.close()
             self._db = None
         os.makedirs(os.path.dirname(self._db_path) or ".", exist_ok=True)
+        # Before anything below changes the file (journal mode, new tables,
+        # ALTERs): an older database is copied aside, or we stop here.
+        await asyncio.to_thread(backup_before_migration, self._db_path)
         self._db = await aiosqlite.connect(self._db_path)
         # WAL lets the Web UI read run data while the orchestrator writes,
         # instead of raising "database is locked" in rollback-journal mode.

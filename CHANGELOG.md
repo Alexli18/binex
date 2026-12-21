@@ -8,6 +8,20 @@
 
 - **Custom node-assertion judges return a status, not a bool.** A `JudgeFn` passed to `binex.eval.evaluate_assertions` must now return `("passed" | "failed" | "error", reason)`. On `error`, return the bare cause; the `judge error:` prefix is added for you. (#145)
 
+- **Eval gates are stricter — a suite that was green can turn red, correctly.** Each of these used to pass and now fails the case:
+  - a case whose workflow run did not complete, even with a baseline and no thresholds;
+  - an `llm_judge` that answers `"pass": "false"` or any other non-boolean (#144).
+
+  One check moves the other way: a run that is cheaper or faster than its baseline no longer fails `max_cost_delta` / `max_latency_delta_ms`, because deltas are now signed (current − baseline). `EvalResult.total_cost` is now the actual cost of the runs (new per-case `cost` field), not the sum of absolute deltas, so dashboards reading it will see different numbers.
+
+- **Replay and resume now behave like a normal run.** They execute on the orchestrator engine, so on replay `output_schema` (with repair and fallbacks), `when:` conditions, per-node budgets, concurrency limits, node cache and node `assertions:` all apply. Before, replay ignored them. A replay that used to succeed can now fail the schema gate or an assertion, or skip a node whose `when:` is false. Resume also accepts `foreach` workflows, which it used to reject as "topology changed".
+
+- **Library users: one `Orchestrator` per run.** Calling `run_workflow` on an `Orchestrator` that is already running a workflow now raises `RuntimeError`. Concurrent runs on one instance used to silently corrupt each other's state. Every built-in caller already creates one orchestrator per run. `run_workflow` also no longer modifies the `WorkflowSpec` passed in, because it works on a deep copy.
+
+- **`mcp>=1.19` is required.** The MCP server returns `CallToolResult` so that tool errors carry `isError`, and earlier `mcp` releases serialize that object as text. An environment that pins `mcp` below 1.19 will fail to resolve.
+
+- **The database is backed up before a schema upgrade.** The first time this version opens a `.binex/binex.db` written by an older release, it copies the file to `.binex/binex.db.pre-migration-v<N>.bak` before migrating. Expect one such file per existing store after upgrading; it is safe to delete once you are satisfied. If the backup cannot be written (for example, the disk is full), Binex stops with the error and leaves the database untouched. To roll back, stop Binex and copy the `.bak` over `binex.db`. The migrations themselves only add columns. A database written by v0.8.1 upgrades with no schema change and stays readable by v0.8.1; this is checked against a fixture written by the v0.8.1 release.
+
 ### Features
 
 - **`binex eval golden --baseline SUITE:CASE`** — a blessed eval baseline can be used as the golden run directly instead of looking up and pasting its run id; an unblessed case exits 2 naming the `bless` command that fixes it. `--json` is accepted on `golden` too (`--json-output` stays as an alias). (#138)
