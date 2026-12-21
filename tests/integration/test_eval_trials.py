@@ -201,3 +201,17 @@ def test_trial_columns_line_up_with_the_header(tmp_path: Path, store: Path) -> N
     row = next(line for line in lines if line.startswith("flaky"))
     assert row.index("1/1/0/0") == header.index("Trials p/f/e/u")
     assert row.rstrip().endswith("0.50") and header.rstrip().endswith("Rate")
+
+
+def test_unknown_verdicts_get_their_own_bucket(tmp_path: Path, store: Path) -> None:
+    """With #154 merged: a trial failed only by an undecided judge is 'unknown'."""
+    unknown = '{"verdict": "unknown", "reason": "no question given"}'
+    judge, _ = _verdicts(PASS, unknown, FAIL)
+    result = _run(str(_suite(tmp_path)), "--trials", "3", "--json", judge=judge)
+
+    case = json.loads(result.stdout)["cases"][0]
+    assert [t["outcome"] for t in case["trials"]] == ["pass", "unknown", "fail"]
+    assert case["pass_rate"] == pytest.approx(1 / 3)
+    table = _run(str(_suite(tmp_path)), "--trials", "3",
+                 judge=_verdicts(PASS, unknown, FAIL)[0]).output
+    assert "1/1/0/1" in table
