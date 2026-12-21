@@ -129,6 +129,7 @@ def estimate(cal: CalibrationSet, items: list[CalibrationItem]) -> dict[str, Any
     """Pre-flight estimate of the judge calls (cost None when unpriced)."""
     from binex.eval.judge import clip_for_judge, resolve_judge_max_chars
     from binex.eval.judge_ledger import JUDGE_COMPLETION_TOKENS, estimate_judge_cost
+    from binex.model_catalog import expected_completion_tokens, is_reasoning_model
     from binex.trace.semantic_judge import count_tokens
 
     limit_field = (
@@ -142,7 +143,7 @@ def estimate(cal: CalibrationSet, items: list[CalibrationItem]) -> dict[str, Any
         prompt_tokens += count_tokens(cal.model, prompt)
         each = estimate_judge_cost(cal.model, prompt)
         cost = None if each is None or cost is None else cost + each
-    completion = JUDGE_COMPLETION_TOKENS * len(items)
+    completion = expected_completion_tokens(cal.model, JUDGE_COMPLETION_TOKENS) * len(items)
     return {
         "calls": len(items),
         "prompt_tokens": prompt_tokens,
@@ -150,6 +151,7 @@ def estimate(cal: CalibrationSet, items: list[CalibrationItem]) -> dict[str, Any
         "total_tokens": prompt_tokens + completion,
         "cost": cost,
         "model": cal.model,
+        "reasoning": is_reasoning_model(cal.model),  # completion budgeted for reasoning (#158)
     }
 
 

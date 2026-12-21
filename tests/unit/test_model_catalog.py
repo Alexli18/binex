@@ -188,3 +188,37 @@ def test_cli_estimate_line_names_a_reasoning_model(cache, monkeypatch) -> None:
     assert "on 'openrouter/recursive/flint-v1.1:free' (reasoning model)" in result.output
     assert "estimated cost ~$0.0000" in result.output  # free model: priced, not unknown
 
+
+
+def test_calibration_estimate_is_reasoning_aware(cache, tmp_path) -> None:
+    """Follow-up for #164: `eval calibrate` budgets a reasoning judge like the others."""
+    from binex.eval.calibration import estimate, load_calibration_set
+
+    _seed(cache)
+    path = tmp_path / "cal.yaml"
+    path.write_text(
+        "name: c\njudge:\n  judge: polite\n"
+        "  judge_model: openrouter/recursive/flint-v1.1:free\n"
+        "items:\n  - {id: a, output: hi, label: pass}\n  - {id: b, output: yo, label: fail}\n"
+    )
+    cal = load_calibration_set(path)
+    est = estimate(cal, cal.items)
+    assert est["reasoning"] is True
+    assert est["completion_tokens"] == 2 * catalog.REASONING_COMPLETION_TOKENS
+    assert est["cost"] == 0.0
+
+
+def test_calibrate_cli_line_names_a_reasoning_model(cache, tmp_path) -> None:
+    from click.testing import CliRunner
+
+    from binex.cli.main import cli
+
+    _seed(cache)
+    path = tmp_path / "cal.yaml"
+    path.write_text(
+        "name: c\njudge:\n  judge: polite\n"
+        "  judge_model: openrouter/recursive/flint-v1.1:free\n"
+        "items:\n  - {id: a, output: hi, label: pass}\n"
+    )
+    result = CliRunner().invoke(cli, ["eval", "calibrate", str(path)], input="n\n")
+    assert "on 'openrouter/recursive/flint-v1.1:free' (reasoning model)" in result.output

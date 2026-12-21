@@ -271,7 +271,8 @@ def eval_calibrate(
     cost = f"~${est['cost']:.4f}" if est["cost"] is not None else "unknown (unpriced model)"
     # Always shown (on stderr): Binex spending tokens is never silent.
     click.echo(
-        f"Calibration: {est['calls']} judge call(s) on '{est['model']}', "
+        f"Calibration: {est['calls']} judge call(s) on '{est['model']}'"
+        f"{' (reasoning model)' if est['reasoning'] else ''}, "
         f"~{est['total_tokens']} tokens, estimated cost {cost}.",
         err=True,
     )
