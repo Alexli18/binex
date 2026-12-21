@@ -13,7 +13,10 @@ from binex.eval.models import (
     EvalCaseResult,
     EvalResult,
     EvalSuite,
+    EvalTrialResult,
+    TrialOutcome,
 )
+from binex.eval.reliability import reliability_table
 from binex.eval.suite_asserts import evaluate_asserts
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
@@ -26,16 +29,36 @@ async def run_suite(
     parallel: int = 1,
     exec_store: ExecutionStore,
     art_store: ArtifactStore,
+    trials: int = 1,
+    min_pass_rate: float = 1.0,
 ) -> EvalResult:
-    """Execute all cases in the suite and return an EvalResult."""
+    """Execute all cases in the suite and return an EvalResult.
+
+    With ``trials > 1`` (#151) every case runs that many times, each trial a
+    separate run with the node cache off; a case passes when its pass rate is at
+    least ``min_pass_rate``. ``parallel`` bounds concurrent runs across all
+    cases and trials.
+    """
+    if trials < 1:
+        raise ValueError("trials must be >= 1")
+    if not 0.0 <= min_pass_rate <= 1.0:
+        raise ValueError("min_pass_rate must be between 0 and 1")
     sem = asyncio.Semaphore(max(1, parallel))
 
-    async def _run_case(case: EvalCase) -> EvalCaseResult:
+    async def _run_trial(case: EvalCase) -> EvalCaseResult:
         async with sem:
-            return await _execute_case(case, suite, exec_store, art_store)
+            return await _execute_case(
+                case, suite, exec_store, art_store, no_cache=trials > 1,
+            )
 
     started_at = datetime.now(UTC)
-    case_results = await asyncio.gather(*[_run_case(c) for c in suite.cases])
+    runs = await asyncio.gather(*[
+        _run_trial(case) for case in suite.cases for _ in range(trials)
+    ])
+    case_results = [
+        _aggregate_case(case, list(runs[i * trials:(i + 1) * trials]), min_pass_rate)
+        for i, case in enumerate(suite.cases)
+    ]
 
     total = len(case_results)
     passed = sum(1 for r in case_results if r.verdict == "pass")
@@ -55,10 +78,75 @@ async def run_suite(
         total_cost=total_cost,
         judge_cost=judge_cost,
         cases=list(case_results),
+        trials=trials,
+        min_pass_rate=min_pass_rate,
+        total_trials=sum(len(r.trials) for r in case_results),
+        error_trials=sum(
+            1 for r in case_results for t in r.trials if t.outcome == "error"
+        ),
+        reliability=(
+            reliability_table(
+                [(len(r.trials), sum(t.outcome == "pass" for t in r.trials))
+                 for r in case_results],
+                trials,
+            ) if trials > 1 else []
+        ),
     )
 
     await exec_store.save_eval_result(result)
     return result
+
+
+def trial_outcome(run: EvalCaseResult) -> TrialOutcome:
+    """Classify one run of a case; errors are kept apart from failures (#151)."""
+    statuses = {a.status for a in run.assert_results}
+    if run.run_id is None or "error" in statuses:
+        return "error"
+    if run.verdict != "fail":
+        return "pass"
+    if "failed" in statuses or run.violated_thresholds or run.error:
+        return "fail"
+    if "unknown" in statuses:
+        return "unknown"
+    return "fail"
+
+
+def _aggregate_case(
+    case: EvalCase, runs: list[EvalCaseResult], min_pass_rate: float,
+) -> EvalCaseResult:
+    """Fold a case's trial runs into one case result."""
+    trials = [
+        EvalTrialResult(
+            trial=i,
+            outcome=trial_outcome(r),
+            run_id=r.run_id,
+            similarity=r.similarity,
+            cost=r.cost,
+            judge_cost=r.judge_cost,
+            cost_delta=r.cost_delta,
+            latency_delta_ms=r.latency_delta_ms,
+            violated_thresholds=r.violated_thresholds,
+            assert_results=r.assert_results,
+            error=r.error,
+        )
+        for i, r in enumerate(runs, start=1)
+    ]
+    last = runs[-1]
+    passed = sum(t.outcome == "pass" for t in trials)
+    pass_rate = passed / len(trials)
+    if len(runs) == 1:
+        verdict = last.verdict  # one trial: exactly the pre-#151 verdict
+    elif pass_rate >= min_pass_rate:
+        verdict = "pass" if last.baseline_run_id else "no_baseline"
+    else:
+        verdict = "fail"
+    return last.model_copy(update={
+        "verdict": verdict,
+        "cost": sum(r.cost or 0.0 for r in runs),
+        "judge_cost": sum(r.judge_cost or 0.0 for r in runs),
+        "trials": trials,
+        "pass_rate": pass_rate,
+    })
 
 
 async def _execute_case(
@@ -66,6 +154,8 @@ async def _execute_case(
     suite: EvalSuite,
     exec_store: ExecutionStore,
     art_store: ArtifactStore,
+    *,
+    no_cache: bool = False,
 ) -> EvalCaseResult:
     """Run a single eval case through the orchestrator and evaluate its results."""
     from binex.cli.adapter_registry import register_workflow_adapters
@@ -80,7 +170,7 @@ async def _execute_case(
             error=f"Failed to load workflow: {exc}",
         )
 
-    orch = Orchestrator(art_store, exec_store, interactive=False)
+    orch = Orchestrator(art_store, exec_store, interactive=False, no_cache=no_cache)
 
     # Register non-human adapters first
     register_workflow_adapters(
