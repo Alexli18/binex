@@ -108,8 +108,16 @@ def runs_cmd(
         sys.exit(1)
 
     from binex.trace.bisect import bisect_report_to_dict  # type: ignore[attr-defined]
+    from binex.trace.semantic_judge import semantic_spend_json
 
+    report, judge = report
     result = bisect_report_to_dict(report)
+    spend = semantic_spend_json(judge)
+    if spend is not None:
+        result["semantic_spend"] = spend
+        from binex.cli.diff import _echo_spend
+
+        _echo_spend(judge)
 
     if json_out:
         click.echo(json.dumps(result, default=str, indent=2))
@@ -164,7 +172,9 @@ async def _run_bisect(
     semantic: bool = False,
     semantic_model: str | None = None,
     assume_yes: bool = False,
-) -> Any:
+) -> tuple[Any, Any]:
+    """Run the bisect; returns (report, judge or None) so the caller can
+    report the judge's actual spend."""
     from binex.trace.bisect import bisect_report
 
     exec_store, art_store = _get_stores()
@@ -181,11 +191,12 @@ async def _run_bisect(
                 semantic_model, assume_yes,
             )
 
-        return await bisect_report(
+        report = await bisect_report(
             exec_store, art_store,
             good_run_id, bad_run_id, threshold,
             semantic_judge=judge,
         )
+        return report, judge
     finally:
         await exec_store.close()
 

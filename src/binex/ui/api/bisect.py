@@ -192,6 +192,14 @@ async def bisect_runs(body: BisectRequest) -> JSONResponse:
         # Add downstream impact list
         response["downstream_impact"] = report.downstream_impact
 
+        # Actual judge spend (#147), next to the pre-flight estimate.
+        if judge is not None:
+            from binex.trace.semantic_judge import semantic_spend_json
+
+            spend = semantic_spend_json(judge)
+            if spend is not None:
+                response["semantic_spend"] = spend
+
         return JSONResponse(response)
     finally:
         await exec_store.close()

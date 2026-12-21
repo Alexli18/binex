@@ -14,6 +14,7 @@ import { ArrowRight, AlertCircle } from 'lucide-react';
 import { ArtifactDiff } from '@/components/common/ArtifactDiff';
 import { FieldChanges } from '@/components/common/FieldChanges';
 import { SemanticConfirm } from '@/components/common/SemanticConfirm';
+import { SemanticSpendLine } from '@/components/common/SemanticSpendLine';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/lib/design-tokens';
 import type { NodeDiff } from '../hooks/useComparison';
@@ -197,9 +198,12 @@ export default function DiffPage() {
             data-testid="diff-semantic-results"
             className="bg-[#131316] border border-[#252528] rounded-card p-4"
           >
-            <h3 className="text-sm font-semibold text-[#f0f0f0] mb-3">
+            <h3 className="text-sm font-semibold text-[#f0f0f0] mb-1">
               Semantic analysis
             </h3>
+            <div className="mb-3">
+              <SemanticSpendLine spend={diff.data.semantic_spend} />
+            </div>
             <div className="space-y-2">
               {diff.data.semantic.map((v) => (
                 <div key={v.node_id} className="text-xs">

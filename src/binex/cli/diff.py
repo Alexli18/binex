@@ -44,12 +44,17 @@ def diff_cmd(
         sys.exit(1)
 
     semantic_verdicts: dict[str, Any] | None = None
+    semantic_spend: dict[str, Any] | None = None
     if semantic:
-        semantic_verdicts = _do_semantic(result, semantic_model, assume_yes, json_out)
+        semantic_verdicts, semantic_spend = _do_semantic(
+            result, semantic_model, assume_yes, json_out,
+        )
 
     if json_out:
         if semantic_verdicts is not None:
             result = {**result, "semantic": _semantic_to_json(semantic_verdicts)}
+        if semantic_spend is not None:
+            result = {**result, "semantic_spend": semantic_spend}
         click.echo(json.dumps(result, default=str, indent=2))
     elif rich_out:
         from binex.trace.diff_rich import format_diff_rich
@@ -78,17 +83,25 @@ async def _run_diff(run_a: str, run_b: str) -> dict[str, Any]:
 
 def _do_semantic(
     result: dict[str, Any], model: str | None, assume_yes: bool, json_out: bool,
-) -> dict[str, Any] | None:
-    """Estimate cost, confirm, run the judge. Returns {node_id: verdict} or None."""
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Estimate cost, confirm, run the judge.
+
+    Returns ({node_id: verdict}, actual spend), or (None, None) when skipped.
+    The actual spend is printed to stderr next to where the estimate was.
+    """
     from binex.eval.judge import resolve_judge_model
     from binex.trace.semantic_diff import analyze_diff, changed_pairs
-    from binex.trace.semantic_judge import estimate_cost, make_semantic_judge
+    from binex.trace.semantic_judge import (
+        estimate_cost,
+        make_semantic_judge,
+        semantic_spend_json,
+    )
 
     resolved = resolve_judge_model(model)
     pairs = changed_pairs(result)
     if not pairs:
         click.echo("No content changes to analyze semantically.", err=True)
-        return None
+        return None, None
 
     est = estimate_cost(pairs, resolved)
     cost_str = f"~${est.cost:.4f}" if est.cost is not None else "unknown (unpriced model)"
@@ -100,10 +113,20 @@ def _do_semantic(
     )
     if not assume_yes and not click.confirm("Proceed?", default=False, err=True):
         click.echo("Skipped semantic analysis.", err=True)
-        return None
+        return None, None
 
     judge = make_semantic_judge(resolved)
-    return asyncio.run(analyze_diff(result, judge))
+    verdicts = asyncio.run(analyze_diff(result, judge))
+    spend = semantic_spend_json(judge)
+    _echo_spend(judge)
+    return verdicts, spend
+
+
+def _echo_spend(judge: Any) -> None:
+    """Report what the judge actually spent (stderr, so --json stays clean)."""
+    spend = getattr(judge, "spend", None)
+    if spend is not None and hasattr(spend, "describe"):
+        click.echo(f"Semantic analysis used {spend.describe()}.", err=True)
 
 
 def _semantic_to_json(verdicts: dict[str, Any]) -> list[dict[str, Any]]:

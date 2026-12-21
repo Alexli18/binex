@@ -13,6 +13,7 @@ import { AlertCircle, AlertTriangle, CheckCircle2, XCircle, HelpCircle, Loader2,
 import { ArtifactDiff } from '@/components/common/ArtifactDiff';
 import { FieldChanges } from '@/components/common/FieldChanges';
 import { SemanticConfirm } from '@/components/common/SemanticConfirm';
+import { SemanticSpendLine } from '@/components/common/SemanticSpendLine';
 import { statusColors, colors as tokenColors, chartColors } from '@/lib/design-tokens';
 import ReactFlow, { type Node, type Edge } from 'reactflow';
 import { BisectNode } from '../components/dag/BisectNode';
@@ -458,6 +459,8 @@ export default function BisectPage() {
       {/* Results */}
       {bisect.data && (
         <div className="flex flex-col gap-4">
+          {/* Actual semantic judge spend (#147), whatever the outcome */}
+          <SemanticSpendLine spend={bisect.data.semantic_spend} />
           {/* Divergence status */}
           {bisect.data.divergence_node ? (
             <>
