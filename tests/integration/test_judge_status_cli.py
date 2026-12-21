@@ -95,3 +95,71 @@ def test_binex_eval_run_string_pass_is_error_not_pass(tmp_path: Path, store: Pat
     assert case["verdict"] == "fail"
     assert case["assert_results"][0]["status"] == "error"
     assert "non-boolean" in case["assert_results"][0]["reason"]
+
+
+# ---------------------------------------------------------------------------
+# #146: a PASS on output the judge only partly saw is an error, end to end.
+# local://echo returns {"msg": "no input"} (20 chars as JSON); limit 5.
+# ---------------------------------------------------------------------------
+
+def test_binex_run_pass_on_truncated_output_is_assertion_error(
+    tmp_path: Path, store: Path,
+) -> None:
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(textwrap.dedent("""\
+        name: judge-truncated
+        nodes:
+          n1:
+            agent: "local://echo"
+            outputs: [result]
+            assertions:
+              - name: polite
+                judge: "must be polite"
+                judge_max_chars: 5
+        """))
+    reply = {"choices": [{"message": {"content": "PASS: fine"}}]}
+
+    with patch("litellm.acompletion", AsyncMock(return_value=reply)):
+        result = CliRunner().invoke(cli, ["run", str(wf)])
+
+    assert result.exit_code != 0, result.output
+    error = _record_errors(store)["n1"]
+    assert error.startswith("assertion error: "), error
+    assert "truncated to 5 of" in error
+
+
+def test_binex_eval_run_pass_on_truncated_output_is_error(
+    tmp_path: Path, store: Path,
+) -> None:
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(textwrap.dedent("""\
+        name: judged
+        nodes:
+          worker:
+            agent: "local://echo"
+            outputs: [result]
+        """))
+    suite = tmp_path / "suite.yaml"
+    suite.write_text(textwrap.dedent(f"""\
+        name: judge-suite
+        workflow: {wf}
+        cases:
+          - id: truncated
+            asserts:
+              - type: llm_judge
+                node: worker
+                prompt: "Is it good?"
+                model: "stub/model"
+                max_chars: 5
+        """))
+    reply = SimpleNamespace(choices=[SimpleNamespace(
+        message=SimpleNamespace(content='{"pass": true, "reason": "fine"}'),
+    )])
+
+    with patch("litellm.acompletion", AsyncMock(return_value=reply)):
+        result = CliRunner().invoke(cli, ["eval", "run", str(suite), "--json"])
+
+    assert result.exit_code == 1, result.output
+    case = json.loads(result.output)["cases"][0]
+    assert case["assert_results"][0]["status"] == "error"
+    assert "truncated to 5 of" in case["assert_results"][0]["reason"]

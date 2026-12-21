@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 
 from binex.eval.node_assertions import JudgeFn, JudgeStatus
 from binex.models.assertion import Assertion
@@ -23,12 +24,73 @@ _SYSTEM = (
     "a single line: 'PASS: <reason>' or 'FAIL: <reason>'. Be concise."
 )
 
-_MAX_OUTPUT_CHARS = 8000
+DEFAULT_JUDGE_MAX_CHARS = 8000
+_MAX_CHARS_ENV = "BINEX_JUDGE_MAX_CHARS"
 
 
 def resolve_judge_model(model: str | None) -> str:
     """Pick the judge model: explicit > env override > default."""
     return model or os.environ.get("BINEX_JUDGE_MODEL") or DEFAULT_JUDGE_MODEL
+
+
+def resolve_judge_max_chars(explicit: int | None) -> int:
+    """How much output a judge sees: explicit > $BINEX_JUDGE_MAX_CHARS > 8000.
+
+    An env value that is not a positive integer raises ``ValueError`` rather
+    than silently falling back to the default.
+    """
+    if explicit is not None:
+        return explicit
+    raw = os.environ.get(_MAX_CHARS_ENV)
+    if raw is None:
+        return DEFAULT_JUDGE_MAX_CHARS
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        raise ValueError(f"{_MAX_CHARS_ENV}={raw!r} is not a positive integer")
+    return value
+
+
+@dataclass(frozen=True)
+class JudgeInput:
+    """The part of an output a judge is shown, and how much was left out."""
+
+    text: str
+    total_chars: int
+    limit: int
+
+    @property
+    def truncated(self) -> bool:
+        return self.total_chars > self.limit
+
+    def note(self) -> str:
+        return f"judged first {self.limit} of {self.total_chars} chars"
+
+
+def clip_for_judge(content: str, limit: int) -> JudgeInput:
+    """Cut ``content`` to ``limit`` characters for the judge prompt."""
+    return JudgeInput(text=content[:limit], total_chars=len(content), limit=limit)
+
+
+def apply_truncation(
+    status: JudgeStatus, reason: str, clip: JudgeInput, limit_field: str,
+) -> tuple[JudgeStatus, str]:
+    """Adjust a verdict for output the judge only partly saw (#146).
+
+    A FAIL stands — the problem is in the visible part. A PASS cannot be
+    trusted, since the rest was never seen, so it becomes ``error``.
+    ``limit_field`` names the setting that raises the limit, for the message.
+    """
+    if not clip.truncated:
+        return status, reason
+    if status == "passed":
+        return "error", (
+            f"output truncated to {clip.limit} of {clip.total_chars} chars; "
+            f"PASS on partial output is not trusted (raise {limit_field})"
+        )
+    return status, f"{reason} ({clip.note()})"
 
 
 def parse_verdict(text: str) -> tuple[JudgeStatus, str]:
@@ -57,10 +119,14 @@ def make_judge(default_model: str | None = None) -> JudgeFn:
 
         resolved = resolve_judge_model(assertion.judge_model or default_model)
         rubric = assertion.judge or ""
-        snippet = content[:_MAX_OUTPUT_CHARS]
+        try:
+            limit = resolve_judge_max_chars(assertion.judge_max_chars)
+        except ValueError as exc:
+            return "error", str(exc)
+        clip = clip_for_judge(content, limit)
         messages = [
             {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": f"RUBRIC:\n{rubric}\n\nOUTPUT:\n{snippet}"},
+            {"role": "user", "content": f"RUBRIC:\n{rubric}\n\nOUTPUT:\n{clip.text}"},
         ]
         try:
             resp = await litellm.acompletion(
@@ -70,9 +136,20 @@ def make_judge(default_model: str | None = None) -> JudgeFn:
         except Exception as exc:  # noqa: BLE001 — judge must never crash the run
             logger.warning("judge call failed (%s): %s", resolved, exc)
             return "error", f"{type(exc).__name__}: {exc}"
-        return parse_verdict(reply)
+        status, reason = parse_verdict(reply)
+        return apply_truncation(status, reason, clip, "judge_max_chars")
 
     return _judge
 
 
-__all__ = ["DEFAULT_JUDGE_MODEL", "make_judge", "parse_verdict", "resolve_judge_model"]
+__all__ = [
+    "DEFAULT_JUDGE_MAX_CHARS",
+    "DEFAULT_JUDGE_MODEL",
+    "JudgeInput",
+    "apply_truncation",
+    "clip_for_judge",
+    "make_judge",
+    "parse_verdict",
+    "resolve_judge_max_chars",
+    "resolve_judge_model",
+]

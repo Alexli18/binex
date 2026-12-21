@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from binex.eval import checks
+from binex.eval.judge import apply_truncation, clip_for_judge, resolve_judge_max_chars
 from binex.eval.models import AssertResult, EvalAssert, EvalCase
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
@@ -206,7 +207,8 @@ async def _call_llm_judge(content: str, prompt: str, model: str) -> dict[str, An
 
 async def _eval_llm_judge(idx: int, assert_def: EvalAssert, content: str) -> AssertResult:
     try:
-        verdict = await _call_llm_judge(content, assert_def.prompt, assert_def.model)  # type: ignore[arg-type]
+        clip = clip_for_judge(content, resolve_judge_max_chars(assert_def.max_chars))
+        verdict = await _call_llm_judge(clip.text, assert_def.prompt, assert_def.model)  # type: ignore[arg-type]
         passed = verdict.get("pass")
         # Only a JSON boolean is a verdict: bool("false") is True (#144).
         if not isinstance(passed, bool):
@@ -216,10 +218,12 @@ async def _eval_llm_judge(idx: int, assert_def: EvalAssert, content: str) -> Ass
             )
         raw_reason = verdict.get("reason", "")
         reason = raw_reason if isinstance(raw_reason, str) else str(raw_reason)
+        # A PASS on output the judge only partly saw is not a pass (#146).
+        status, reason = apply_truncation(
+            "passed" if passed else "failed", reason, clip, "max_chars",
+        )
         return AssertResult(
-            assert_index=idx, type="llm_judge",
-            status="passed" if passed else "failed",
-            reason=reason,
+            assert_index=idx, type="llm_judge", status=status, reason=reason,
         )
     except Exception as exc:
         return AssertResult(
