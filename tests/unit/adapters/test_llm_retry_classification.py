@@ -56,14 +56,17 @@ async def test_malformed_tool_arguments_are_reported_to_the_model():
     response = SimpleNamespace(choices=[SimpleNamespace(message=final)])
     executed = AsyncMock(return_value="3")
 
-    with patch.object(llm_mod, "execute_tool_call", executed), \
+    with patch.object(llm_mod, "run_tool_call", executed), \
          patch.object(LLMAdapter, "_completion_with_retry", AsyncMock(return_value=response)):
         messages: list[dict] = []
-        await adapter._run_tool_loop(
+        _, _, calls = await adapter._run_tool_loop(
             messages, {"messages": messages}, _tool_message("{not json"), [tool], 3,
         )
 
     executed.assert_not_awaited()
+    # #155: the bad call is recorded, with no arguments and the parse error.
+    assert calls[0]["name"] == "add" and calls[0]["arguments"] is None
+    assert calls[0]["error"].startswith("invalid JSON arguments")
     tool_reply = next(m for m in messages if m.get("role") == "tool")
     assert "invalid" in tool_reply["content"].lower()
     assert "add" in tool_reply["content"]

@@ -890,6 +890,7 @@ class Orchestrator:
         meta = output_artifacts[0].metadata if output_artifacts else None
         requested_model = meta.get("requested_model") if meta else None
         actual_model = meta.get("actual_model") if meta else None
+        tool_calls = meta.get("tool_calls") if meta else None  # #155
         event: dict[str, Any] = {
             "type": f"node:{'completed' if succeeded else 'failed'}",
             "run_id": run_id,
@@ -914,6 +915,7 @@ class Orchestrator:
             error=error_msg,
             requested_model=requested_model,
             actual_model=actual_model,
+            tool_calls=tool_calls,
         )
 
     async def _check_node_assertions(

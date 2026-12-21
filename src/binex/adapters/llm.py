@@ -17,7 +17,7 @@ from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord, CostSource, ExecutionResult
 from binex.models.task import TaskNode
-from binex.tools import execute_tool_call, resolve_tools
+from binex.tools import resolve_tools, run_tool_call
 
 quiet_litellm()
 
@@ -34,6 +34,24 @@ def _final_finish_reason(response: Any) -> str | None:
     except (AttributeError, IndexError, TypeError):
         return None
     return str(reason) if reason else None
+
+
+TOOL_RESULT_RECORD_CHARS = 2000
+
+
+def _tool_call_record(
+    round_: int, name: str, arguments: dict[str, Any] | None, result: str, error: str | None,
+) -> dict[str, Any]:
+    """One entry of ExecutionRecord.tool_calls (#155)."""
+    record: dict[str, Any] = {
+        "round": round_, "name": name, "arguments": arguments,
+        "result": result[:TOOL_RESULT_RECORD_CHARS],
+    }
+    if len(result) > TOOL_RESULT_RECORD_CHARS:
+        record["result_truncated"] = True
+    if error is not None:
+        record["error"] = error
+    return record
 
 
 def _check_not_empty(content: Any, response: Any, cost: CostRecord | None) -> None:
@@ -316,9 +334,16 @@ class LLMAdapter:
         message: Any,
         resolved_tools: list[Any],
         max_rounds: int,
-    ) -> tuple[Any, list[Any]]:
-        """Execute the tool-calling loop. Returns (final_message, all_responses)."""
+    ) -> tuple[Any, list[Any], list[dict[str, Any]]]:
+        """Execute the tool-calling loop.
+
+        Returns (final_message, all_responses, tool_calls). ``tool_calls`` is
+        the record of every call (#155): round, name, parsed arguments (None
+        when they were not valid JSON), the result (cut to
+        TOOL_RESULT_RECORD_CHARS) and an ``error`` when the call failed.
+        """
         all_responses: list[Any] = []
+        calls: list[dict[str, Any]] = []
         rounds = 0
 
         while getattr(message, "tool_calls", None) and resolved_tools:
@@ -331,6 +356,8 @@ class LLMAdapter:
             for tool_call in message.tool_calls:
                 func_name = tool_call.function.name
                 matching = [t for t in resolved_tools if t.name == func_name]
+                parsed: dict[str, Any] | None = None
+                error: str | None = None
                 try:
                     arguments = json.loads(tool_call.function.arguments)
                     if not isinstance(arguments, dict):
@@ -342,11 +369,16 @@ class LLMAdapter:
                         f"Error: invalid JSON arguments for tool '{func_name}': "
                         f"{exc}. Re-send the call with a valid JSON object."
                     )
+                    error = f"invalid JSON arguments: {exc}"
                 else:
+                    parsed = arguments
                     if matching:
-                        result = await execute_tool_call(matching[0], arguments)
+                        outcome = await run_tool_call(matching[0], arguments)
+                        result, error = outcome.result, outcome.error
                     else:
                         result = f"Error: Unknown tool '{func_name}'"
+                        error = "unknown tool"
+                calls.append(_tool_call_record(rounds, func_name, parsed, result, error))
 
                 messages.append({
                     "role": "tool",
@@ -359,7 +391,7 @@ class LLMAdapter:
             message = response.choices[0].message
             all_responses.append(response)
 
-        return message, all_responses
+        return message, all_responses, calls
 
     @staticmethod
     def _accumulate_cost(
@@ -504,8 +536,9 @@ class LLMAdapter:
 
         # Run tool-calling loop if needed
         used_tools = bool(getattr(message, "tool_calls", None) and resolved_tools)
+        tool_calls: list[dict[str, Any]] = []
         if used_tools:
-            message, extra_responses = await self._run_tool_loop(
+            message, extra_responses, tool_calls = await self._run_tool_loop(
                 messages, kwargs, message, resolved_tools, max_tool_rounds,
             )
             all_responses.extend(extra_responses)
@@ -543,6 +576,8 @@ class LLMAdapter:
         metadata["actual_model"] = actual_model
         if fallback_events:
             metadata["fallbacks"] = fallback_events
+        if tool_calls:
+            metadata["tool_calls"] = tool_calls  # -> ExecutionRecord.tool_calls (#155)
 
         artifacts = [
             Artifact(

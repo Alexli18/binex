@@ -232,7 +232,7 @@ async def _execute_case(
 
         ledger = JudgeLedger(exec_store, run_id, spec.budget)
     assert_results = await evaluate_asserts(
-        case, run_id, exec_store, art_store, ledger=ledger,
+        case, run_id, exec_store, art_store, ledger=ledger, cwd=suite.suite_dir,
     )
     if ledger is not None and ledger.calls:
         summary.total_cost += ledger.spent
