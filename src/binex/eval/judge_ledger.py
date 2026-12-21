@@ -26,7 +26,8 @@ from binex.stores.execution_store import ExecutionStore
 logger = logging.getLogger(__name__)
 
 # A verdict line or a small JSON object: generous on purpose, the estimate only
-# gates the call — the recorded cost is always the actual one.
+# gates the call — the recorded cost is always the actual one. Reasoning models
+# get REASONING_COMPLETION_TOKENS instead (model_catalog, #158).
 JUDGE_COMPLETION_TOKENS = 80
 
 JUDGE_TASK_SUFFIX = "::judge"
@@ -41,9 +42,11 @@ def estimate_judge_cost(model: str, prompt_text: str) -> float | None:
     """Estimated cost of one judge call, or None when the model is unpriced."""
     # Lazy: cost_simulation imports litellm, which costs ~1.5s at CLI startup.
     from binex.cost_simulation import price_tokens
+    from binex.model_catalog import expected_completion_tokens
     from binex.trace.semantic_judge import count_tokens
 
-    return price_tokens(model, count_tokens(model, prompt_text), JUDGE_COMPLETION_TOKENS)
+    completion = expected_completion_tokens(model, JUDGE_COMPLETION_TOKENS)
+    return price_tokens(model, count_tokens(model, prompt_text), completion)
 
 
 @dataclass(frozen=True)
@@ -80,7 +83,8 @@ class JudgeLedger:
         """Check the budget for one call and hold its estimate until settled."""
         if self._budget is None:
             return Reservation(allowed=True)
-        estimate = estimate_judge_cost(model, prompt_text)
+        # May fetch the OpenRouter catalog (blocking I/O): off the event loop.
+        estimate = await asyncio.to_thread(estimate_judge_cost, model, prompt_text)
         if estimate is None:
             logger.warning(
                 "judge model %r has no known price; the call cannot be checked "

@@ -105,9 +105,10 @@ def _do_semantic(
 
     est = estimate_cost(pairs, resolved)
     cost_str = f"~${est.cost:.4f}" if est.cost is not None else "unknown (unpriced model)"
+    reasoning = " (reasoning model)" if est.reasoning else ""
     # Always shown (on stderr) — Binex spending tokens is never silent.
     click.echo(
-        f"Semantic analysis: {est.calls} judge call(s) on '{resolved}', "
+        f"Semantic analysis: {est.calls} judge call(s) on '{resolved}'{reasoning}, "
         f"~{est.total_tokens} tokens, estimated cost {cost_str}.",
         err=True,
     )

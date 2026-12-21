@@ -259,3 +259,32 @@ async def test_no_spend_key_without_semantic(client, stores):
     with patch("binex.ui.api.diff._get_stores", return_value=stores):
         resp = await client.post("/api/v1/diff", json={"run_a": "good", "run_b": "bad"})
     assert "semantic_spend" not in resp.json()
+
+
+
+@pytest.mark.asyncio
+async def test_estimate_reports_reasoning_and_catalog_price(client, stores, tmp_path, monkeypatch):
+    """#158/#159: a reasoning OpenRouter model gets a reasoning-sized completion
+    budget and a catalog price (free = 0.0, not unknown)."""
+    import json as _json
+    import time as _time
+
+    import binex.model_catalog as catalog
+
+    path = tmp_path / "openrouter-models.json"
+    path.write_text(_json.dumps({"fetched_at": _time.time(), "data": [
+        {"id": "recursive/flint-v1.1:free", "supported_parameters": ["reasoning"],
+         "pricing": {"prompt": "0", "completion": "0"}},
+    ]}))
+    monkeypatch.setattr(catalog, "cache_path", lambda: path)
+    catalog.clear_memo()
+    await _seed(stores, {"draft": PROSE})
+    with patch("binex.ui.api.diff._get_stores", return_value=stores):
+        resp = await client.post("/api/v1/diff/estimate", json={
+            "run_a": "good", "run_b": "bad",
+            "semantic_model": "openrouter/recursive/flint-v1.1:free",
+        })
+    body = resp.json()
+    assert resp.status_code == 200 and body["reasoning"] is True
+    assert body["completion_tokens"] == catalog.REASONING_COMPLETION_TOKENS
+    assert body["cost"] == 0.0

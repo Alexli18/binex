@@ -187,3 +187,27 @@ async def test_settled_spend_counts_for_the_next_reservation(monkeypatch) -> Non
     second = await ledger.reserve(MODEL, "p")
 
     assert first.allowed is True and second.allowed is False
+
+
+@pytest.mark.asyncio
+async def test_stop_budget_now_covers_openrouter_models(monkeypatch, tmp_path) -> None:
+    """#159: an openrouter/* model priced from the catalog can be refused under
+    policy stop; before, it was unpriced and always called."""
+    import json as _json
+    import time as _time
+
+    import binex.model_catalog as catalog
+
+    path = tmp_path / "openrouter-models.json"
+    path.write_text(_json.dumps({"fetched_at": _time.time(), "data": [
+        {"id": "openai/gpt-4o-mini", "supported_parameters": [],
+         "pricing": {"prompt": "0.00000015", "completion": "0.0000006"}},
+    ]}))
+    monkeypatch.setattr(catalog, "cache_path", lambda: path)
+    catalog.clear_memo()
+    store = await _store_with_spend(0.0)
+    ledger = JudgeLedger(store, "r", budget=BudgetConfig(max_cost=1e-9, policy="stop"))
+
+    res = await ledger.reserve("openrouter/openai/gpt-4o-mini", "a prompt")
+
+    assert res.allowed is False and "would exceed budget" in res.reason

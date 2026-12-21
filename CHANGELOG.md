@@ -51,6 +51,10 @@
 
 ### Bug Fixes
 
+- **Cost estimates now know OpenRouter prices and reasoning models.** Two problems were fixed:
+  - Pre-call estimates (the judge budget check, `--semantic`) treated almost every `openrouter/*` model as unpriced, because litellm's map has only 21 of them. Prices now fall back to OpenRouter's public model list: fetched without a key, cached 24 h in `.binex/cache/`, with a stale copy used if the fetch fails, and `BINEX_PRICING_OFFLINE=1` to disable the fetch. As a result, `policy: stop` can now refuse a judge call on OpenRouter models. (#159)
+  - Estimates assumed 80 (judge) or 160 (semantic) completion tokens, but reasoning models used about 3,500, roughly 10× more. Models that litellm or OpenRouter mark as reasoning are now budgeted 4,096 completion tokens, and the estimate line says "(reasoning model)". The API estimate payload gains `reasoning`. (#158)
+
 - **An `llm://` node with an empty model reply now fails** — when a model returned no content (`None` or whitespace), the node was marked `completed` and passed a `null` artifact to its dependents. It now fails with `model returned no content (finish_reason: …)`, and adds a hint to raise `max_tokens` when the reply was cut off by the token limit (typical of reasoning models). The call's cost is still recorded; `ChargedAdapterError` carries it to the dispatcher, which records it for every attempt. An empty streamed reply no longer triggers a second, non-streaming call. (#157)
 
 - **Eval suite `llm_judge` no longer passes on `"pass": "false"`** — the verdict was `bool(verdict.get("pass"))`, so any non-empty string (including `"false"`) passed the case. Only a JSON boolean is a verdict now; anything else is an `error`. A reply in a Markdown code fence is accepted instead of erroring, and the judge runs at `temperature=0`. (#144)

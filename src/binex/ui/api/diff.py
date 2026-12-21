@@ -6,6 +6,7 @@ to match the Web UI API contract.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter
@@ -71,7 +72,10 @@ async def estimate_semantic(body: DiffEstimateRequest) -> JSONResponse:
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
         model = resolve_judge_model(body.semantic_model)
-        return JSONResponse(_estimate_payload(changed_pairs(result), model))
+        # Pricing may fetch the OpenRouter catalog (#159): keep it off the loop.
+        return JSONResponse(
+            await asyncio.to_thread(_estimate_payload, changed_pairs(result), model),
+        )
     finally:
         await exec_store.close()
 
