@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from binex.adapters.base import BUILTIN_AGENT_PREFIXES
@@ -327,6 +328,12 @@ def register_workflow_adapters(
     """
     # Reset gateway cache per call so tests stay isolated
     _gateway_cache.clear()
+
+    # python:// tools resolve next to the workflow file (#168). Only `eval run`
+    # passed this; `binex run`, resume, replay, start and the UI did not, so a
+    # local tool module was never found by the console script.
+    if workflow_dir is None and spec.source_path:
+        workflow_dir = str(Path(spec.source_path).resolve().parent)
 
     # Auto-create MCP manager if workflow declares mcp_servers
     if mcp_manager is None and spec.mcp_servers:
