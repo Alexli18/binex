@@ -161,11 +161,15 @@ class ExecutionStore(Protocol):
     async def list_eval_results(
         self, limit: int = 50, suite_name: str | None = None,
     ) -> list[dict[str, Any]]:
-        """List recent eval results (summary dicts), newest first."""
+        """List recent eval results, newest first.
+
+        Each row has id, suite_name, suite_path, executed_at and ``payload``:
+        the EvalResult as a dict, or None when the stored row cannot be read.
+        """
         ...
 
     async def get_eval_result(self, result_id: str) -> dict[str, Any] | None:
-        """Retrieve a single eval result payload by id."""
+        """Retrieve one row by id, same shape as list_eval_results; None if missing."""
         ...
 
 

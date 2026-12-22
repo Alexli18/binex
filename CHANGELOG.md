@@ -8,6 +8,7 @@
 - **Budget Limit in the node form works.** It wrote `config.budget_limit`, which nothing reads; it now writes the node's `budget`. Files that still have the old key show a note in the form: the limit in them was never enforced. (#178)
 - **Patterns built in the editor load.** Their model and steps were saved where the backend does not look, so the workflow failed validation. Editing such a node moves them to `agent` and `config.steps`. (#178)
 - **Unsaved YAML survives switching to Visual**, a 30-minute CAO timeout is no longer turned into 60, and changing the schedule or MCP servers in YAML mode no longer rebuilds the file. (#178)
+- **The Eval page shows stored executions.** Every execution written by `binex eval run` made the API answer 500, and the page showed that as "No eval executions yet". Failed requests are now shown as errors, and one damaged stored result no longer hides the others, on the page or in `eval history`. (#177)
 
 ## v0.10.0
 

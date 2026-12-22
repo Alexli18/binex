@@ -8,6 +8,7 @@ executions can be made to pass or fail case by case.
 from __future__ import annotations
 
 import json
+import sqlite3
 import textwrap
 from pathlib import Path
 from types import SimpleNamespace
@@ -123,3 +124,34 @@ def test_compare_errors(store: Path, suite: Path, args, message) -> None:
     result = CliRunner().invoke(cli, ["eval", "compare", *args])
     assert result.exit_code == 2
     assert message in result.output
+
+
+def test_damaged_stored_result_is_reported_not_fatal(store: Path, suite: Path) -> None:
+    """#177: one bad row must not take down history, compare or bless."""
+    _run(suite, set(CASES))
+    _run(suite, set(CASES))
+    history = ["eval", "history", str(suite)]
+    newest, oldest = json.loads(CliRunner().invoke(cli, [*history, "--json"]).stdout)
+    db = sqlite3.connect(store / "binex.db")
+    try:
+        db.execute("UPDATE eval_results SET payload = '{broken' WHERE id = ?", (newest["id"],))
+        db.commit()
+    finally:
+        db.close()
+
+    listed = CliRunner().invoke(cli, history)
+    assert listed.exit_code == 0, listed.output
+    first, second = [ln for ln in listed.stdout.splitlines() if ln.startswith("eval_")]
+    assert newest["id"] in first and "unreadable" in first
+    assert oldest["id"] in second and "pass 6/6" in second
+    as_json = json.loads(CliRunner().invoke(cli, [*history, "--json"]).stdout)
+    assert [r["readable"] for r in as_json] == [False, True]
+    assert as_json[0]["passed"] is None
+
+    compared = CliRunner().invoke(cli, ["eval", "compare", oldest["id"], newest["id"]])
+    assert compared.exit_code == 2
+    assert f"'{newest['id']}' cannot be read" in compared.output
+
+    blessed = CliRunner().invoke(cli, ["eval", "bless", str(suite)])
+    assert blessed.exit_code == 0, blessed.output
+    assert f"skipping eval execution '{newest['id']}'" in blessed.output

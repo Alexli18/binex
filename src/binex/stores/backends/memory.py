@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import deque
 from typing import Any
 
@@ -267,7 +268,10 @@ class InMemoryExecutionStore:
     async def save_eval_result(self, result: Any) -> str:
         import uuid
         result_id = "eval_" + uuid.uuid4().hex[:12]
-        payload = result.model_dump_json() if hasattr(result, "model_dump_json") else str(result)
+        # Same shape as the SQLite store returns: the parsed JSON document (#177)
+        payload = json.loads(
+            result.model_dump_json() if hasattr(result, "model_dump_json") else json.dumps(result)
+        )
         suite_name = getattr(result, "suite_name", "")
         suite_path = getattr(result, "suite_path", None)
         executed_at = getattr(result, "executed_at", None)

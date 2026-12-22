@@ -252,6 +252,10 @@ Options:
 Lists recent executions of the suite, newest first: id, time, cases passed out
 of total, and the trial count when there was more than one trial.
 
+An execution whose stored result is damaged is listed as `unreadable`
+(`"readable": false` with `--json`). `eval compare` refuses it, and `eval bless`
+skips it with a warning.
+
 ### `binex eval compare <A> <B>`
 
 ```
@@ -392,6 +396,10 @@ Navigate to **Analyze → Eval** in the `binex ui` dashboard to:
 - Browse recent eval executions
 - See per-case pass/fail grid
 - Click a failed case to open the diff view (`baseline_run_id` vs `run_id`)
+
+If the list cannot be loaded, the page shows the error and a **Retry** button. If
+only a refresh fails, the last loaded list stays with a warning that it may be
+out of date. An execution whose stored result is damaged is marked `unreadable`.
 
 ## Assumptions & Limitations
 
