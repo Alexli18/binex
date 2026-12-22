@@ -11,7 +11,7 @@ from typing import Any
 import litellm
 
 from binex.adapters.base import ChargedAdapterError
-from binex.llm_retry import call_with_retry
+from binex.llm_retry import call_with_retry, no_sdk_retry
 from binex.llm_retry import fallback_reason as _fallback_reason
 from binex.llm_runtime import quiet_litellm
 from binex.models.agent import AgentHealth
@@ -391,7 +391,11 @@ class LLMAdapter:
         callback: Callable[[str], None] | None = None,
     ) -> tuple[Any, str]:
         """Call litellm with streaming, return (reconstructed_response, full_content)."""
-        stream_kwargs = {**kwargs, "stream": True}
+        # One request: on failure the caller falls back to _completion_with_retry.
+        stream_kwargs = {
+            **kwargs, "stream": True,
+            **no_sdk_retry(kwargs["model"], kwargs.get("api_base")),
+        }
         chunks: list[Any] = []
         content_parts: list[str] = []
 
@@ -594,7 +598,11 @@ class LLMAdapter:
 
     @staticmethod
     async def _completion_with_retry(**kwargs: Any) -> Any:
-        """Call litellm.acompletion, retrying transient failures with backoff."""
+        """Call litellm.acompletion, retrying transient failures with backoff.
+
+        This is the only retry: the SDK client's own is switched off (#172).
+        """
+        kwargs = {**kwargs, **no_sdk_retry(kwargs["model"], kwargs.get("api_base"))}
         return await call_with_retry(
             lambda: litellm.acompletion(**kwargs),
             attempts=MAX_RETRIES, backoff=RETRY_BACKOFF,

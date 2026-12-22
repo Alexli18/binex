@@ -5,76 +5,23 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
-from collections.abc import Callable, Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
 from binex.cli.main import cli
+from tests.integration.openai_server import OpenAIServer
 
 RATE_LIMITED = 429
 
 
-class JudgeServer:
-    """Answers with ``reply(request_number, body)``: a status code or
-    ``(content, finish_reason)``."""
-
-    def __init__(self) -> None:
-        self.bodies: list[dict] = []
-        self.reply: Callable[[int, dict], int | tuple[str | None, str]] = (
-            lambda n, body: ("PASS: ok", "stop")
-        )
-        lock = threading.Lock()
-        outer = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args) -> None:
-                pass
-
-            def do_POST(self) -> None:
-                body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                with lock:
-                    outer.bodies.append(body)
-                    answer = outer.reply(len(outer.bodies), body)
-                if isinstance(answer, int):
-                    payload: dict = {"error": {"message": "slow down"}}
-                    self.send_response(answer)
-                    self.send_header("Retry-After", "0")
-                else:
-                    payload = {
-                        "id": "x", "object": "chat.completion", "created": 1, "model": "judge",
-                        "choices": [{
-                            "index": 0, "finish_reason": answer[1],
-                            "message": {"role": "assistant", "content": answer[0]},
-                        }],
-                        "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
-                    }
-                    self.send_response(200)
-                data = json.dumps(payload).encode()
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-        self._http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self._thread = threading.Thread(target=self._http.serve_forever, daemon=True)
-        self._thread.start()
-        self.url = f"http://127.0.0.1:{self._http.server_port}"
-
-    def close(self) -> None:
-        self._http.shutdown()
-        self._http.server_close()
-        self._thread.join(5)
-
-
 @pytest.fixture
-def server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[JudgeServer]:
+def server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[OpenAIServer]:
     monkeypatch.setenv("NVIDIA_NIM_API_KEY", "test")
     monkeypatch.setenv("BINEX_STORE_PATH", str(tmp_path / "store"))
-    srv = JudgeServer()
+    srv = OpenAIServer()
     try:
         yield srv
     finally:
@@ -101,7 +48,7 @@ def _suite(url: str, extra: str = "") -> str:
             f"options: {{api_base: '{url}'{extra}}}}}")
 
 
-def test_calibrate_retries_429_and_reports_it(server: JudgeServer, tmp_path: Path) -> None:
+def test_calibrate_retries_429_and_reports_it(server: OpenAIServer, tmp_path: Path) -> None:
     server.reply = lambda n, body: RATE_LIMITED if n < 3 else ("PASS: ok", "stop")
     data, stderr = _calibrate(tmp_path, _node(server.url))
     assert data["confusion"]["tp"] == 1
@@ -112,7 +59,7 @@ def test_calibrate_retries_429_and_reports_it(server: JudgeServer, tmp_path: Pat
 
 @pytest.mark.parametrize("judge", [_node, _suite])
 def test_attempts_are_the_real_number_of_requests(
-    server: JudgeServer, tmp_path: Path, judge,
+    server: OpenAIServer, tmp_path: Path, judge,
 ) -> None:
     server.reply = lambda n, body: RATE_LIMITED
     data, _ = _calibrate(tmp_path, judge(server.url, ", max_attempts: 2"))
@@ -121,7 +68,7 @@ def test_attempts_are_the_real_number_of_requests(
     assert "slow down" in data["undecided"][0]["reason"]
 
 
-def test_options_are_in_the_request_body(server: JudgeServer, tmp_path: Path) -> None:
+def test_options_are_in_the_request_body(server: OpenAIServer, tmp_path: Path) -> None:
     extra = ", max_tokens: 99, extra_body: {chat_template_kwargs: {enable_thinking: false}}"
     _calibrate(tmp_path, _node(server.url, extra))
     body = server.bodies[0]
@@ -134,13 +81,13 @@ def test_options_are_in_the_request_body(server: JudgeServer, tmp_path: Path) ->
     (_node, "A PASS needs thanks, which are here.\nPASS: thanks"),
     (_suite, 'Thanks are here.\n{"reason": "thanks", "verdict": "pass"}'),
 ])
-def test_reasoning_first_verdict(server: JudgeServer, tmp_path: Path, judge, text: str) -> None:
+def test_reasoning_first_verdict(server: OpenAIServer, tmp_path: Path, judge, text: str) -> None:
     server.reply = lambda n, body: (text, "stop")
     data, _ = _calibrate(tmp_path, judge(server.url, ", verdict: last"))
     assert data["confusion"]["tp"] == 1
 
 
-def test_rpm_spaces_real_requests(server: JudgeServer, tmp_path: Path) -> None:
+def test_rpm_spaces_real_requests(server: OpenAIServer, tmp_path: Path) -> None:
     import time
 
     started = time.monotonic()
@@ -150,7 +97,7 @@ def test_rpm_spaces_real_requests(server: JudgeServer, tmp_path: Path) -> None:
     assert "Rate limit: 120 requests/min" in stderr
 
 
-def test_binex_run_truncated_judge_blocks_the_node(server: JudgeServer, tmp_path: Path) -> None:
+def test_binex_run_truncated_judge_blocks_the_node(server: OpenAIServer, tmp_path: Path) -> None:
     server.reply = lambda n, body: (None, "length")
     wf = tmp_path / "flow.yaml"
     wf.write_text(
@@ -172,7 +119,7 @@ def test_binex_run_truncated_judge_blocks_the_node(server: JudgeServer, tmp_path
     assert cost_rows == 1  # billed, so recorded, although the reply was unusable
 
 
-def test_eval_run_uses_the_options(server: JudgeServer, tmp_path: Path) -> None:
+def test_eval_run_uses_the_options(server: OpenAIServer, tmp_path: Path) -> None:
     server.reply = lambda n, body: (
         RATE_LIMITED if n == 1 else ('{"reason": "ok", "verdict": "pass"}', "stop")
     )

@@ -101,20 +101,45 @@ def retry_after_seconds(exc: Exception) -> float | None:
     return None
 
 
+def no_sdk_retry(model: str, api_base: str | None) -> dict[str, Any]:
+    """Arguments that switch off the retries of the provider's SDK client.
+
+    Otherwise each attempt of :func:`call_with_retry` is up to three requests,
+    unseen by our retry count and by the judges' ``rpm``. LiteLLM drops
+    ``max_retries`` for OpenAI-compatible providers that do not declare it
+    (nvidia_nim) unless it is explicitly allowed. Elsewhere (anthropic, ollama)
+    allowing it would put it in the request body.
+    """
+    import litellm
+    from litellm.exceptions import BadRequestError
+
+    from binex.llm_runtime import quiet_litellm
+    quiet_litellm()
+
+    kwargs: dict[str, Any] = {"max_retries": 0}
+    try:
+        provider = litellm.get_llm_provider(model, api_base=api_base)[1]
+    except BadRequestError:  # unknown provider: the call reports it
+        return kwargs
+    if provider in getattr(litellm, "openai_compatible_providers", ()):
+        kwargs["allowed_openai_params"] = ["max_retries"]
+    return kwargs
+
+
 async def call_with_retry(
     call: Callable[[], Awaitable[Any]],
     *,
     attempts: int,
     backoff: float,
     label: str = "LLM call",
-    honor_retry_after: bool = False,
     on_retry: Callable[[], None] | None = None,
 ) -> Any:
     """Await ``call()``, retrying transient failures up to ``attempts`` in total.
 
-    The wait is ``backoff`` seconds, doubling each attempt, or the server's
-    ``Retry-After`` with ``honor_retry_after``. ``on_retry`` runs before each
-    retry. The last failure is re-raised.
+    The wait is the server's ``Retry-After`` when it sent one, otherwise
+    ``backoff`` seconds, doubling each attempt. ``on_retry`` runs before each
+    retry. The last failure is re-raised. ``call`` must not retry by itself:
+    see :func:`no_sdk_retry`.
     """
     for attempt in range(1, attempts + 1):
         try:
@@ -122,10 +147,8 @@ async def call_with_retry(
         except Exception as exc:
             if attempt == attempts or not is_transient(exc):
                 raise
-            wait = backoff * (2 ** (attempt - 1))
-            if honor_retry_after:
-                requested = retry_after_seconds(exc)
-                wait = wait if requested is None else requested
+            requested = retry_after_seconds(exc)
+            wait = backoff * (2 ** (attempt - 1)) if requested is None else requested
             logger.warning(
                 "%s failed (attempt %d/%d): %s. Retrying in %gs...",
                 label, attempt, attempts, exc, wait,
@@ -141,5 +164,6 @@ __all__ = [
     "call_with_retry",
     "fallback_reason",
     "is_transient",
+    "no_sdk_retry",
     "retry_after_seconds",
 ]
