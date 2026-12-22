@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { PageShell } from '@/components/layout/PageShell';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { Button } from '@/components/ui/button';
 import { FlaskConical, CheckCircle2, XCircle, AlertTriangle, Loader2 } from 'lucide-react';
 
 interface CaseResult {
@@ -22,11 +23,18 @@ interface EvalExecution {
   id: string;
   suite_name: string;
   executed_at: string;
-  total: number;
-  passed: number;
-  failed: number;
-  no_baseline: number;
-  total_cost: number;
+  /** false: the stored result is damaged, so there are no counts. */
+  readable: boolean;
+  total: number | null;
+  passed: number | null;
+  failed: number | null;
+  no_baseline: number | null;
+  total_cost: number | null;
+}
+
+interface EvalExecutionDetail {
+  id: string;
+  suite_name: string;
   cases?: CaseResult[];
 }
 
@@ -42,7 +50,7 @@ function useEvalExecutions() {
 function useEvalDetail(id: string | null) {
   return useQuery({
     queryKey: ['eval-execution', id],
-    queryFn: () => api.get<EvalExecution>(`/eval/executions/${id}`),
+    queryFn: () => api.get<EvalExecutionDetail>(`/eval/executions/${id}`),
     enabled: !!id,
   });
 }
@@ -52,6 +60,30 @@ const CARD = '#1a1a1d';
 const BORDER = '#252528';
 const MUTED = '#80808a';
 const TEXT = '#f0f0f0';
+const RED = '#f87171';
+
+function LoadError({ title, error, onRetry, retrying }: {
+  title: string; error: Error; onRetry: () => void; retrying: boolean;
+}) {
+  return (
+    <div
+      role="alert"
+      style={{
+        display: 'flex', alignItems: 'center', gap: 12, padding: 16,
+        background: CARD, border: `1px solid ${RED}`, borderRadius: 8,
+      }}
+    >
+      <XCircle size={18} style={{ color: RED, flexShrink: 0 }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ color: TEXT, fontSize: 13, fontWeight: 600 }}>{title}</div>
+        <div style={{ color: RED, fontSize: 12, marginTop: 2, overflowWrap: 'anywhere' }}>{error.message}</div>
+      </div>
+      <Button variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
+        {retrying ? 'Retrying…' : 'Retry'}
+      </Button>
+    </div>
+  );
+}
 
 function VerdictBadge({ verdict }: { verdict: string }) {
   if (verdict === 'pass') {
@@ -111,7 +143,7 @@ function CaseRow({ c }: { c: CaseResult }) {
 }
 
 function ExecutionDetail({ id }: { id: string }) {
-  const { data, isLoading } = useEvalDetail(id);
+  const { data, isLoading, error, refetch, isFetching } = useEvalDetail(id);
 
   if (isLoading) {
     return (
@@ -120,7 +152,20 @@ function ExecutionDetail({ id }: { id: string }) {
       </div>
     );
   }
-  if (!data || !data.cases) return null;
+  if (!data) {
+    if (!error) return null;
+    return (
+      <LoadError
+        title="Could not load this execution"
+        error={error}
+        onRetry={() => void refetch()}
+        retrying={isFetching}
+      />
+    );
+  }
+  if (!data.cases) {
+    return <div style={{ color: MUTED, fontSize: 13, padding: 16 }}>This execution has no case results.</div>;
+  }
 
   return (
     <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 8, overflow: 'hidden' }}>
@@ -141,7 +186,8 @@ function ExecutionDetail({ id }: { id: string }) {
 }
 
 function ExecutionRow({ exec, selected, onSelect }: { exec: EvalExecution; selected: boolean; onSelect: () => void }) {
-  const passRate = exec.total > 0 ? Math.round((exec.passed / exec.total) * 100) : 0;
+  const total = exec.total ?? 0;
+  const passRate = total > 0 ? Math.round(((exec.passed ?? 0) / total) * 100) : 0;
   return (
     <div
       onClick={onSelect}
@@ -159,19 +205,25 @@ function ExecutionRow({ exec, selected, onSelect }: { exec: EvalExecution; selec
           <div style={{ color: TEXT, fontSize: 13, fontWeight: 600 }}>{exec.suite_name}</div>
           <div style={{ color: MUTED, fontSize: 11, marginTop: 2 }}>{new Date(exec.executed_at).toLocaleString()}</div>
         </div>
-        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-          <span style={{ color: '#4ade80', fontSize: 12 }}>{exec.passed}✓</span>
-          <span style={{ color: '#f87171', fontSize: 12 }}>{exec.failed}✗</span>
-          {exec.no_baseline > 0 && <span style={{ color: AMBER, fontSize: 12 }}>{exec.no_baseline}?</span>}
-          <span style={{ color: MUTED, fontSize: 11 }}>{passRate}%</span>
-        </div>
+        {exec.readable ? (
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <span style={{ color: '#4ade80', fontSize: 12 }}>{exec.passed ?? 0}✓</span>
+            <span style={{ color: RED, fontSize: 12 }}>{exec.failed ?? 0}✗</span>
+            {(exec.no_baseline ?? 0) > 0 && <span style={{ color: AMBER, fontSize: 12 }}>{exec.no_baseline}?</span>}
+            <span style={{ color: MUTED, fontSize: 11 }}>{passRate}%</span>
+          </div>
+        ) : (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: RED, fontSize: 12 }}>
+            <AlertTriangle size={12} /> unreadable
+          </span>
+        )}
       </div>
     </div>
   );
 }
 
 export function EvalPage() {
-  const { data: executions = [], isLoading } = useEvalExecutions();
+  const { data: executions = [], isLoading, error, refetch, isFetching } = useEvalExecutions();
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const displayId = activeId ?? executions[0]?.id ?? null;
@@ -190,7 +242,29 @@ export function EvalPage() {
           </div>
         )}
 
-        {!isLoading && executions.length === 0 && (
+        {error && executions.length === 0 && (
+          <LoadError
+            title="Could not load eval executions"
+            error={error}
+            onRetry={() => void refetch()}
+            retrying={isFetching}
+          />
+        )}
+
+        {error && executions.length > 0 && (
+          <div
+            role="status"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', marginBottom: 16,
+              color: AMBER, fontSize: 12, border: `1px solid ${AMBER}`, borderRadius: 8,
+            }}
+          >
+            <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+            Could not refresh, the list may be out of date: {error.message}
+          </div>
+        )}
+
+        {!isLoading && !error && executions.length === 0 && (
           <div style={{ textAlign: 'center', padding: 64, color: MUTED }}>
             <FlaskConical size={32} style={{ margin: '0 auto 12px', opacity: 0.4 }} />
             <div style={{ fontSize: 14 }}>No eval executions yet.</div>

@@ -355,6 +355,9 @@ def eval_history(suite: str, limit: int, json_out: bool) -> None:
         click.echo(f"No executions of suite '{eval_suite.name}' recorded.")
         return
     for r in rows:
+        if not r["readable"]:
+            click.echo(f"{r['id']}  {r['executed_at']}  unreadable (stored result is damaged)")
+            continue
         trials = f"  trials={r['trials']}" if r["trials"] > 1 else ""
         click.echo(f"{r['id']}  {r['executed_at']}  pass {r['passed']}/{r['total']}{trials}")
 
@@ -367,10 +370,14 @@ async def _history_async(suite_name: str, limit: int) -> list[dict[str, Any]]:
         await exec_store.close()
     rows = []
     for rec in records:
+        row = {"id": rec["id"], "executed_at": rec["executed_at"]}
+        if rec["payload"] is None:
+            rows.append({**row, "readable": False, "passed": None, "total": None, "trials": None})
+            continue
         cases = rec["payload"].get("cases", [])
         rows.append({
-            "id": rec["id"],
-            "executed_at": rec["executed_at"],
+            **row,
+            "readable": True,
             "passed": sum(c.get("verdict") != "fail" for c in cases),
             "total": len(cases),
             "trials": rec["payload"].get("trials", 1),
@@ -438,6 +445,11 @@ async def _load_pair(
                 if found is None:
                     raise LookupError(f"eval execution '{ref}' not found")
                 record = found
+            if record["payload"] is None:
+                raise LookupError(
+                    f"eval execution '{record['id']}' cannot be read: "
+                    "its stored result is damaged"
+                )
             return {**record["payload"], "id": record["id"],
                     "executed_at": record["executed_at"]}
 
@@ -525,6 +537,13 @@ async def latest_passing_trial(
     the case run, passing when its verdict was not ``fail``.
     """
     for record in await exec_store.list_eval_results(limit=50, suite_name=suite_name):
+        if record["payload"] is None:
+            click.echo(
+                f"Warning: skipping eval execution '{record['id']}': "
+                "its stored result is damaged",
+                err=True,
+            )
+            continue
         case = next(
             (c for c in record["payload"].get("cases", []) if c.get("case_id") == case_id),
             None,

@@ -903,7 +903,7 @@ class SqliteExecutionStore:
                 "suite_name": row[1],
                 "suite_path": row[2],
                 "executed_at": row[3],
-                "payload": json.loads(row[4]),
+                "payload": _parse_eval_payload(row[0], row[4]),
             }
             for row in rows
         ]
@@ -924,8 +924,24 @@ class SqliteExecutionStore:
             "suite_name": row[1],
             "suite_path": row[2],
             "executed_at": row[3],
-            "payload": json.loads(row[4]),
+            "payload": _parse_eval_payload(row[0], row[4]),
         }
+
+
+def _parse_eval_payload(result_id: str, raw: Any) -> dict[str, Any] | None:
+    """Stored EvalResult as a dict; None when the row is damaged (#177).
+
+    One bad row must not hide the others, so it is reported, not raised.
+    """
+    try:
+        payload = json.loads(raw)
+    except (ValueError, TypeError) as exc:
+        logger.warning("Eval result %s cannot be read: %s", result_id, exc)
+        return None
+    if not isinstance(payload, dict):
+        logger.warning("Eval result %s cannot be read: not a JSON object", result_id)
+        return None
+    return payload
 
 
 __all__ = ["SqliteExecutionStore"]

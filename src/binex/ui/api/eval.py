@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 
 from binex.cli import get_stores
+from binex.ui.api.errors import APIError
 
 router = APIRouter(prefix="/eval", tags=["eval"])
 
@@ -31,19 +31,17 @@ async def list_eval_executions(
 
     executions = []
     for row in rows:
-        try:
-            payload = json.loads(row.get("payload", "{}"))
-        except (json.JSONDecodeError, AttributeError):
-            payload = {}
+        payload = row["payload"]  # None: the stored row is damaged (#177)
+        counts = payload or {}
         executions.append({
-            "id": row.get("id"),
-            "suite_name": row.get("suite_name"),
-            "executed_at": row.get("executed_at"),
-            "total": payload.get("total", 0),
-            "passed": payload.get("passed", 0),
-            "failed": payload.get("failed", 0),
-            "no_baseline": payload.get("no_baseline", 0),
-            "total_cost": payload.get("total_cost", 0.0),
+            "id": row["id"],
+            "suite_name": row["suite_name"],
+            "executed_at": row["executed_at"],
+            "readable": payload is not None,
+            **{
+                key: counts.get(key)
+                for key in ("total", "passed", "failed", "no_baseline", "total_cost")
+            },
         })
     return {"executions": executions}
 
@@ -58,18 +56,15 @@ async def get_eval_execution(result_id: str) -> dict[str, Any]:
         await exec_store.close()
 
     if row is None:
-        raise HTTPException(status_code=404, detail=f"Eval result '{result_id}' not found")
+        raise APIError(404, "eval_result_not_found", f"Eval result '{result_id}' not found")
+    if row["payload"] is None:
+        raise APIError(
+            500,
+            "eval_result_unreadable",
+            f"Eval result '{result_id}' cannot be read: its stored result is damaged",
+        )
 
-    try:
-        payload = json.loads(row.get("payload", "{}"))
-    except (json.JSONDecodeError, AttributeError):
-        payload = {}
-
-    return {
-        "id": row.get("id"),
-        "suite_name": row.get("suite_name"),
-        **payload,
-    }
+    return {**row["payload"], "id": row["id"], "suite_name": row["suite_name"]}
 
 
 @router.get("/baselines")

@@ -240,3 +240,45 @@ async def test_sqlite_run_new_fields_in_list(sqlite_store):
     target = next((r for r in runs if r.run_id == "run-300"), None)
     assert target is not None
     assert target.source == "otel-import"
+
+
+# ---------------------------------------------------------------------------
+# Both backends return the same rows (#177)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+async def test_eval_rows_have_the_same_shape_on_both_backends(backend, sqlite_store):
+    store = InMemoryExecutionStore() if backend == "memory" else sqlite_store
+    result = _FakeEvalResult("suite-a", "/path/suite.yaml")
+    result_id = await store.save_eval_result(result)
+
+    expected = {
+        "id": result_id,
+        "suite_name": "suite-a",
+        "suite_path": "/path/suite.yaml",
+        "executed_at": result.executed_at.isoformat(),
+        "payload": {
+            "suite_name": "suite-a", "suite_path": "/path/suite.yaml",
+            "total": 1, "passed": 1,
+        },
+    }
+    assert await store.list_eval_results() == [expected]
+    assert await store.get_eval_result(result_id) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw", ["{broken", "[1, 2]", "null"])
+async def test_sqlite_damaged_eval_row_does_not_hide_the_others(sqlite_store, raw):
+    good = await sqlite_store.save_eval_result(_FakeEvalResult("suite-a"))
+    bad = await sqlite_store.save_eval_result(_FakeEvalResult("suite-a"))
+    db = await sqlite_store._ensure_initialized()
+    await db.execute("UPDATE eval_results SET payload = ? WHERE id = ?", (raw, bad))
+    await db.commit()
+
+    payloads = {r["id"]: r["payload"] for r in await sqlite_store.list_eval_results()}
+    assert payloads[bad] is None
+    assert payloads[good]["total"] == 1
+    row = await sqlite_store.get_eval_result(bad)
+    assert row is not None and row["payload"] is None

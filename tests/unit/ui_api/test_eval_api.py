@@ -1,139 +1,140 @@
-"""Tests for src/binex/ui/api/eval.py (T015, T018)."""
+"""Eval REST API over HTTP on a real SQLite store.
+
+No store method is patched here: a hand-made row that the store never returns
+is how the page came to fail on every stored execution (#177).
+"""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import sqlite3
 from unittest.mock import patch
 
 import pytest
-from fastapi.testclient import TestClient
 
-from binex.eval.models import EvalCaseResult, EvalResult
-from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
-
-
-def _make_result(suite_name: str = "my-suite", result_id: str = "eval_abc123") -> dict:
-    r = EvalResult(
-        suite_name=suite_name,
-        suite_path="/path/suite.yaml",
-        executed_at=datetime.now(UTC),
-        total=2,
-        passed=1,
-        failed=1,
-        no_baseline=0,
-        total_cost=0.01,
-        cases=[
-            EvalCaseResult(case_id="c1", verdict="pass", run_id="run_a"),
-            EvalCaseResult(case_id="c2", verdict="fail", run_id="run_b"),
-        ],
-    )
-    return {
-        "id": result_id,
-        "suite_name": r.suite_name,
-        "executed_at": r.executed_at.isoformat(),
-        "total": r.total,
-        "passed": r.passed,
-        "failed": r.failed,
-        "no_baseline": r.no_baseline,
-        "total_cost": r.total_cost,
-        "payload": r.model_dump_json(),
-    }
+from binex.eval.models import AssertResult, EvalCaseResult, EvalResult
+from binex.stores.backends.memory import InMemoryArtifactStore
+from binex.stores.backends.sqlite import SqliteExecutionStore
 
 
 @pytest.fixture
-def client():
-    from fastapi import FastAPI
-
-    from binex.ui.api.eval import router
-    app = FastAPI()
-    app.include_router(router, prefix="/api/v1")
-    es = InMemoryExecutionStore()
-    ats = InMemoryArtifactStore()
-    with patch("binex.ui.api.eval._get_stores", return_value=(es, ats)):
-        with TestClient(app) as c:
-            yield c, es, ats
+def db_path(tmp_path):
+    return str(tmp_path / "binex.db")
 
 
-class TestEvalExecutionsEndpoint:
-    def test_list_executions_empty(self, client):
-        c, es, ats = client
-        resp = c.get("/api/v1/eval/executions")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert "executions" in data
-        assert data["executions"] == []
-
-    def test_list_executions_with_data(self, client):
-        c, es, ats = client
-        row = _make_result()
-
-        async def _mock_list(limit=50, suite_name=None):
-            return [row]
-
-        with patch.object(es, "list_eval_results", side_effect=_mock_list):
-            resp = c.get("/api/v1/eval/executions")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data["executions"]) == 1
-        assert data["executions"][0]["suite_name"] == "my-suite"
-
-    def test_filter_by_suite(self, client):
-        c, es, ats = client
-        row = _make_result(suite_name="other-suite")
-
-        async def _mock_list(limit=50, suite_name=None):
-            if suite_name and suite_name != "other-suite":
-                return []
-            return [row]
-
-        with patch.object(es, "list_eval_results", side_effect=_mock_list):
-            resp = c.get("/api/v1/eval/executions?suite=other-suite")
-        assert resp.status_code == 200
-        assert len(resp.json()["executions"]) == 1
+@pytest.fixture(autouse=True)
+def _sqlite_stores(db_path):
+    """Every request opens the store anew, as the server does."""
+    with patch(
+        "binex.ui.api.eval._get_stores",
+        side_effect=lambda: (SqliteExecutionStore(db_path), InMemoryArtifactStore()),
+    ):
+        yield
 
 
-class TestEvalExecutionDetailEndpoint:
-    def test_get_execution_not_found(self, client):
-        c, es, ats = client
-        resp = c.get("/api/v1/eval/executions/eval_notexist")
-        assert resp.status_code == 404
+def _result(suite_name: str = "my-suite") -> EvalResult:
+    return EvalResult(
+        suite_name=suite_name,
+        suite_path="/path/suite.yaml",
+        total=3,
+        passed=1,
+        failed=1,
+        no_baseline=1,
+        total_cost=0.01,
+        cases=[
+            EvalCaseResult(case_id="c1", verdict="pass", run_id="run_a"),
+            EvalCaseResult(
+                case_id="c2", verdict="fail", run_id="run_b",
+                assert_results=[AssertResult(
+                    assert_index=0, type="contains", status="failed", reason="not found",
+                )],
+            ),
+            EvalCaseResult(case_id="c3", verdict="no_baseline", run_id="run_c"),
+        ],
+    )
 
-    def test_get_execution_found(self, client):
-        c, es, ats = client
-        row = _make_result(result_id="eval_abc123")
 
-        async def _mock_get(result_id):
-            if result_id == "eval_abc123":
-                return row
-            return None
-
-        with patch.object(es, "get_eval_result", side_effect=_mock_get):
-            resp = c.get("/api/v1/eval/executions/eval_abc123")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["suite_name"] == "my-suite"
-        assert "cases" in data
+async def _save(db_path: str, *results: EvalResult) -> list[str]:
+    store = SqliteExecutionStore(db_path)
+    try:
+        return [await store.save_eval_result(r) for r in results]
+    finally:
+        await store.close()
 
 
-class TestEvalBaselinesEndpoint:
-    def test_get_baselines_empty(self, client):
-        c, es, ats = client
-        resp = c.get("/api/v1/eval/baselines?suite=my-suite")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["suite"] == "my-suite"
-        assert data["baselines"] == []
+def _damage(db_path: str, result_id: str) -> None:
+    db = sqlite3.connect(db_path)
+    try:
+        db.execute("UPDATE eval_results SET payload = '{broken' WHERE id = ?", (result_id,))
+        db.commit()
+    finally:
+        db.close()
 
-    def test_get_baselines_with_data(self, client):
-        c, es, ats = client
 
-        async def _mock_baselines(suite_name):
-            return {"c1": "run_abc"}
+async def test_list_empty(client):
+    resp = await client.get("/api/v1/eval/executions")
+    assert resp.status_code == 200
+    assert resp.json() == {"executions": []}
 
-        with patch.object(es, "get_baselines", side_effect=_mock_baselines):
-            resp = c.get("/api/v1/eval/baselines?suite=my-suite")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data["baselines"]) == 1
-        assert data["baselines"][0]["case_id"] == "c1"
-        assert data["baselines"][0]["run_id"] == "run_abc"
+
+async def test_list_returns_stored_executions(client, db_path):
+    result = _result()
+    [result_id] = await _save(db_path, result)
+    resp = await client.get("/api/v1/eval/executions")
+    assert resp.status_code == 200
+    assert resp.json() == {"executions": [{
+        "id": result_id,
+        "suite_name": "my-suite",
+        "executed_at": result.executed_at.isoformat(),
+        "readable": True,
+        "total": 3, "passed": 1, "failed": 1, "no_baseline": 1, "total_cost": 0.01,
+    }]}
+
+
+async def test_list_filters_by_suite(client, db_path):
+    _, other = await _save(db_path, _result(), _result("other-suite"))
+    resp = await client.get("/api/v1/eval/executions", params={"suite": "other-suite"})
+    assert [e["id"] for e in resp.json()["executions"]] == [other]
+
+
+async def test_detail_returns_the_stored_result(client, db_path):
+    result = _result()
+    [result_id] = await _save(db_path, result)
+    resp = await client.get(f"/api/v1/eval/executions/{result_id}")
+    assert resp.status_code == 200
+    assert resp.json() == {**result.model_dump(mode="json"), "id": result_id}
+
+
+async def test_detail_not_found(client):
+    resp = await client.get("/api/v1/eval/executions/eval_missing")
+    assert resp.status_code == 404
+    assert "eval_missing" in resp.json()["error"]
+
+
+async def test_damaged_row_is_marked_and_the_others_still_load(client, db_path):
+    good, bad = await _save(db_path, _result(), _result())
+    _damage(db_path, bad)
+
+    resp = await client.get("/api/v1/eval/executions")
+    assert resp.status_code == 200
+    rows = {e["id"]: e for e in resp.json()["executions"]}
+    assert rows[good]["readable"] is True
+    assert rows[bad]["readable"] is False
+    assert rows[bad]["total"] is None  # not 0: nothing is known about it
+
+    resp = await client.get(f"/api/v1/eval/executions/{bad}")
+    assert resp.status_code == 500
+    assert resp.json()["error_code"] == "eval_result_unreadable"
+    assert bad in resp.json()["error"]
+
+
+async def test_baselines(client, db_path):
+    resp = await client.get("/api/v1/eval/baselines", params={"suite": "my-suite"})
+    assert resp.json() == {"suite": "my-suite", "baselines": []}
+
+    store = SqliteExecutionStore(db_path)
+    try:
+        await store.set_baseline("my-suite", "c1", "run_abc")
+    finally:
+        await store.close()
+    resp = await client.get("/api/v1/eval/baselines", params={"suite": "my-suite"})
+    assert resp.json()["baselines"] == [{"case_id": "c1", "run_id": "run_abc"}]
