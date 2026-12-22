@@ -134,7 +134,9 @@ def test_editor_and_new_run_ask_for_the_variables(page: Page, tmp_path: Path) ->
     with private_server(tmp_path) as url:
         page.goto(f"{url}/editor?file=vars.yaml")
         page.get_by_test_id("editor-run-btn").click()
-        expect(page.get_by_label("topic")).to_be_visible()
+        # Radix ignores Escape until the render after the dialog appears, which sets this
+        expect(page.get_by_role("dialog")).to_have_attribute(
+            "style", re.compile("pointer-events: auto"))
         page.keyboard.press("Escape")  # changed my mind: nothing starts
         expect(page.get_by_role("dialog")).to_have_count(0)
         assert _get(f"{url}/api/v1/runs")["runs"] == []

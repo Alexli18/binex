@@ -38,6 +38,8 @@
 - **Fields of a pattern node take effect.** `when` skips the whole pattern; `cache`, `tools`, `retry_policy`, `deadline_ms`, `fallbacks` and model settings such as `temperature` apply to every step; `output_schema` and `repair` to the step that writes the result. **A workflow with any other field on a pattern node (`foreach`, `back_edge`, `workspace`, ...), or with an unknown step or step key, no longer loads**: these were ignored. `binex run`, `resume` and `freeze` print a workflow that does not load as an error, not as a traceback. The examples in the documentation now load, and a test checks them. (#199)
 - **`${pattern.output}` works** in `inputs`, `when`, `back_edge` and `foreach` of other nodes. It failed validation. (#205)
 - **Nodes with the same model keep their own settings.** All of them used the `temperature`, `max_tokens`, `api_base` and `api_key` of the first one. **If you set `api_base` or `api_key` on one node only, set it on every node with that model: the others now go to the provider's default address.** (#206)
+- **Pattern steps get what they work on.** `refine` and `revise` saw only the critique, not the draft; `verifier` did not see the plan; only the first `debate` agent or `best_of_n` variant got the node's `inputs`; all `scatter` workers got the same text without knowing which sub-task was theirs. **These steps now send more input tokens, and replaying a pattern run made by an older version can require `--allow-drift`.** (#207)
+- **Inputs of a node come in the order of `depends_on`.** The order was random in every run, so the prompt of a node with several dependencies changed, and with `cache: true` it was called and paid for again. (#209)
 
 ## v0.10.0
 

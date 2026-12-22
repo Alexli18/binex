@@ -50,11 +50,12 @@ def expand_critic(
     # Wire depends_on
     nodes[0].depends_on = list(spec.depends_on)  # draft inherits external deps
     nodes[1].depends_on = [f"{spec.id}.draft"]
-    nodes[2].depends_on = [f"{spec.id}.critique"]
+    nodes[2].depends_on = [f"{spec.id}.draft", f"{spec.id}.critique"]
 
     # Edges
     edges: list[tuple[str, str]] = [
         (f"{spec.id}.draft", f"{spec.id}.critique"),
+        (f"{spec.id}.draft", f"{spec.id}.refine"),
         (f"{spec.id}.critique", f"{spec.id}.refine"),
     ]
 

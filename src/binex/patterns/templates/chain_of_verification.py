@@ -40,6 +40,8 @@ def expand_chain_of_verification(
             deps = list(spec.depends_on)
         else:
             deps = [f"{spec.id}.{STEP_ORDER[i - 1]}"]
+        if step_name == "revise":
+            deps.insert(0, f"{spec.id}.generate")
 
         nodes.append(NodeSpec(
             id=f"{spec.id}.{step_name}",
@@ -55,5 +57,6 @@ def expand_chain_of_verification(
     edges: list[tuple[str, str]] = []
     for i in range(len(STEP_ORDER) - 1):
         edges.append((f"{spec.id}.{STEP_ORDER[i]}", f"{spec.id}.{STEP_ORDER[i + 1]}"))
+    edges.append((f"{spec.id}.generate", f"{spec.id}.revise"))
 
     return nodes, edges, []

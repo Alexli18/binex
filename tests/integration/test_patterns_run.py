@@ -4,8 +4,11 @@ settings of nodes that share a model (#206)."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
+import subprocess
+import sys
 from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -235,3 +238,58 @@ def test_workflow_that_does_not_load_is_not_a_traceback(
     result = CliRunner().invoke(cli, [command, str(wf)])
     assert result.exit_code in (1, 2) and isinstance(result.exception, SystemExit)
     assert "a pattern node does not support: foreach" in result.output
+
+
+@pytest.mark.parametrize(("pattern", "step", "sources"), [
+    ("critic", "refine", ["draft", "critique"]),
+    ("constitutional", "revise", ["generate", "critique_principles"]),
+    ("chain_of_verification", "revise", ["generate", "verify_each"]),
+    ("plan_execute", "verifier", ["planner", "executor"]),
+])
+def test_step_gets_the_material_it_works_on(
+    flow: Flow, pattern: str, step: str, sources: list[str],
+) -> None:
+    flow.run(pattern, STEPS[pattern], config="max_iterations: 1,")
+    [message] = flow.user_messages(step)
+    assert re.findall(r"Input \((\w+)\):\n(\w+) 1", message) == [(s, s) for s in sources]
+
+
+@pytest.mark.parametrize(("pattern", "step", "count"), [
+    ("debate", "agent", 2), ("best_of_n", "variant", 3),
+])
+def test_every_parallel_step_gets_the_inputs(
+    flow: Flow, pattern: str, step: str, count: int,
+) -> None:
+    flow.run(pattern, STEPS[pattern], node="    inputs: {topic: tea or coffee}\n")
+    messages = flow.user_messages(step)
+    assert len(messages) == count and all("topic: tea or coffee" in m for m in messages)
+
+
+def test_every_scatter_worker_has_its_own_number(flow: Flow) -> None:
+    flow.run("scatter", STEPS["scatter"], config="max_workers: 3,")
+    prompts = [b["messages"][0]["content"] for b in flow.server.bodies]
+    assert "at most 3" in prompts[0]
+    numbers = sorted(re.search(r"sub-task number (\d)", p)[1] for p in prompts[1:4])
+    assert numbers == ["1", "2", "3"]
+    assert "NO SUB-TASK" in prompts[4]
+
+
+def test_input_order_does_not_change_between_processes(
+    server: OpenAIServer, tmp_path: Path,
+) -> None:
+    """A random order also made the cache miss (#209)."""
+    server.reply = lambda n, body: (body["messages"][0]["content"], "stop")
+    sources = ["cc", "aa", "bb"]
+    wf = tmp_path / "flow.yaml"
+    node = "  {}: {{agent: 'llm://openai/m', system_prompt: {}, outputs: [o], cache: true{}}}\n"
+    wf.write_text("name: w\nnodes:\n" + "".join(node.format(s, s, "") for s in sources)
+                  + node.format("z", "z", f", depends_on: [{', '.join(sources)}]"))
+    for seed in ("0", "2", "3"):
+        subprocess.run(
+            [sys.executable, "-c", "from binex.cli.main import main; main()", "run", str(wf)],
+            env={**os.environ, "PYTHONHASHSEED": seed}, cwd=tmp_path, check=True,
+            capture_output=True, timeout=60,
+        )
+    assert len(server.bodies) == 4  # everything after the first run came from the cache
+    [z] = [b for b in server.bodies if b["messages"][0]["content"] == "z"]
+    assert re.findall(r"\n(\w\w)$", z["messages"][1]["content"], re.M) == sources
