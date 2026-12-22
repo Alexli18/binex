@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- **Case details on the Eval page.** A case expands to show each assert with its status and reason (including the judge's), every trial with a link to its run, and the judge cost. The execution header shows the pass rate with its 95% interval, assert counts by status, and pass@k / pass^k for repeated trials. The pass rate now matches the CLI: a case without a baseline is not a failure. (#179)
+
 ### Fixes
 
 - **The visual editor no longer drops workflow fields.** Switching to Visual and editing used to rewrite the file without budgets, assertions, conditions, defaults, descriptions and comments. The editor now patches only what you changed; without edits the text stays byte for byte. Renaming a node updates every reference to it. (#178)

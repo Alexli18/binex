@@ -395,7 +395,11 @@ Navigate to **Analyze → Eval** in the `binex ui` dashboard to:
 
 - Browse recent eval executions
 - See per-case pass/fail grid
-- Click a failed case to open the diff view (`baseline_run_id` vs `run_id`)
+- Click a case to expand it: every assert with its status and reason (for `llm_judge`, what the judge said), threshold violations, judge cost, a link to the run and to its diff with the baseline
+- With `--trials`, see each trial separately, and pass@k / pass^k for the suite
+
+The header shows the same figures as the CLI: pass rate with its 95% interval (a
+case without a baseline has not failed), assert counts by status, and cost.
 
 If the list cannot be loaded, the page shows the error and a **Retry** button. If
 only a refresh fails, the last loaded list stays with a warning that it may be

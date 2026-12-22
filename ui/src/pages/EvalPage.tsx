@@ -1,23 +1,14 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { PageShell } from '@/components/layout/PageShell';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
-import { FlaskConical, CheckCircle2, XCircle, AlertTriangle, Loader2 } from 'lucide-react';
-
-interface CaseResult {
-  case_id: string;
-  verdict: 'pass' | 'fail' | 'no_baseline';
-  run_id: string | null;
-  baseline_run_id: string | null;
-  similarity: number | null;
-  cost_delta: number | null;
-  latency_delta_ms: number | null;
-  violated_thresholds: string[];
-  error: string | null;
-}
+import { CaseDetails } from '@/components/eval/CaseDetails';
+import { ExecutionSummary } from '@/components/eval/ExecutionSummary';
+import { issuesOf, percent, percentRange } from '@/components/eval/format';
+import type { CaseResult, EvalExecutionDetail } from '@/components/eval/types';
+import { ChevronDown, ChevronRight, FlaskConical, CheckCircle2, XCircle, AlertTriangle, Loader2 } from 'lucide-react';
 
 interface EvalExecution {
   id: string;
@@ -30,12 +21,6 @@ interface EvalExecution {
   failed: number | null;
   no_baseline: number | null;
   total_cost: number | null;
-}
-
-interface EvalExecutionDetail {
-  id: string;
-  suite_name: string;
-  cases?: CaseResult[];
 }
 
 function useEvalExecutions() {
@@ -108,22 +93,34 @@ function VerdictBadge({ verdict }: { verdict: string }) {
 }
 
 function CaseRow({ c }: { c: CaseResult }) {
-  const navigate = useNavigate();
-
-  const handleClick = () => {
-    if (c.run_id && c.baseline_run_id) {
-      navigate(`/diff?runA=${c.baseline_run_id}&runB=${c.run_id}`);
-    } else if (c.run_id) {
-      navigate(`/runs/${c.run_id}`);
-    }
-  };
+  const [open, setOpen] = useState(false);
+  const issues = issuesOf(c);
+  const trials = c.trials ?? [];
+  const passedTrials = trials.filter((t) => t.outcome === 'pass').length;
+  const Chevron = open ? ChevronDown : ChevronRight;
 
   return (
+    <Fragment>
     <tr
-      onClick={handleClick}
-      style={{ cursor: c.run_id ? 'pointer' : 'default', borderBottom: `1px solid ${BORDER}` }}
+      onClick={() => setOpen(!open)}
+      style={{ cursor: 'pointer', borderBottom: open ? 'none' : `1px solid ${BORDER}` }}
     >
-      <td style={{ padding: '10px 16px', color: TEXT, fontSize: 13 }}>{c.case_id}</td>
+      <td style={{ padding: '10px 16px', color: TEXT, fontSize: 13, minWidth: 200 }}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, textAlign: 'left' }}
+        >
+          <Chevron size={14} style={{ color: MUTED, flexShrink: 0 }} /> {c.case_id}
+        </button>
+        {trials.length > 1 && (
+          <div style={{ color: MUTED, fontSize: 11, marginTop: 2, paddingLeft: 20 }}>
+            {passedTrials}/{trials.length} trials passed
+            {c.pass_rate_ci && ` (${percent(c.pass_rate ?? 0)}, 95% CI ${percentRange(c.pass_rate_ci)})`}
+          </div>
+        )}
+      </td>
       <td style={{ padding: '10px 16px' }}><VerdictBadge verdict={c.verdict} /></td>
       <td style={{ padding: '10px 16px', color: MUTED, fontSize: 12 }}>
         {c.similarity !== null ? (c.similarity ?? 0).toFixed(3) : '—'}
@@ -134,11 +131,21 @@ function CaseRow({ c }: { c: CaseResult }) {
       <td style={{ padding: '10px 16px', color: MUTED, fontSize: 12 }}>
         {c.latency_delta_ms !== null ? `${c.latency_delta_ms}ms` : '—'}
       </td>
-      <td style={{ padding: '10px 16px', color: '#f87171', fontSize: 11 }}>
-        {c.violated_thresholds.join('; ')}
-        {c.error && <span>{c.error}</span>}
+      <td style={{ padding: '10px 16px', color: RED, fontSize: 11, maxWidth: 220 }}>
+        {issues.length > 0 && (
+          <span title={issues.join('\n')} className="line-clamp-2 break-words">
+            {issues[0]}
+          </span>
+        )}
+        {issues.length > 1 && <span style={{ color: MUTED }}>+{issues.length - 1} more</span>}
       </td>
     </tr>
+    {open && (
+      <tr style={{ borderBottom: `1px solid ${BORDER}` }}>
+        <td colSpan={6} style={{ padding: '4px 16px 16px 36px' }}><CaseDetails result={c} /></td>
+      </tr>
+    )}
+    </Fragment>
   );
 }
 
@@ -168,7 +175,9 @@ function ExecutionDetail({ id }: { id: string }) {
   }
 
   return (
-    <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 8, overflow: 'hidden' }}>
+    <>
+    <ExecutionSummary result={data} />
+    <div style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 8, overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead>
           <tr style={{ borderBottom: `1px solid ${BORDER}` }}>
@@ -182,12 +191,14 @@ function ExecutionDetail({ id }: { id: string }) {
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 
 function ExecutionRow({ exec, selected, onSelect }: { exec: EvalExecution; selected: boolean; onSelect: () => void }) {
   const total = exec.total ?? 0;
-  const passRate = total > 0 ? Math.round(((exec.passed ?? 0) / total) * 100) : 0;
+  // As in the CLI: a case without a baseline has not failed.
+  const passRate = total > 0 ? percent((total - (exec.failed ?? 0)) / total) : '—';
   return (
     <div
       onClick={onSelect}
@@ -210,7 +221,7 @@ function ExecutionRow({ exec, selected, onSelect }: { exec: EvalExecution; selec
             <span style={{ color: '#4ade80', fontSize: 12 }}>{exec.passed ?? 0}✓</span>
             <span style={{ color: RED, fontSize: 12 }}>{exec.failed ?? 0}✗</span>
             {(exec.no_baseline ?? 0) > 0 && <span style={{ color: AMBER, fontSize: 12 }}>{exec.no_baseline}?</span>}
-            <span style={{ color: MUTED, fontSize: 11 }}>{passRate}%</span>
+            <span style={{ color: MUTED, fontSize: 11 }}>{passRate}</span>
           </div>
         ) : (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: RED, fontSize: 12 }}>
@@ -286,8 +297,8 @@ export function EvalPage() {
                 />
               ))}
             </div>
-            <div>
-              {displayId && <ExecutionDetail id={displayId} />}
+            <div style={{ minWidth: 0 }}>
+              {displayId && <ExecutionDetail key={displayId} id={displayId} />}
             </div>
           </div>
         )}
