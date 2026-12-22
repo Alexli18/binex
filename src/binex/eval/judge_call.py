@@ -11,7 +11,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from binex.llm_retry import call_with_retry
+from binex.llm_retry import call_with_retry, no_sdk_retry
 from binex.models.judge_options import JudgeOptions
 
 if TYPE_CHECKING:
@@ -50,31 +50,6 @@ class RateThrottle:
 
 
 _throttle = RateThrottle()  # process-wide: a provider's limit is not per run
-
-
-def _no_sdk_retry(model: str, api_base: str | None) -> dict[str, Any]:
-    """Arguments that switch off the retries of the provider's SDK client.
-
-    Otherwise each of our attempts is up to three requests, unseen by ``rpm``
-    and the retry count. LiteLLM drops ``max_retries`` for OpenAI-compatible
-    providers that do not declare it (nvidia_nim) unless it is explicitly
-    allowed. Elsewhere (anthropic, ollama) allowing it would put it in the
-    request body.
-    """
-    import litellm
-    from litellm.exceptions import BadRequestError
-
-    from binex.llm_runtime import quiet_litellm
-    quiet_litellm()
-
-    kwargs: dict[str, Any] = {"max_retries": 0}
-    try:
-        provider = litellm.get_llm_provider(model, api_base=api_base)[1]
-    except BadRequestError:  # unknown provider: the call reports it
-        return kwargs
-    if provider in getattr(litellm, "openai_compatible_providers", ()):
-        kwargs["allowed_openai_params"] = ["max_retries"]
-    return kwargs
 
 
 def _get(obj: Any, name: str) -> Any:
@@ -127,7 +102,7 @@ async def call_judge(
         ],
         "temperature": 0,
         **opts.call_kwargs(),
-        **_no_sdk_retry(model, opts.api_base),
+        **no_sdk_retry(model, opts.api_base),
     }
 
     async def attempt() -> Any:
@@ -142,7 +117,7 @@ async def call_judge(
     try:
         response = await call_with_retry(
             attempt, attempts=opts.max_attempts, backoff=RETRY_BACKOFF,
-            label=f"judge call ({model})", honor_retry_after=True,
+            label=f"judge call ({model})",
             on_retry=ledger.count_retry if ledger else None,
         )
     finally:

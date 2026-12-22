@@ -63,13 +63,11 @@ async def test_backoff_doubles_and_last_error_is_raised(sleeps: list[float]) -> 
     assert call.await_count == 3 and len(retries) == 2
 
 
-async def test_retry_after_is_used_only_when_asked(sleeps: list[float]) -> None:
+async def test_retry_after_replaces_the_backoff(sleeps: list[float]) -> None:
     exc = _HttpError(429, litellm_headers={"retry-after": "9"})
-    await call_with_retry(AsyncMock(side_effect=[exc, "ok"]), attempts=2, backoff=2)
-    await call_with_retry(
-        AsyncMock(side_effect=[exc, "ok"]), attempts=2, backoff=2, honor_retry_after=True,
-    )
-    assert sleeps == [2, 9]
+    call = AsyncMock(side_effect=[exc, _HttpError(429), "ok"])
+    assert await call_with_retry(call, attempts=3, backoff=2) == "ok"
+    assert sleeps == [9, 4]
 
 
 async def test_non_transient_is_not_retried(sleeps: list[float]) -> None:

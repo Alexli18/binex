@@ -15,6 +15,7 @@ from binex.eval.judge import make_judge, parse_last_verdict
 from binex.eval.judge_ledger import judge_completion_tokens
 from binex.eval.models import EvalAssert
 from binex.eval.suite_asserts import run_llm_judge
+from binex.llm_retry import no_sdk_retry
 from binex.models.assertion import Assertion
 from binex.models.judge_options import JudgeOptions
 
@@ -67,7 +68,7 @@ async def test_unset_options_are_not_sent(kind: str, ok: str) -> None:
     ("nvidia_nim/m", True), ("anthropic/m", False), ("ollama/m", False), ("nonsense/m", False),
 ])
 def test_max_retries_is_forced_only_where_it_cannot_leak(model: str, allowed: bool) -> None:
-    kwargs = judge_call._no_sdk_retry(model, None)
+    kwargs = no_sdk_retry(model, None)
     assert kwargs["max_retries"] == 0
     assert ("allowed_openai_params" in kwargs) is allowed
 
