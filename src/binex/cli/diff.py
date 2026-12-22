@@ -10,6 +10,7 @@ from typing import Any
 import click
 
 from binex.cli import get_stores, has_rich
+from binex.cli.run_id import RUN_ID
 
 
 @click.command("diff", epilog="""\b
@@ -18,8 +19,8 @@ Examples:
   binex diff <run_a> <run_b> --json     Machine-readable output
   binex diff <run_a> <run_b> --semantic Analyze meaningful vs cosmetic changes (uses a model)
 """)
-@click.argument("run_a")
-@click.argument("run_b")
+@click.argument("run_a", type=RUN_ID)
+@click.argument("run_b", type=RUN_ID)
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
 @click.option("--rich/--no-rich", "rich_out", default=None, help="Rich output (auto-detected)")
 @click.option("--semantic", is_flag=True,

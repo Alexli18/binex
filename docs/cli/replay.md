@@ -62,7 +62,7 @@ binex replay run_a1b2c3d4 --from summarize --var topic="AI safety"
 
 | Option | Type | Description |
 |---|---|---|
-| `RUN_ID` | `string` | Original run ID to fork from |
+| `RUN_ID` | `string` | Original run ID to fork from, or `latest` for the most recent run |
 | `--from` | `string` (required) | Step/node ID to re-execute from. All nodes from this step onward are replayed. |
 | `--workflow` | `Path` (required, must exist) | Workflow YAML file |
 | `--agent` | `node=agent` (repeatable) | Swap the agent for a specific node. Can be specified multiple times. |

@@ -51,8 +51,8 @@ binex workflow diff <run_id_1> <run_id_2>
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `run_id_1` | yes | First run ID |
-| `run_id_2` | yes | Second run ID |
+| `run_id_1` | yes | First run ID, or `latest` for the most recent run |
+| `run_id_2` | yes | Second run ID, or `latest` for the most recent run |
 
 ### Output
 

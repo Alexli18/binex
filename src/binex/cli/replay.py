@@ -10,6 +10,7 @@ from typing import Any
 import click
 
 from binex.cli import get_stores
+from binex.cli.run_id import RUN_ID
 from binex.models.execution import RunSummary
 from binex.runtime.replay import ImportedRunError, WorkflowDriftError
 
@@ -20,7 +21,7 @@ Examples:
   binex replay <run_id> --from step2 --workflow w.yaml --agent step2=llm://gpt-4o
   binex replay <run_id> --call call_002 --model gpt-4o   (observed-run call replay)
 """)
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option("--from", "from_step", default=None, help="Re-execute from this step")
 @click.option("--call", "call_id", default=None,
               help="Replay a single captured LLM call from an observed run")

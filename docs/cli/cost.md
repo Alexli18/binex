@@ -20,7 +20,7 @@ Two subcommands are available:
 
 | Option | Type | Description |
 |---|---|---|
-| `RUN_ID` | `string` | ID of the run to inspect |
+| `RUN_ID` | `string` | ID of the run to inspect, or `latest` for the most recent run |
 | `--json-output` / `--json` | flag | Output as JSON |
 
 ## Cost Sources

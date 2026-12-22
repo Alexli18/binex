@@ -16,7 +16,7 @@ Use `binex diagnose` after a failed run to quickly understand what went wrong wi
 
 | Argument | Required | Description |
 |---|---|---|
-| `RUN_ID` | Yes | Workflow run identifier |
+| `RUN_ID` | Yes | Workflow run identifier, or `latest` for the most recent run |
 
 ## Options
 

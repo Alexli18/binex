@@ -10,6 +10,7 @@ from typing import Any
 import click
 
 from binex.cli import get_stores, has_rich
+from binex.cli.run_id import RUN_ID
 
 
 def _get_stores() -> Any:
@@ -23,7 +24,7 @@ Examples:
   binex diagnose <run_id> --json   Machine-readable output
   binex diagnose latest            Diagnose the most recent run
 """)
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
 @click.option("--rich/--no-rich", "rich_out", default=None, help="Rich output (auto-detected)")
 def diagnose_cmd(run_id: str, json_out: bool, rich_out: bool | None) -> None:

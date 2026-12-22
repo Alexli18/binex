@@ -93,8 +93,8 @@ The judge's reason is shown on its own line in the divergence details (`Judge â€
 
 | Argument | Required | Description |
 |---|---|---|
-| `GOOD_RUN_ID` | Yes | The "known good" run (baseline) |
-| `BAD_RUN_ID` | Yes | The "known bad" run (comparison) |
+| `GOOD_RUN_ID` | Yes | The "known good" run (baseline), or `latest` for the most recent run |
+| `BAD_RUN_ID` | Yes | The "known bad" run (comparison), or `latest` for the most recent run |
 
 ## Options
 

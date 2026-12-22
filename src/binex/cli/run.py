@@ -11,6 +11,7 @@ import click
 
 from binex.cli import get_stores, render_terminal_artifacts
 from binex.cli.adapter_registry import register_workflow_adapters
+from binex.cli.run_id import RUN_ID
 from binex.cli.run_progress import can_use_live, install_live_wrapper, install_verbose_wrapper
 from binex.models.artifact import Artifact
 from binex.runtime.orchestrator import Orchestrator
@@ -416,7 +417,7 @@ def _warn_var_mismatches(spec: Any, user_vars: dict[str, str]) -> None:
 
 
 @click.command("cancel")
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 def cancel_cmd(run_id: str) -> None:
     """Cancel a running workflow by run ID.
 

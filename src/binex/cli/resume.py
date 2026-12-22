@@ -9,6 +9,7 @@ import sys
 import click
 
 from binex.cli import get_stores
+from binex.cli.run_id import RUN_ID
 from binex.runtime.resume import ResumeError, ResumeResult
 
 
@@ -18,7 +19,7 @@ Examples:
   binex resume <run_id> --from step3    Force re-run from step3 onward
   binex resume <run_id> --force         Override drift / running-status refusal
 """)
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option(
     "--from", "from_node", default=None,
     help="Force re-execution from this node and everything downstream",

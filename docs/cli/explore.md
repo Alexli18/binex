@@ -20,7 +20,7 @@ Requires `rich` for styled tables and panels (falls back to plain text without i
 
 | Argument | Required | Description |
 |---|---|---|
-| `RUN_ID` | No | Jump directly to artifacts for this run (skips run selection) |
+| `RUN_ID` | No | Jump directly to artifacts for this run (skips run selection), or `latest` for the most recent run |
 
 ## Navigation
 

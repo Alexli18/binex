@@ -12,6 +12,7 @@ from typing import Any
 import click
 
 from binex.cli import get_stores
+from binex.cli.run_id import RUN_ID
 
 
 def _get_stores() -> Any:
@@ -20,7 +21,7 @@ def _get_stores() -> Any:
 
 
 @click.command("export")
-@click.argument("run_id", required=False, default=None)
+@click.argument("run_id", type=RUN_ID, required=False, default=None)
 @click.option("--last", "last_n", type=int, default=None, help="Export the N most recent runs.")
 @click.option(
     "--format", "fmt", type=click.Choice(["csv", "json"]), default="csv",

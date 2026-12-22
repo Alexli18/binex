@@ -22,14 +22,14 @@ Inspect execution traces for a completed or in-progress run. The `trace` group h
 
 | Option | Type | Description |
 |---|---|---|
-| `RUN_ID` | `string` | Run to inspect |
+| `RUN_ID` | `string` | Run to inspect, or `latest` for the most recent run |
 | `--json-output` / `--json` | flag | Output as JSON |
 
 ### trace node
 
 | Option | Type | Description |
 |---|---|---|
-| `RUN_ID` | `string` | Run to inspect |
+| `RUN_ID` | `string` | Run to inspect, or `latest` for the most recent run |
 | `STEP` | `string` | Node/step ID within the run |
 | `--json-output` / `--json` | flag | Output as JSON |
 
@@ -37,7 +37,7 @@ Inspect execution traces for a completed or in-progress run. The `trace` group h
 
 | Option | Type | Description |
 |---|---|---|
-| `RUN_ID` | `string` | Run to inspect |
+| `RUN_ID` | `string` | Run to inspect, or `latest` for the most recent run |
 | `--json-output` / `--json` | flag | Output as JSON |
 
 ## Example

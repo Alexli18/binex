@@ -44,7 +44,7 @@ binex cancel RUN_ID
 
 | Option | Type | Description |
 |---|---|---|
-| `RUN_ID` | `string` | ID of the run to cancel |
+| `RUN_ID` | `string` | ID of the run to cancel, or `latest` for the most recent run |
 
 ## Successful Run
 
