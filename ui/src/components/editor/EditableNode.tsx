@@ -9,6 +9,8 @@ import { ToolPickerPopover } from './ToolPickerPopover';
 import { PromptLibraryPanel } from '../../pages/PromptLibrary';
 import { CaoNodePanel } from './CaoNodePanel';
 import { PatternConfig } from './PatternConfig';
+import { AssertionsForm } from './AssertionsForm';
+import type { AssertionItem } from '@/lib/assertion-form';
 
 
 const TYPE_LABELS: Record<string, string> = {
@@ -26,6 +28,7 @@ export interface EditableNodeData {
   tools?: string[];
   /** Node-level `budget` (max cost in USD), not a model parameter. */
   budget?: number;
+  assertions?: AssertionItem[];
 }
 
 function EditableNodeInner({ data, id, selected }: NodeProps<EditableNodeData>) {
@@ -36,6 +39,7 @@ function EditableNodeInner({ data, id, selected }: NodeProps<EditableNodeData>) 
   const [config, setConfig] = useState<Record<string, unknown>>(data.config || {});
   const [budget, setBudget] = useState(data.budget);
   const [tools, setTools] = useState<string[]>(data.tools || []);
+  const [assertions, setAssertions] = useState<AssertionItem[]>(data.assertions || []);
   const [promptPanelOpen, setPromptPanelOpen] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -80,6 +84,12 @@ function EditableNodeInner({ data, id, selected }: NodeProps<EditableNodeData>) 
   const updateBudget = useCallback((value: number | undefined) => {
     setBudget(value);
     data.budget = value;
+    notifyChange();
+  }, [data, notifyChange]);
+
+  const updateAssertions = useCallback((items: AssertionItem[]) => {
+    setAssertions(items);
+    data.assertions = items;
     notifyChange();
   }, [data, notifyChange]);
 
@@ -348,6 +358,15 @@ function EditableNodeInner({ data, id, selected }: NodeProps<EditableNodeData>) 
               Object.entries(newConfig).forEach(([k, v]) => updateConfig(k, v));
             }}
           />
+        )}
+
+        {!agent.startsWith('pattern://') && data.nodeType !== 'human-output' && (
+          <AssertionsForm items={assertions} onChange={updateAssertions} />
+        )}
+        {agent.startsWith('pattern://') && assertions.length > 0 && (
+          <p className="px-2.5 py-1.5 text-amber-400">
+            The assertions in the file are not checked: they have no effect on a pattern.
+          </p>
         )}
       </div>
 

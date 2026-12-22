@@ -58,6 +58,10 @@ nodes:
     assertions:
       - judge: Is every topic relevant?
         judge_model: gpt-4o-mini
+        judge_options: {verdict: last, rpm: 10} # free tier
+      - name: size
+        max_length: 4000
+        cost_max: 0.5
   work:
     agent: llm://gpt-4o-mini
     foreach: list

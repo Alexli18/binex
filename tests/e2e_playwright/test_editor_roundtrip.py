@@ -108,3 +108,33 @@ def test_unsaved_yaml_survives_switching_to_visual(
     expect(page.locator(".react-flow__node")).to_have_count(2)
     editor_page.switch_mode(EditorMode.YAML)
     expect(editor_page.monaco_locator).to_contain_text("2.5")
+
+
+def test_assertions_set_in_the_form_are_accepted_by_the_backend(
+    page: Page, editor_page: EditorPage, workflow_file: Path
+) -> None:
+    _open(page, editor_page, workflow_file)
+    editor_page.switch_mode(EditorMode.VISUAL)
+    page.locator(".react-flow__node", has_text="fetch").click()
+    page.locator("button", has_text="Assertions").click()
+    page.get_by_label("Rubric").fill("Is every fact sourced?")
+    page.get_by_label("Verdict").select_option("last")
+    page.get_by_text("+ Check", exact=True).click()
+    page.get_by_label("contains", exact=True).fill("http")
+    page.get_by_text("+ Judge", exact=True).click()  # left empty: not written
+    editor_page.switch_mode(EditorMode.YAML)
+    expect(editor_page.monaco_locator).to_contain_text("http")
+    _save(page)
+
+    text = workflow_file.read_text()
+    assert "# Keep this comment" in text and "# paid check" in text
+    judge, check = load_workflow(str(workflow_file)).nodes["fetch"].assertions
+    assert judge.judge == "Is every fact sourced?"
+    assert judge.judge_options is not None and judge.judge_options.verdict == "last"
+    assert check.contains == "http"
+
+    _open(page, editor_page, workflow_file)
+    editor_page.switch_mode(EditorMode.VISUAL)
+    page.locator(".react-flow__node", has_text="fetch").click()
+    page.locator("button", has_text="Assertions").click()
+    expect(page.get_by_label("Rubric")).to_have_value("Is every fact sourced?")
