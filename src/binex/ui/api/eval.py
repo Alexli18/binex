@@ -9,6 +9,12 @@ from typing import Any
 from fastapi import APIRouter, Query
 
 from binex.cli import get_stores
+from binex.eval.executions import (
+    ExecutionNotFoundError,
+    ExecutionUnreadableError,
+    compare_executions,
+)
+from binex.eval.stats import SuiteMismatchError
 from binex.ui.api.errors import APIError
 
 router = APIRouter(prefix="/eval", tags=["eval"])
@@ -67,6 +73,26 @@ async def get_eval_execution(result_id: str) -> dict[str, Any]:
         )
 
     return {**row["payload"], "id": row["id"], "suite_name": row["suite_name"]}
+
+
+@router.get("/compare")
+async def compare_eval_executions(a: str = Query(...), b: str = Query(...)) -> dict[str, Any]:
+    """Paired comparison of two executions of one suite (#179).
+
+    ``a`` is the base and ``b`` is compared with it. The response is what
+    ``binex eval compare <a> <b> --json`` prints.
+    """
+    exec_store, _ = _get_stores()
+    try:
+        return await compare_executions(exec_store, a, b)
+    except ExecutionNotFoundError as exc:
+        raise APIError(404, "eval_result_not_found", str(exc)) from exc
+    except ExecutionUnreadableError as exc:
+        raise APIError(422, "eval_result_unreadable", str(exc)) from exc
+    except SuiteMismatchError as exc:
+        raise APIError(422, "eval_suite_mismatch", str(exc)) from exc
+    finally:
+        await exec_store.close()
 
 
 @router.get("/baselines")

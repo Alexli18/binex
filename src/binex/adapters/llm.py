@@ -29,6 +29,10 @@ class EmptyModelOutputError(ChargedAdapterError):
     """The model's final reply had no content (#157). Its spend is attached."""
 
 
+class ToolLoopError(ChargedAdapterError, RuntimeError):
+    """The tool loop failed after replies were paid for and tools ran (#223)."""
+
+
 def _final_finish_reason(response: Any) -> str | None:
     try:
         reason = response.choices[0].finish_reason
@@ -55,7 +59,10 @@ def _tool_call_record(
     return record
 
 
-def _check_not_empty(content: Any, response: Any, cost: CostRecord | None) -> None:
+def _check_not_empty(
+    content: Any, response: Any, cost: CostRecord | None,
+    tool_calls: list[dict[str, Any]] | None = None,
+) -> None:
     """Fail the node on an empty final reply instead of passing ``null`` on.
 
     A reasoning model that spends all of ``max_tokens`` on reasoning returns
@@ -69,7 +76,9 @@ def _check_not_empty(content: Any, response: Any, cost: CostRecord | None) -> No
         detail = "finish_reason: length — the token limit was reached; raise max_tokens"
     else:
         detail = f"finish_reason: {reason or 'unknown'}"
-    raise EmptyModelOutputError(f"model returned no content ({detail})", cost=cost)
+    raise EmptyModelOutputError(
+        f"model returned no content ({detail})", cost=cost, tool_calls=tool_calls or None,
+    )
 
 
 MAX_RETRIES = 3
@@ -307,16 +316,17 @@ class LLMAdapter:
         message: Any,
         resolved_tools: list[Any],
         max_rounds: int,
-    ) -> tuple[Any, list[Any], list[dict[str, Any]]]:
-        """Execute the tool-calling loop.
+        responses: list[Any],
+        calls: list[dict[str, Any]],
+    ) -> Any:
+        """Execute the tool-calling loop and return the final message.
 
-        Returns (final_message, all_responses, tool_calls). ``tool_calls`` is
-        the record of every call (#155): round, name, parsed arguments (None
-        when they were not valid JSON), the result (cut to
-        TOOL_RESULT_RECORD_CHARS) and an ``error`` when the call failed.
+        Appends to the caller's lists as it goes, so that they survive a failure
+        halfway (#223): every reply to ``responses``, and to ``calls`` the record
+        of every call (#155): round, name, parsed arguments (None when they were
+        not valid JSON), the result (cut to TOOL_RESULT_RECORD_CHARS) and an
+        ``error`` when the call failed.
         """
-        all_responses: list[Any] = []
-        calls: list[dict[str, Any]] = []
         rounds = 0
 
         while getattr(message, "tool_calls", None) and resolved_tools:
@@ -362,9 +372,9 @@ class LLMAdapter:
             kwargs["messages"] = messages
             response = await self._completion_with_retry(**kwargs)
             message = response.choices[0].message
-            all_responses.append(response)
+            responses.append(response)
 
-        return message, all_responses, calls
+        return message
 
     @staticmethod
     def _accumulate_cost(
@@ -515,10 +525,19 @@ class LLMAdapter:
         used_tools = bool(getattr(message, "tool_calls", None) and resolved_tools)
         tool_calls: list[dict[str, Any]] = []
         if used_tools:
-            message, extra_responses, tool_calls = await self._run_tool_loop(
-                messages, kwargs, message, resolved_tools, max_tool_rounds,
-            )
-            all_responses.extend(extra_responses)
+            try:
+                message = await self._run_tool_loop(
+                    messages, kwargs, message, resolved_tools, max_tool_rounds,
+                    all_responses, tool_calls,
+                )
+            except TimeoutError:
+                raise  # the dispatcher does not retry it
+            except Exception as exc:
+                raise ToolLoopError(
+                    str(exc),
+                    cost=self._accumulate_cost(all_responses, task, actual_model),
+                    tool_calls=tool_calls or None,
+                ) from exc
 
         content = message.content
         repair_metadata: dict[str, Any] | None = None
@@ -546,7 +565,7 @@ class LLMAdapter:
                     content, actual_model, repair_metadata = escalated
 
         cost_record = self._accumulate_cost(all_responses, task, actual_model)
-        _check_not_empty(content, all_responses[-1], cost_record)
+        _check_not_empty(content, all_responses[-1], cost_record, tool_calls)
 
         metadata: dict[str, Any] = dict(repair_metadata or {})
         metadata["requested_model"] = self._model

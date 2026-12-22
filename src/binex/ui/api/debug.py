@@ -141,6 +141,9 @@ def _build_node_data(
         "assertions_declared": declares_assertions(rec, workflow_specs),
         "assertions": None if rec.assertions is None
         else [a.model_dump(mode="json") for a in rec.assertions],
+        # null: no calls stored. The store keeps no reason (#179): the node made
+        # none, failed before its reply, reused an output, or the run is older.
+        "tool_calls": rec.tool_calls or None,
     }
 
 

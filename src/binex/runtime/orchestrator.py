@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import click
 import yaml
 
+from binex.adapters.base import ChargedAdapterError
 from binex.graph.dag import DAG
 from binex.graph.scheduler import Scheduler
 from binex.models.artifact import Artifact, Lineage
@@ -28,6 +29,7 @@ from binex.runtime._node_executor import (
     now_ms,
     record_execution,
     reused_assertions,
+    reused_tool_calls,
 )
 from binex.runtime.back_edge import evaluate_back_edge, evaluate_when
 from binex.runtime.budget import (
@@ -950,7 +952,7 @@ class Orchestrator:
         # share. Snapshot the workspace after a successful write, inside the lock.
         async with self._workspace_access(node_spec):
             async with self._limiter.slot(node_spec.agent):
-                succeeded, error_msg, output_artifacts = await self._run_node_task(
+                succeeded, error_msg, output_artifacts, failed_calls = await self._run_node_task(
                     spec, run_id, node_id, task, input_artifacts, trace_id,
                     node_max, node_artifacts,
                 )
@@ -1013,7 +1015,7 @@ class Orchestrator:
         meta = output_artifacts[0].metadata if output_artifacts else None
         requested_model = meta.get("requested_model") if meta else None
         actual_model = meta.get("actual_model") if meta else None
-        tool_calls = meta.get("tool_calls") if meta else None  # #155
+        tool_calls = meta.get("tool_calls") if meta else failed_calls  # #155, #223
         event: dict[str, Any] = {
             "type": f"node:{'completed' if succeeded else 'failed'}",
             "run_id": run_id,
@@ -1214,6 +1216,12 @@ class Orchestrator:
             status=TaskStatus.COMPLETED,
             input_artifacts=input_artifacts, output_artifacts=artifacts,
             latency_ms=latency_ms, trace_id=trace_id, error=None,
+            # From the artifact, not the source run's record: a node that ran
+            # several rounds has several records there.
+            tool_calls=reused_tool_calls(
+                (artifacts[0].metadata or {}).get("tool_calls") if artifacts else None,
+                entry.run_id,
+            ),
             assertions=await self._cached_assertions(entry),
         )
 
@@ -1309,14 +1317,15 @@ class Orchestrator:
         trace_id: str,
         node_max: float | None,
         node_artifacts: dict[str, list[Artifact]],
-    ) -> tuple[bool, str | None, list[Artifact]]:
+    ) -> tuple[bool, str | None, list[Artifact], list[dict[str, Any]] | None]:
         """Dispatch a node (retries live in the dispatcher) and store its output.
 
         Every attempt's cost is recorded as it happens — including attempts the
         dispatcher discards for an invalid schema. A node budget vetoes retries
         through the dispatcher's ``before_retry`` hook.
 
-        Returns (succeeded, error_msg, output_artifacts).
+        Returns (succeeded, error_msg, output_artifacts, failed_calls), the last
+        being the tool calls of an attempt that failed inside the adapter (#223).
         """
         recorded: set[str] = set()
 
@@ -1338,8 +1347,10 @@ class Orchestrator:
                 before_retry=budget_gate if node_max is not None else None,
                 on_cost=record,
             )
+        except ChargedAdapterError as exc:
+            return False, str(exc), [], exc.tool_calls
         except Exception as exc:  # incl. RetryAbortedError (budget veto)
-            return False, str(exc), []
+            return False, str(exc), [], None
 
         # A dispatcher that doesn't report through on_cost (a replacement or
         # plugin) still gets its final cost recorded.
@@ -1348,9 +1359,9 @@ class Orchestrator:
 
         if node_max is not None and result.cost:
             if await self._budget_post_check(spec, run_id, node_id, node_max):
-                return False, f"Node '{node_id}': exceeded budget (stop policy)", []
+                return False, f"Node '{node_id}': exceeded budget (stop policy)", [], None
 
         for art in result.artifacts:
             await self.artifact_store.store(art)
         node_artifacts[node_id] = result.artifacts
-        return True, None, result.artifacts
+        return True, None, result.artifacts, None

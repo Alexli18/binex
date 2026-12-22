@@ -83,3 +83,16 @@ def reused_assertions(record: ExecutionRecord) -> list[AssertionResult] | None:
         a.model_copy(update={"reused_from": a.reused_from or record.run_id})
         for a in record.assertions
     ]
+
+
+def reused_tool_calls(
+    calls: list[dict[str, Any]] | None, run_id: str,
+) -> list[dict[str, Any]] | None:
+    """*calls* of run *run_id* for an execution that reuses its output (#223).
+
+    Each is a copy marked with the run that really made the call, also through a
+    chain of reuse. None stays None: no calls, or a run older than the record.
+    """
+    if calls is None:
+        return None
+    return [{**c, "reused_from": c.get("reused_from") or run_id} for c in calls]

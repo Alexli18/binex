@@ -28,7 +28,10 @@ def test_stored_execution_is_shown(eval_server: str, page: Page) -> None:
     page.add_init_script("localStorage.setItem('binex.tour.v1.done', '1')")
     page.goto(f"{eval_server}/eval")
 
-    expect(page.get_by_text("research-pipeline-eval")).to_be_visible()
+    # The name is also an option of the suite filter
+    name = page.get_by_text("research-pipeline-eval", exact=True)
+    expect(name.and_(page.locator("div"))).to_be_visible()
+    expect(page.get_by_label("Suite")).to_contain_text("research-pipeline-eval")
     for case_id in ("quantum-computing", "climate-science", "ai-safety"):
         expect(page.get_by_role("row").filter(has_text=case_id)).to_contain_text("NO BASELINE")
     expect(page.get_by_role("alert")).to_have_count(0)
