@@ -33,20 +33,23 @@ async def test_tasks_sharing_a_store_open_it_once(tmp_path, monkeypatch):
 
 
 def test_processes_can_open_a_new_database_together(tmp_path):
+    # Twenty databases: one alone hits the race only now and then.
     code = (
         "import asyncio, sys\n"
         "from binex.stores.backends.sqlite import SqliteExecutionStore\n"
         "async def main():\n"
-        "    store = SqliteExecutionStore(sys.argv[1])\n"
-        "    print('ready', flush=True); sys.stdin.readline()\n"
-        "    try: await store.list_runs()\n"
-        "    finally: await store.close()\n"
+        "    print('ready', flush=True)\n"
+        "    for line in sys.stdin:\n"
+        "        store = SqliteExecutionStore(line.strip())\n"
+        "        try: await store.list_runs()\n"
+        "        finally: await store.close()\n"
+        "        print('ok', flush=True)\n"
         "asyncio.run(main())\n"
     )
-    db = tmp_path / "binex.db"
+    paths = [tmp_path / f"{n}.db" for n in range(20)]
     procs = [
         subprocess.Popen(
-            [sys.executable, "-c", code, str(db)], text=True,
+            [sys.executable, "-c", code], text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         for _ in range(4)
@@ -54,9 +57,13 @@ def test_processes_can_open_a_new_database_together(tmp_path):
     try:
         for proc in procs:
             assert proc.stdout.readline() == "ready\n"
-        for proc in procs:
-            proc.stdin.write("\n")
-            proc.stdin.flush()
+        for path in paths:
+            for proc in procs:
+                proc.stdin.write(f"{path}\n")
+                proc.stdin.flush()
+            for proc in procs:
+                if proc.stdout.readline() != "ok\n":
+                    pytest.fail(proc.communicate(timeout=30)[1])
         for proc in procs:
             _, err = proc.communicate(timeout=30)
             assert proc.returncode == 0, err
@@ -65,8 +72,9 @@ def test_processes_can_open_a_new_database_together(tmp_path):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
-    with sqlite3.connect(db) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (len(MIGRATIONS),)
+    for path in paths:
+        with sqlite3.connect(path) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone() == (len(MIGRATIONS),)
 
 
 async def test_a_failed_migration_changes_nothing_and_closes(tmp_path, monkeypatch):

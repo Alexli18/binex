@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import sqlite3
+import time
 from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +21,8 @@ from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 
 logger = logging.getLogger(__name__)
+
+BUSY_TIMEOUT_MS = 5000
 
 # Additive schema migrations, applied in order and recorded in
 # ``PRAGMA user_version``. Append only — never reorder or remove an entry.
@@ -141,8 +144,8 @@ class SqliteExecutionStore:
         # instead of raising "database is locked" in rollback-journal mode.
         # busy_timeout waits out brief write locks; synchronous=NORMAL is the
         # safe, recommended pairing with WAL.
-        await self._db.execute("PRAGMA busy_timeout=5000")
-        await self._db.execute("PRAGMA journal_mode=WAL")
+        await self._db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+        await self._enable_wal()
         await self._db.execute("PRAGMA synchronous=NORMAL")
         await self._db.executescript("""
             CREATE TABLE IF NOT EXISTS runs (
@@ -283,6 +286,23 @@ class SqliteExecutionStore:
                 )
         except Exception as exc:
             logger.debug("CAO session orphan check failed: %s", exc)
+
+    async def _enable_wal(self) -> None:
+        """Switch to WAL, waiting while another connection does the same.
+
+        SQLite may answer SQLITE_BUSY to this switch at once, without honouring
+        ``busy_timeout``, when several connections open a new file together.
+        """
+        assert self._db is not None
+        deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+        while True:
+            try:
+                await self._db.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() > deadline:
+                    raise
+            await asyncio.sleep(0.02)
 
     async def _apply_migrations(self) -> None:
         """Bring an older database up to the current schema.
