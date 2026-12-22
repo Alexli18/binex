@@ -4,6 +4,8 @@
 
 ### Features
 
+- The Eval page filters executions by suite and compares two executions of one suite: which cases regressed, improved or are only in one of them, both pass rates with 95% intervals, and the exact McNemar p-value, as in `binex eval compare`. A comparison has its own link. New endpoint: `GET /api/v1/eval/compare?a=&b=`. (#179)
+- The Debug view of a run shows the tool calls an LLM node made: round, name, arguments, result and error. `GET /api/v1/runs/{id}/debug` returns them as `tool_calls`. (#179)
 - `defaults.deadline_ms: null` switches the deadline off. `binex run` and `binex validate` warn when a `defaults` block without `deadline_ms` brings the built-in 120 s with it. The limits themselves have not changed. (#217)
 
 ### Fixes

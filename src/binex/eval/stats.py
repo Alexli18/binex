@@ -21,6 +21,10 @@ Z_95 = 1.959963984540054
 ALPHA = 0.05
 
 
+class SuiteMismatchError(ValueError):
+    """The two executions belong to different suites."""
+
+
 def wilson_interval(passed: int, n: int, z: float = Z_95) -> tuple[float, float]:
     """Wilson score interval for ``passed`` successes out of ``n``."""
     if n < 1 or not 0 <= passed <= n:
@@ -64,7 +68,7 @@ def compare_results(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     ``pass_to_fail`` lists cases that passed in ``a`` and failed in ``b``.
     """
     if a.get("suite_name") != b.get("suite_name"):
-        raise ValueError(
+        raise SuiteMismatchError(
             f"cannot compare different suites: {a.get('suite_name')!r} vs "
             f"{b.get('suite_name')!r}"
         )
@@ -91,4 +95,12 @@ def compare_results(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-__all__ = ["ALPHA", "Z_95", "case_passed", "compare_results", "mcnemar_exact", "wilson_interval"]
+__all__ = [
+    "ALPHA",
+    "SuiteMismatchError",
+    "Z_95",
+    "case_passed",
+    "compare_results",
+    "mcnemar_exact",
+    "wilson_interval",
+]

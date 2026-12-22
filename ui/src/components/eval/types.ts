@@ -53,3 +53,44 @@ export interface EvalExecutionDetail {
   pass_rate_ci?: number[] | null;
   reliability?: { k: number; pass_at_k: number; pass_hat_k: number }[];
 }
+
+/** A row of the executions list. */
+export interface EvalExecution {
+  id: string;
+  suite_name: string;
+  executed_at: string;
+  /** false: the stored result is damaged, so there are no counts. */
+  readable: boolean;
+  total: number | null;
+  passed: number | null;
+  failed: number | null;
+  no_baseline: number | null;
+  total_cost: number | null;
+}
+
+export interface ComparedSide {
+  id: string;
+  executed_at: string;
+  passed: number;
+  total: number;
+  /** null: the execution has no cases. */
+  pass_rate_ci: number[] | null;
+}
+
+/** `binex eval compare A B --json`: A is the base, B is compared with it. */
+export interface EvalComparison {
+  suite_name: string;
+  a: ComparedSide;
+  b: ComparedSide;
+  /** Cases present in both executions; only these are tested. */
+  paired: number;
+  both_pass: number;
+  both_fail: number;
+  pass_to_fail: string[];
+  fail_to_pass: string[];
+  only_in_a: string[];
+  only_in_b: string[];
+  p_value: number;
+  alpha: number;
+  significant: boolean;
+}

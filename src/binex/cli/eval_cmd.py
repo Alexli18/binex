@@ -428,22 +428,17 @@ def eval_compare(result_a: str, result_b: str, suite: str | None, json_out: bool
     'latest' / 'previous' together with --suite. Cases are paired by id; a case
     passes unless its verdict is fail.
     """
-    from binex.eval.stats import compare_results
+    from binex.eval.executions import ALIASES
 
-    aliases = {"latest", "previous"}
     suite_name = None
-    if {result_a, result_b} & aliases:
+    if {result_a, result_b} & set(ALIASES):
         if suite is None:
             click.echo("Error: 'latest' / 'previous' need --suite <suite.yaml>", err=True)
             sys.exit(2)
         suite_name = _load_suite_or_exit(suite).name
     try:
-        a, b = asyncio.run(_load_pair(result_a, result_b, suite_name))
-        comparison = compare_results(a, b)
-    except LookupError as exc:
-        click.echo(f"Error: {exc}", err=True)
-        sys.exit(2)
-    except ValueError as exc:
+        comparison = asyncio.run(_compare_async(result_a, result_b, suite_name))
+    except (LookupError, ValueError) as exc:
         click.echo(f"Error: {exc}", err=True)
         sys.exit(2)
     if json_out:
@@ -452,38 +447,12 @@ def eval_compare(result_a: str, result_b: str, suite: str | None, json_out: bool
     _print_comparison(comparison)
 
 
-async def _load_pair(
-    ref_a: str, ref_b: str, suite_name: str | None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+async def _compare_async(ref_a: str, ref_b: str, suite_name: str | None) -> dict[str, Any]:
+    from binex.eval.executions import compare_executions
+
     exec_store, _ = _get_stores()
     try:
-        recent = (
-            await exec_store.list_eval_results(limit=2, suite_name=suite_name)
-            if suite_name else []
-        )
-
-        async def resolve(ref: str) -> dict[str, Any]:
-            if ref in ("latest", "previous"):
-                index = 0 if ref == "latest" else 1
-                if len(recent) <= index:
-                    raise LookupError(
-                        f"suite '{suite_name}' has no '{ref}' execution recorded"
-                    )
-                record = recent[index]
-            else:
-                found = await exec_store.get_eval_result(ref)
-                if found is None:
-                    raise LookupError(f"eval execution '{ref}' not found")
-                record = found
-            if record["payload"] is None:
-                raise LookupError(
-                    f"eval execution '{record['id']}' cannot be read: "
-                    "its stored result is damaged"
-                )
-            return {**record["payload"], "id": record["id"],
-                    "executed_at": record["executed_at"]}
-
-        return await resolve(ref_a), await resolve(ref_b)
+        return await compare_executions(exec_store, ref_a, ref_b, suite_name=suite_name)
     finally:
         await exec_store.close()
 

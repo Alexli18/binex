@@ -5,6 +5,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { DebugArtifactViewer } from './DebugArtifactViewer';
 import { DebugErrorPanel } from './DebugErrorPanel';
 import { AssertionResults } from './AssertionResults';
+import { ToolCalls } from './ToolCalls';
 import type { DebugNode, DebugArtifact } from '@/hooks/useAnalysis';
 import { getStatusColors } from '@/lib/design-tokens';
 
@@ -142,6 +143,8 @@ function NodeDetailContent({
       )}
 
       <AssertionResults node={node} />
+
+      <ToolCalls calls={node.tool_calls} />
 
       {/* Error */}
       {node.error && <DebugErrorPanel error={node.error} />}

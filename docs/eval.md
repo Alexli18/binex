@@ -99,6 +99,10 @@ parsed arguments (`null` if they were not valid JSON), the result (cut to 2,000
 characters, with `result_truncated: true` when cut) and an `error` when the
 call failed: unknown tool, invalid arguments, or an exception in the tool.
 
+To see the calls in the web UI, open the run, go to the **Debug** tab and select the
+node. A node without stored calls has no such section: it called no tool, failed before
+its final reply, reused an earlier output, or ran before Binex recorded calls.
+
 - `tool_called` passes when the tool was called at least `min_calls` times
   (default 1), and at most `max_calls` when that is set. `args` narrows the
   count to calls whose arguments contain those keys with those values;
@@ -286,6 +290,12 @@ cases. It does not mean there was no change. Cases present in only one
 execution are listed and left out of the test. Comparing executions of
 different suites exits with code 2.
 
+The same comparison is in the web UI: **Eval → Compare**. Choose a suite, then A (the
+base, normally the older execution) and B, or press **Last two**. The address of the page
+holds both ids, so it can be shared. Over HTTP, `GET /api/v1/eval/compare?a=<id>&b=<id>`
+returns the same JSON as `--json`; an unknown id gives 404, a damaged result or executions
+of different suites give 422.
+
 ### `binex eval calibrate <calibration.yaml>`
 
 ```
@@ -403,6 +413,7 @@ Navigate to **Analyze → Eval** in the `binex ui` dashboard to:
 - See per-case pass/fail grid
 - Click a case to expand it: every assert with its status and reason (for `llm_judge`, what the judge said), threshold violations, judge cost, a link to the run and to its diff with the baseline
 - With `--trials`, see each trial separately, and pass@k / pass^k for the suite
+- Filter executions by suite, and compare two of them on the **Compare** tab
 
 The header shows the same figures as the CLI: pass rate with its 95% interval (a
 case without a baseline has not failed), assert counts by status, and cost.

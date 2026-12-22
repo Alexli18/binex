@@ -26,6 +26,19 @@ export interface AssertionResult {
   reused_from: string | null;
 }
 
+/** One tool call an LLM node made (#155). */
+export interface ToolCall {
+  round: number;
+  name: string;
+  /** null: the model's arguments were not a valid JSON object. */
+  arguments: Record<string, unknown> | null;
+  result: string;
+  /** Set when the stored result was cut. */
+  result_truncated?: boolean;
+  /** Set when the call failed. */
+  error?: string;
+}
+
 export interface DebugNode {
   node_id: string;
   status: string;
@@ -41,6 +54,8 @@ export interface DebugNode {
   assertions_declared?: boolean;
   /** null while declared: the run did not record the results. */
   assertions?: AssertionResult[] | null;
+  /** null: no calls stored; the reason is not known. */
+  tool_calls?: ToolCall[] | null;
 }
 
 export interface DebugData {

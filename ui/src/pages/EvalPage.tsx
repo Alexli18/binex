@@ -1,46 +1,17 @@
 import { Fragment, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../lib/api';
 import { PageShell } from '@/components/layout/PageShell';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { CalibrationReports } from '@/components/eval/CalibrationReports';
 import { CaseDetails } from '@/components/eval/CaseDetails';
 import { LoadError } from '@/components/eval/LoadError';
+import { ExecutionComparison } from '@/components/eval/ExecutionComparison';
 import { ExecutionSummary } from '@/components/eval/ExecutionSummary';
+import { SuiteSelect } from '@/components/eval/SuiteSelect';
+import { useEvalDetail, useEvalExecutions } from '@/components/eval/hooks';
 import { issuesOf, percent, percentRange } from '@/components/eval/format';
-import type { CaseResult, EvalExecutionDetail } from '@/components/eval/types';
+import type { CaseResult, EvalExecution } from '@/components/eval/types';
 import { ChevronDown, ChevronRight, FlaskConical, CheckCircle2, XCircle, AlertTriangle, Loader2 } from 'lucide-react';
-
-interface EvalExecution {
-  id: string;
-  suite_name: string;
-  executed_at: string;
-  /** false: the stored result is damaged, so there are no counts. */
-  readable: boolean;
-  total: number | null;
-  passed: number | null;
-  failed: number | null;
-  no_baseline: number | null;
-  total_cost: number | null;
-}
-
-function useEvalExecutions() {
-  return useQuery({
-    queryKey: ['eval-executions'],
-    queryFn: () => api.get<{ executions: EvalExecution[] }>('/eval/executions'),
-    select: (d) => d.executions,
-    refetchInterval: 10000,
-  });
-}
-
-function useEvalDetail(id: string | null) {
-  return useQuery({
-    queryKey: ['eval-execution', id],
-    queryFn: () => api.get<EvalExecutionDetail>(`/eval/executions/${id}`),
-    enabled: !!id,
-  });
-}
 
 const AMBER = '#e8a020';
 const CARD = '#1a1a1d';
@@ -212,8 +183,8 @@ function ExecutionRow({ exec, selected, onSelect }: { exec: EvalExecution; selec
   );
 }
 
-function Executions() {
-  const { data: executions = [], isLoading, error, refetch, isFetching } = useEvalExecutions();
+function Executions({ suite }: { suite: string | null }) {
+  const { data: executions = [], isLoading, error, refetch, isFetching } = useEvalExecutions(suite);
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const displayId = activeId ?? executions[0]?.id ?? null;
@@ -251,7 +222,9 @@ function Executions() {
       {!isLoading && !error && executions.length === 0 && (
         <div style={{ textAlign: 'center', padding: 64, color: MUTED }}>
           <FlaskConical size={32} style={{ margin: '0 auto 12px', opacity: 0.4 }} />
-          <div style={{ fontSize: 14 }}>No eval executions yet.</div>
+          <div style={{ fontSize: 14 }}>
+            {suite ? `No executions of suite "${suite}".` : 'No eval executions yet.'}
+          </div>
           <div style={{ fontSize: 12, marginTop: 6 }}>
             Run <code style={{ color: AMBER }}>binex eval run your-suite.yaml</code> to get started.
           </div>
@@ -279,28 +252,33 @@ function Executions() {
   );
 }
 
-const TABS = [['executions', 'Executions'], ['calibration', 'Calibration']] as const;
+const TABS = [
+  ['executions', 'Executions', 'Regression test suite executions'],
+  ['compare', 'Compare', 'What changed between two executions of one suite'],
+  ['calibration', 'Calibration', 'How far an LLM judge agrees with people'],
+] as const;
 
 export function EvalPage() {
   const [params, setParams] = useSearchParams();
-  const active = params.get('tab') === 'calibration' ? 'calibration' : 'executions';
+  const [active, , description] = TABS.find(([key]) => key === params.get('tab')) ?? TABS[0];
+  const suite = params.get('suite');
+
+  /** Replaces the whole query; empty values are left out. */
+  const go = (next: Record<string, string | null>) => setParams(
+    Object.entries(next).filter((entry): entry is [string, string] => !!entry[1]),
+  );
 
   return (
     <PageShell>
       <div style={{ padding: '24px 32px', maxWidth: 1200, margin: '0 auto' }}>
-        <PageHeader
-          title="Eval"
-          description={active === 'calibration'
-            ? 'How far an LLM judge agrees with people'
-            : 'Regression test suite executions'}
-        />
+        <PageHeader title="Eval" description={description} />
         <div role="tablist" className="flex gap-6 my-4 border-b border-[#252528] text-sm">
           {TABS.map(([key, label]) => (
             <button
               key={key}
               role="tab"
               aria-selected={active === key}
-              onClick={() => setParams(key === 'executions' ? {} : { tab: key })}
+              onClick={() => go({ tab: key === 'executions' ? null : key, suite })}
               className={`pb-2 border-b-2 ${active === key
                 ? 'border-amber-500 text-[#f0f0f0]' : 'border-transparent text-[#80808a]'}`}
             >
@@ -308,7 +286,23 @@ export function EvalPage() {
             </button>
           ))}
         </div>
-        {active === 'calibration' ? <CalibrationReports /> : <Executions />}
+        {active === 'calibration' && <CalibrationReports />}
+        {active === 'compare' && (
+          <ExecutionComparison
+            suite={suite}
+            a={params.get('a')}
+            b={params.get('b')}
+            onChange={(next) => go({ tab: 'compare', ...next })}
+          />
+        )}
+        {active === 'executions' && (
+          <>
+            <div className="mb-4">
+              <SuiteSelect value={suite} emptyLabel="All suites" onChange={(next) => go({ suite: next })} />
+            </div>
+            <Executions key={suite ?? ''} suite={suite} />
+          </>
+        )}
       </div>
     </PageShell>
   );
