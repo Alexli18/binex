@@ -9,6 +9,9 @@
 - **Patterns built in the editor load.** Their model and steps were saved where the backend does not look, so the workflow failed validation. Editing such a node moves them to `agent` and `config.steps`. (#178)
 - **Unsaved YAML survives switching to Visual**, a 30-minute CAO timeout is no longer turned into 60, and changing the schedule or MCP servers in YAML mode no longer rebuilds the file. (#178)
 - **The Eval page shows stored executions.** Every execution written by `binex eval run` made the API answer 500, and the page showed that as "No eval executions yet". Failed requests are now shown as errors, and one damaged stored result no longer hides the others, on the page or in `eval history`. (#177)
+- **Cancel Run stops the run.** It used to change only the stored status: the workflow kept running and spending, and ended as `completed`. Now running nodes are cancelled, no new node starts, a pending question to the user is closed, and the run stays `cancelled` with the cost recorded so far. For a run of another process the UI says it cannot stop it, instead of reporting success. (#182)
+- **Every run started in the UI has a live page.** `POST /api/v1/runs` now starts the run in the background and returns `status: "running"` at once for every workflow, not only for those with `human://` nodes. **Scripts that read the final status from this response must poll `GET /api/v1/runs/{id}` instead.** An invalid workflow is still refused with 422. (#182)
+- **Interrupted runs are no longer stuck as `running`.** Ctrl-C in `binex run`, stopping the `binex ui` server, or a crash of the engine now leaves a final status. MCP servers and adapters are released in these cases too. (#182)
 
 ## v0.10.0
 

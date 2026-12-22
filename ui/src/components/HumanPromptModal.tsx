@@ -1,14 +1,18 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 import type { HumanPromptEvent } from '../lib/types';
+import { CancelRunButton } from './common/CancelRunButton';
 
 interface Props {
   prompt: HumanPromptEvent;
   runId: string;
   onDone: () => void;
+  /** Stop the whole run. The modal covers the page, so its own Cancel is here. */
+  onCancelRun?: () => void;
+  cancelling?: boolean;
 }
 
-export function HumanPromptModal({ prompt, runId, onDone }: Props) {
+export function HumanPromptModal({ prompt, runId, onDone, onCancelRun, cancelling }: Props) {
   const [text, setText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,6 +99,7 @@ export function HumanPromptModal({ prompt, runId, onDone }: Props) {
 
         {/* Actions */}
         <div className="px-6 py-4 border-t border-[#252528] flex justify-end gap-3">
+          {onCancelRun && <CancelRunButton onClick={onCancelRun} cancelling={cancelling} />}
           {prompt.prompt_type === 'approval' ? (
             <>
               <button

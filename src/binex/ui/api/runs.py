@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from fastapi import APIRouter
@@ -18,6 +19,14 @@ from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutio
 from binex.stores.backends.sqlite import SqliteExecutionStore
 from binex.ui.api.errors import APIError
 from binex.ui.api.events import event_bus
+from binex.ui.run_tasks import RUN_STOP_TIMEOUT_SECONDS, run_tasks
+
+if TYPE_CHECKING:
+    from binex.models.execution import RunSummary
+    from binex.models.workflow import WorkflowSpec
+    from binex.runtime.orchestrator import Orchestrator
+
+_ExecStore = InMemoryExecutionStore | SqliteExecutionStore
 
 logger = logging.getLogger(__name__)
 
@@ -62,48 +71,49 @@ def _normalize_spec_data(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-async def _execute_workflow(
-    workflow_path: Path,
-    variables: dict[str, str],
-    run_id: str | None = None,
-) -> dict[str, Any]:
-    """Load and execute a workflow through the real orchestrator."""
+def _resolve_workflow(path: str) -> Path:
+    """Absolute path of a workflow file, or a 404."""
+    workflow = Path(path)
+    if not workflow.is_absolute():
+        workflow = Path.cwd() / workflow
+    if not workflow.exists():
+        raise APIError(
+            404, "workflow_not_found", f"Workflow file '{path}' not found",
+        )
+    return workflow
+
+
+def _load_spec(workflow: Path, variables: dict[str, str] | None = None) -> WorkflowSpec:
+    """Parse a workflow file, normalized in memory -- the file is not changed."""
     import yaml as _yaml
 
-    from binex.cli.adapter_registry import register_workflow_adapters
-    from binex.plugins import PluginRegistry
-    from binex.runtime.orchestrator import Orchestrator
     from binex.workflow_spec.loader import load_workflow_from_string
-    from binex.workflow_spec.validator import validate_workflow
 
-    # Read, normalize in memory, and parse -- no file mutation.
-    raw_text = workflow_path.read_text()
-    raw_data = _yaml.safe_load(raw_text)
+    text = workflow.read_text()
+    raw_data = _yaml.safe_load(text)
     if isinstance(raw_data, dict) and "nodes" in raw_data:
         _normalize_spec_data(raw_data)
         # Re-serialize so load_workflow_from_string gets the normalized text
-        normalized_text = _yaml.dump(
-            raw_data, indent=2, default_flow_style=False, sort_keys=False,
-        )
-    else:
-        normalized_text = raw_text
-
+        text = _yaml.dump(raw_data, indent=2, default_flow_style=False, sort_keys=False)
     spec = load_workflow_from_string(
-        normalized_text, fmt="yaml", user_vars=variables or None,
-        base_dir=workflow_path.parent,
+        text, fmt="yaml", user_vars=variables or None, base_dir=workflow.parent,
     )
-    spec.source_path = str(workflow_path)
+    spec.source_path = str(workflow)
+    return spec
 
-    errors = validate_workflow(spec)
-    if errors:
-        return {"error": "; ".join(errors), "status_code": 422}
+
+def _make_orchestrator(
+    spec: WorkflowSpec, run_id: str,
+) -> tuple[Orchestrator, _ExecStore]:
+    """Orchestrator on its own stores, publishing its events to the live page."""
+    from binex.cli.adapter_registry import register_workflow_adapters
+    from binex.plugins import PluginRegistry
+    from binex.runtime.orchestrator import Orchestrator
 
     exec_store, artifact_store = _get_stores()
 
     async def _on_event(evt: dict[str, Any]) -> None:
-        rid = evt.get("run_id", run_id)
-        if rid:
-            await event_bus.publish(rid, evt)
+        await event_bus.publish(evt.get("run_id", run_id), evt)
 
     orch = Orchestrator(
         artifact_store=artifact_store,
@@ -112,151 +122,100 @@ async def _execute_workflow(
         event_callback=_on_event,
         interactive=False,
     )
-
     plugin_registry = PluginRegistry()
     plugin_registry.discover()
-
     register_workflow_adapters(
         orch.dispatcher, spec, plugin_registry=plugin_registry,
         web_mode=True,
         event_callback=orch._event_callback,
     )
-
-    try:
-        summary = await orch.run_workflow(spec, run_id=run_id)
-        return {"run_id": summary.run_id, "status": summary.status}
-    finally:
-        await exec_store.close()
+    return orch, exec_store
 
 
-async def _execute_workflow_background(
-    run_id: str, workflow_path: Path, variables: dict[str, str],
+async def _finish_if_running(store: _ExecStore, run_id: str, status: str) -> None:
+    """Close a run its engine left "running" (stopped too early, or crashed)."""
+    run = await store.get_run(run_id)
+    if run is not None and run.status == "running":
+        await store.update_run(
+            run.model_copy(update={"status": status, "completed_at": datetime.now(UTC)}),
+        )
+
+
+async def _execute_in_background(
+    orch: Orchestrator, store: _ExecStore, spec: WorkflowSpec, run_id: str,
 ) -> None:
-    """Execute workflow in background, publishing SSE events."""
+    """Run the workflow; whatever happens, end with a stored final status and
+    exactly one terminal event."""
+    event: dict[str, Any] = {"type": "run:completed"}
     try:
-        result = await _execute_workflow(workflow_path, variables, run_id=run_id)
-        status = result.get("status", "failed")
-        if "error" in result:
-            await event_bus.publish(run_id, {
-                "type": "run:completed",
-                "status": "failed",
-                "error": result["error"],
-                "timestamp": _now_iso(),
-            })
-        else:
-            await event_bus.publish(run_id, {
-                "type": "run:completed",
-                "status": status,
-                "timestamp": _now_iso(),
-            })
-    except Exception as exc:
-        logger.exception("Background workflow execution failed")
-        await event_bus.publish(run_id, {
-            "type": "run:completed",
-            "status": "failed",
-            "error": str(exc),
-            "timestamp": _now_iso(),
-        })
+        try:
+            summary = await orch.run_workflow(spec, run_id=run_id)
+            event["status"] = summary.status
+            if summary.status == "cancelled":  # `binex cancel` marked it meanwhile
+                event["type"] = "run:cancelled"
+        except asyncio.CancelledError:
+            event = {"type": "run:cancelled", "status": "cancelled"}
+            await _finish_if_running(store, run_id, "cancelled")
+            raise
+        except Exception as exc:
+            logger.exception("Background workflow execution failed")
+            event |= {"status": "failed", "error": str(exc)}
+            await _finish_if_running(store, run_id, "failed")
+    finally:
+        event.setdefault("status", "failed")
+        await event_bus.publish(run_id, {**event, "timestamp": _now_iso()})
+        await store.close()
 
 
 def _now_iso() -> str:
-    from datetime import UTC, datetime
     return datetime.now(UTC).isoformat()
 
 
 @router.post("", status_code=201)
 async def create_run(body: CreateRunRequest) -> JSONResponse:
-    """Create and execute a new workflow run.
+    """Start a workflow run in the background and return its id at once.
 
-    For workflows without human nodes, the run completes before the response.
-    For human-in-the-loop workflows, returns immediately with run_id and
-    status 'running', then executes in the background.
+    A workflow that cannot be loaded or validated is refused with 422 before a
+    run is created. Progress is available on ``/runs/{id}`` and
+    ``/runs/{id}/events``; ``/runs/{id}/cancel`` stops the run.
     """
-    workflow = Path(body.workflow_path)
-    if not workflow.is_absolute():
-        workflow = Path.cwd() / workflow
-    if not workflow.exists():
-        raise APIError(
-            404, "workflow_not_found",
-            f"Workflow file '{body.workflow_path}' not found",
-        )
+    from binex.git_info import capture_git_meta
+    from binex.models.execution import RunSummary
+    from binex.workflow_spec.validator import validate_workflow
 
-    # Check if workflow contains human:// nodes (needs async execution)
+    workflow = _resolve_workflow(body.workflow_path)
+    run_id = f"run_{uuid4().hex[:12]}"
     try:
-        text = workflow.read_text()
-    except OSError:
-        text = ""
-
-    has_human_nodes = "human://" in text
-
-    if has_human_nodes:
-        # Pre-create run record so the live page can find it immediately
-        run_id = f"run_{uuid4().hex[:12]}"
-        try:
-            import yaml as _yaml
-
-            from binex.models import RunSummary
-            from binex.workflow_spec.loader import load_workflow_from_string
-
-            raw_data = _yaml.safe_load(text)
-            if isinstance(raw_data, dict) and "nodes" in raw_data:
-                _normalize_spec_data(raw_data)
-                normalized = _yaml.dump(
-                    raw_data, indent=2, default_flow_style=False, sort_keys=False,
-                )
-            else:
-                normalized = text
-            spec = load_workflow_from_string(normalized, fmt="yaml", base_dir=workflow.parent)
-            total_nodes = len(spec.nodes)
-            wf_name = spec.name
-        except Exception:
-            total_nodes = text.count("agent:")
-            wf_name = workflow.stem
-
-        exec_store, _ = _get_stores()
-        try:
-            from binex.models import RunSummary
-
-            summary = RunSummary(
-                run_id=run_id,
-                workflow_name=wf_name,
-                workflow_path=str(workflow),
-                status="running",
-                total_nodes=total_nodes,
-            )
-            await exec_store.create_run(summary)
-        finally:
-            await exec_store.close()
-
-        asyncio.create_task(
-            _execute_workflow_background(run_id, workflow, body.variables),
-        )
-        return JSONResponse(
-            {"run_id": run_id, "status": "running"},
-            status_code=201,
-        )
-
-    # Non-human workflow: execute synchronously
-    try:
-        result = await _execute_workflow(workflow, body.variables)
+        spec = _load_spec(workflow, body.variables)
+        errors = validate_workflow(spec)
+        if errors:
+            raise APIError(422, "validation_error", "; ".join(errors))
+        orch, exec_store = _make_orchestrator(spec, run_id)
+    except APIError:
+        raise
     except Exception as exc:
-        logger.exception("Workflow execution failed")
+        logger.exception("Workflow could not be started")
         raise APIError(
-            422, "execution_failed",
-            f"Workflow execution failed: {exc}",
+            422, "execution_failed", f"Workflow execution failed: {exc}",
         ) from exc
 
-    if "error" in result:
-        raise APIError(
-            result.get("status_code", 422),
-            "validation_error",
-            result["error"],
-        )
-
-    return JSONResponse(
-        {"run_id": result["run_id"], "status": result["status"]},
-        status_code=201,
-    )
+    # Create the record first, so the live page finds the run immediately.
+    git_sha, git_dirty = await asyncio.to_thread(capture_git_meta, spec.source_path)
+    try:
+        await exec_store.create_run(RunSummary(
+            run_id=run_id,
+            workflow_name=spec.name,
+            workflow_path=spec.source_path,
+            status="running",
+            total_nodes=len(spec.nodes),
+            git_sha=git_sha,
+            git_dirty=git_dirty,
+        ))
+    except BaseException:
+        await exec_store.close()
+        raise
+    run_tasks.start(run_id, _execute_in_background(orch, exec_store, spec, run_id))
+    return JSONResponse({"run_id": run_id, "status": "running"}, status_code=201)
 
 
 class ReplayRequest(BaseModel):
@@ -270,38 +229,14 @@ class ReplayRequest(BaseModel):
 @router.post("/replay")
 async def replay_run(body: ReplayRequest) -> JSONResponse:
     """Replay a run from a specific step with optional agent swaps."""
-    import yaml as _yaml
-
     from binex.cli.adapter_registry import register_workflow_adapters
     from binex.plugins import PluginRegistry
     from binex.runtime.replay import ReplayEngine, WorkflowDriftError
-    from binex.workflow_spec.loader import load_workflow_from_string
 
-    workflow = Path(body.workflow_path)
-    if not workflow.is_absolute():
-        workflow = Path.cwd() / workflow
-    if not workflow.exists():
-        raise APIError(
-            404, "workflow_not_found",
-            f"Workflow '{body.workflow_path}' not found",
-        )
-
+    workflow = _resolve_workflow(body.workflow_path)
     exec_store, artifact_store = _get_stores()
     try:
-        raw_text = workflow.read_text()
-        raw_data = _yaml.safe_load(raw_text)
-        if isinstance(raw_data, dict) and "nodes" in raw_data:
-            _normalize_spec_data(raw_data)
-            normalized_text = _yaml.dump(
-                raw_data, indent=2, default_flow_style=False, sort_keys=False,
-            )
-        else:
-            normalized_text = raw_text
-
-        spec = load_workflow_from_string(
-            normalized_text, fmt="yaml", base_dir=workflow.parent,
-        )
-        spec.source_path = str(workflow)
+        spec = _load_spec(workflow)
 
         engine = ReplayEngine(
             execution_store=exec_store, artifact_store=artifact_store,
@@ -433,19 +368,40 @@ async def get_records(run_id: str) -> JSONResponse:
 
 @router.post("/{run_id}/cancel")
 async def cancel_run(run_id: str) -> JSONResponse:
-    """Cancel a running workflow run."""
-    exec_store, _ = _get_stores()
-    try:
-        run = await exec_store.get_run(run_id)
-        if run is None:
-            raise APIError(404, "run_not_found", f"Run '{run_id}' not found")
+    """Stop a run that this server is executing (#182).
+
+    Returns once the run has stopped. Refused with 409 for a run that has
+    finished or that runs in another process, and its status is left alone.
+    """
+    run = await _stored_run(run_id)
+    if not run_tasks.owns(run_id):
         if run.status != "running":
             raise APIError(
                 409, "run_not_running",
                 f"Run '{run_id}' is not running (status: {run.status})",
             )
-        run_updated = run.model_copy(update={"status": "cancelled"})
-        await exec_store.update_run(run_updated)
-        return JSONResponse({"run_id": run_id, "status": "cancelled"})
+        raise APIError(
+            409, "run_not_owned",
+            f"Run '{run_id}' was not started by this server, or the server has "
+            "restarted since, so it cannot be stopped from here. If its process "
+            f"is gone, 'binex cancel {run_id}' marks it as cancelled.",
+        )
+    if not await run_tasks.cancel(run_id, timeout=RUN_STOP_TIMEOUT_SECONDS):
+        raise APIError(
+            504, "cancel_timeout",
+            f"Run '{run_id}' is still stopping; no new nodes will start.",
+        )
+    # Read it back: the run may have finished just before the request.
+    run = await _stored_run(run_id)
+    return JSONResponse({"run_id": run_id, "status": run.status})
+
+
+async def _stored_run(run_id: str) -> RunSummary:
+    exec_store, _ = _get_stores()
+    try:
+        run = await exec_store.get_run(run_id)
     finally:
         await exec_store.close()
+    if run is None:
+        raise APIError(404, "run_not_found", f"Run '{run_id}' not found")
+    return run

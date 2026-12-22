@@ -64,22 +64,31 @@ export default function RunLive() {
     }
   }, [events]);
 
-  // Auto-redirect when run completes or is cancelled (but not if output modal is showing)
+  // How the run ended: from its last event, or from the stored status when the
+  // events are not ours to get (a CLI run, or a server restart).
+  const lastEvent = events[events.length - 1];
+  const terminalEvent =
+    lastEvent?.type === 'run:completed' || lastEvent?.type === 'run:cancelled' ? lastEvent : null;
+  const finalStatus = terminalEvent
+    ? (terminalEvent.type === 'run:cancelled' ? 'cancelled' : terminalEvent.status ?? 'completed')
+    : (run && run.status !== 'running' ? run.status : null);
+
   useEffect(() => {
-    const lastEvent = events[events.length - 1];
-    if (lastEvent && (lastEvent.type === 'run:completed' || lastEvent.type === 'run:cancelled')) {
-      if (lastEvent.status === 'failed') {
-        toast.error('Run failed');
-      } else if (lastEvent.type === 'run:cancelled') {
-        toast.warning('Run cancelled');
-      } else {
-        toast.success('Run completed');
-      }
-      if (outputResult) return; // Don't redirect while user is viewing output
-      const timer = setTimeout(() => navigate(`/runs/${runId}`), 1500);
-      return () => clearTimeout(timer);
-    }
-  }, [events, navigate, runId, outputResult]);
+    if (!finalStatus) return;
+    // Nobody is waiting for an answer any more.
+    clearPrompt();
+    clearCaoPrompt();
+    if (finalStatus === 'cancelled') toast.warning('Run cancelled');
+    else if (finalStatus === 'completed') toast.success('Run completed');
+    else toast.error(finalStatus === 'over_budget' ? 'Run stopped: over budget' : 'Run failed');
+  }, [finalStatus, clearPrompt, clearCaoPrompt]);
+
+  // Go to the results, but not while the user is reading the output modal
+  useEffect(() => {
+    if (!finalStatus || outputResult) return;
+    const timer = setTimeout(() => navigate(`/runs/${runId}`), 1500);
+    return () => clearTimeout(timer);
+  }, [finalStatus, navigate, runId, outputResult]);
 
   // Build node status map from events (with start timestamps and agent info)
   const nodeStatuses = useMemo(() => {
@@ -103,7 +112,10 @@ export default function RunLive() {
   }, [events]);
 
   const handleCancel = () => {
-    if (runId) cancelRun.mutate(runId);
+    if (!runId) return;
+    cancelRun.mutate(runId, {
+      onError: (err) => toast.error(`Could not cancel: ${(err as Error).message}`),
+    });
   };
 
   if (isLoading) {
@@ -142,10 +154,6 @@ export default function RunLive() {
     );
   }
 
-  const isTerminal = events.some(
-    (e) => e.type === 'run:completed' || e.type === 'run:cancelled',
-  );
-
   return (
     <div className="p-6">
       <div className="flex items-center justify-between mb-4">
@@ -163,7 +171,7 @@ export default function RunLive() {
         </div>
         <button
           onClick={handleCancel}
-          disabled={isTerminal || cancelRun.isPending}
+          disabled={finalStatus !== null || cancelRun.isPending}
           className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {cancelRun.isPending ? 'Cancelling...' : 'Cancel Run'}
@@ -226,6 +234,8 @@ export default function RunLive() {
           prompt={pendingPrompt}
           runId={runId}
           onDone={clearPrompt}
+          onCancelRun={handleCancel}
+          cancelling={cancelRun.isPending}
         />
       )}
 
@@ -234,6 +244,8 @@ export default function RunLive() {
         <CaoInputModal
           prompt={pendingCaoPrompt}
           onDone={clearCaoPrompt}
+          onCancelRun={handleCancel}
+          cancelling={cancelRun.isPending}
         />
       )}
 

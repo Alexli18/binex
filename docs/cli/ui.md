@@ -24,6 +24,22 @@ binex ui [OPTIONS]
 
 The server reads data from the same `.binex/` store used by the CLI.
 
+### Running and cancelling
+
+Starting a run opens its live page at once; the workflow runs in the background
+inside the server process.
+
+**Cancel Run** stops it: running nodes are interrupted, no new node starts, and
+a question waiting for your answer is closed. The run is stored as `cancelled`
+with the cost recorded so far, and `binex resume <run_id>` can continue it.
+
+- A synchronous Python tool that is already executing finishes on its own, but
+  its result is not used.
+- Only runs started by this server can be stopped here. For a run started in a
+  terminal, or before the server was restarted, the page says so and leaves its
+  status alone; `binex cancel <run_id>` marks such a run as cancelled.
+- Stopping the server cancels the runs it is executing.
+
 ### First-run guided tour
 
 The first time you open the dashboard with an empty store (no runs yet), a short

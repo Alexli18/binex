@@ -67,6 +67,11 @@ async def run_with_heartbeat(
             return await asyncio.wait_for(
                 asyncio.shield(task), timeout=heartbeat_timeout_s,
             )
+        except asyncio.CancelledError:
+            # The shield keeps the node alive through our timeouts, but a
+            # cancelled run must stop it too (#182).
+            task.cancel()
+            raise
         except TimeoutError:
             idle = loop.time() - reporter.last_beat
             if idle >= heartbeat_timeout_s:
