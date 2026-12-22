@@ -32,7 +32,7 @@ Complete schema reference for Binex workflow files.
 | `deadline_ms` | `int` | no | Hard total-duration timeout for this node |
 | `heartbeat_timeout_ms` | `int` | no | Silence timeout for long nodes that report progress (see below) |
 | `when` | `str` | no | Conditional execution expression (see below) |
-| `cost` | `NodeCostHint` | no | Optional cost estimate for planning (see below) |
+| `cost` | `NodeCostHint` | no | Optional cost estimate (see below) |
 | `budget` | `float` or `NodeBudget` | no | Per-node budget limit (shorthand: `budget: 0.50`, full: `budget: { max_cost: 0.50 }`) |
 | `tools` | `list[str]` | no | Tool URIs available to this node (see [Tools](#tools) below) |
 | `output_schema` | `dict` | no | JSON Schema for validating node output. Failed validation triggers auto-retry |
@@ -116,7 +116,7 @@ The `when` field is commonly used with `human://approve` nodes but works with an
 
 ## Budget — `BudgetConfig`
 
-Budget constraints limit the total cost of a workflow run. The orchestrator checks accumulated cost after each batch of nodes.
+Budget constraints limit the total cost of a workflow run. With `policy: stop`, nodes run at the same time only if their estimated costs fit into the remaining budget; the others wait for them.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -327,7 +327,7 @@ The provider is derived from the agent URI: `llm://openai/gpt-4o` → `openai`,
 
 ## Node Cost Hint — `NodeCostHint`
 
-Optional cost estimate for planning purposes. Does not affect execution — purely informational.
+Optional cost estimate. Under a budget with `policy: stop` it replaces Binex's own estimate, which decides which nodes may run at the same time; otherwise it does not affect execution.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
