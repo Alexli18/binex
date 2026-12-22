@@ -74,6 +74,10 @@ Commit:   a1b2c3d4e5f6 (dirty)
   Prompt: Plan the research
   Output: art_planner (result)
           {"plan": "step 1..."}
+  Assertions:
+    [passed] judge: The plan has at least three steps
+        lists four steps
+        (gpt-4o-mini, $0.000041)
 
 -- researcher [failed] 3500ms ------
   Agent:  llm://gpt-4
@@ -84,6 +88,9 @@ Commit:   a1b2c3d4e5f6 (dirty)
 -- summarizer [skipped] ------
   Blocked by: researcher
 ```
+
+A node with [assertions](../eval.md#seeing-the-results) shows the result of each
+one. Runs made by versions that did not store them say `not recorded`.
 
 ### JSON (`--json`)
 

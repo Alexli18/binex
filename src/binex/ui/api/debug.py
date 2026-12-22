@@ -13,6 +13,7 @@ from binex.cli import get_stores
 from binex.stores.backends.filesystem import FilesystemArtifactStore
 from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
 from binex.stores.backends.sqlite import SqliteExecutionStore
+from binex.trace.debug_report import declares_assertions, run_node_specs
 
 logger = logging.getLogger(__name__)
 
@@ -66,14 +67,10 @@ async def _load_workflow_node_specs(
     import yaml as _yaml
 
     try:
-        content: str | None = None
-        if run.workflow_hash:
-            snapshot = await exec_store.get_workflow_snapshot(run.workflow_hash)
-            content = (snapshot or {}).get("content")
-        if content is None:
-            wf_path = _resolve_workflow_path(run)
-            content = wf_path.read_text() if wf_path else ""
-        wf_data = _yaml.safe_load(content)
+        if stored := await run_node_specs(exec_store, run):
+            return stored
+        wf_path = _resolve_workflow_path(run)
+        wf_data = _yaml.safe_load(wf_path.read_text()) if wf_path else None
         if isinstance(wf_data, dict) and "nodes" in wf_data:
             nodes: dict[str, dict[str, Any]] = wf_data["nodes"]
             return nodes
@@ -140,6 +137,10 @@ def _build_node_data(
         "model": rec.model,
         "input_artifacts": input_arts,
         "artifacts": arts_by_node.get(rec.task_id, []),
+        # null although declared: this run did not record the results (#181)
+        "assertions_declared": declares_assertions(rec, workflow_specs),
+        "assertions": None if rec.assertions is None
+        else [a.model_dump(mode="json") for a in rec.assertions],
     }
 
 

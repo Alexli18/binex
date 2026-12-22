@@ -1,24 +1,7 @@
 import { Link } from 'react-router-dom';
+import { VerdictBadge } from '@/components/common/VerdictBadge';
 import { money } from './format';
-import type { AssertStatus, CaseResult, RunOutcome, TrialResult } from './types';
-
-// unknown and error are not rejections, so they do not look like one
-const STATUS_STYLE: Record<AssertStatus | TrialResult['outcome'], string> = {
-  passed: 'text-green-400 border-green-400/40',
-  pass: 'text-green-400 border-green-400/40',
-  failed: 'text-red-400 border-red-400/40',
-  fail: 'text-red-400 border-red-400/40',
-  unknown: 'text-amber-400 border-amber-400/40',
-  error: 'text-purple-400 border-purple-400/40',
-};
-
-function Status({ value }: { value: AssertStatus | TrialResult['outcome'] }) {
-  return (
-    <span className={`inline-block px-1.5 py-0.5 rounded border text-[11px] ${STATUS_STYLE[value] ?? ''}`}>
-      {value}
-    </span>
-  );
-}
+import type { CaseResult, RunOutcome } from './types';
 
 function RunBlock({ run, baselineRunId }: { run: RunOutcome; baselineRunId: string | null }) {
   const asserts = run.assert_results ?? [];
@@ -47,7 +30,7 @@ function RunBlock({ run, baselineRunId }: { run: RunOutcome; baselineRunId: stri
         <ul className="space-y-1.5">
           {asserts.map((a) => (
             <li key={a.assert_index} className="flex items-baseline gap-3 text-xs">
-              <span className="w-16 shrink-0"><Status value={a.status} /></span>
+              <span className="w-16 shrink-0"><VerdictBadge value={a.status} /></span>
               <span className="w-28 shrink-0 text-[#f0f0f0]">{a.type}</span>
               <span className="text-[#b0b0b8] whitespace-pre-wrap break-words min-w-0">{a.reason}</span>
             </li>
@@ -70,7 +53,7 @@ export function CaseDetails({ result }: { result: CaseResult }) {
       {trials.map((t) => (
         <section key={t.trial} aria-label={`Trial ${t.trial}`} className="border-l-2 border-[#333338] pl-3">
           <div className="flex items-center gap-2 mb-1.5 text-xs text-[#f0f0f0]">
-            Trial {t.trial} <Status value={t.outcome} />
+            Trial {t.trial} <VerdictBadge value={t.outcome} />
           </div>
           <RunBlock run={t} baselineRunId={result.baseline_run_id} />
         </section>

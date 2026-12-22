@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from binex.models.assertion import AssertionResult
 from binex.models.task import TaskStatus
 
 
@@ -31,6 +32,9 @@ class ExecutionRecord(BaseModel):
     trace_id: str
     error: str | None = None
     trace_events: list[dict[str, Any]] | None = None
+    # Assertion results (#181). None: the node has none, or the run is older than
+    # this field. Empty: declared, but the node failed before they were checked.
+    assertions: list[AssertionResult] | None = None
 
 
 class RunSummary(BaseModel):

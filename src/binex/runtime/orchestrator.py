@@ -9,7 +9,7 @@ import os
 import uuid
 from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
 import yaml
@@ -17,12 +17,18 @@ import yaml
 from binex.graph.dag import DAG
 from binex.graph.scheduler import Scheduler
 from binex.models.artifact import Artifact, Lineage
+from binex.models.assertion import Assertion, AssertionResult
 from binex.models.cache import CacheEntry
 from binex.models.cost import CostRecord
 from binex.models.execution import RunSummary
 from binex.models.task import RetryPolicy, TaskNode, TaskStatus
 from binex.models.workflow import NodeSpec, WorkflowSpec
-from binex.runtime._node_executor import collect_input_artifacts, now_ms, record_execution
+from binex.runtime._node_executor import (
+    collect_input_artifacts,
+    now_ms,
+    record_execution,
+    reused_assertions,
+)
 from binex.runtime.back_edge import evaluate_back_edge, evaluate_when
 from binex.runtime.budget import (
     check_batch_budget,
@@ -37,6 +43,9 @@ from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
 from binex.telemetry import get_tracer
 from binex.webhook import WebhookSender
+
+if TYPE_CHECKING:
+    from binex.eval.node_assertions import JudgeStatus
 
 logger = logging.getLogger(__name__)
 
@@ -914,8 +923,9 @@ class Orchestrator:
 
         # Post-execution assertions (issue #60): a declared contract that blocks
         # the node — and its dependents — when the output/metrics violate it.
+        assertions: list[AssertionResult] | None = [] if node_spec.assertions else None
         if succeeded and node_spec.assertions:
-            assert_error = await self._check_node_assertions(
+            assert_error, assertions = await self._check_node_assertions(
                 run_id, node_id, node_spec, output_artifacts, start_ms,
             )
             if assert_error is not None:
@@ -977,6 +987,7 @@ class Orchestrator:
             requested_model=requested_model,
             actual_model=actual_model,
             tool_calls=tool_calls,
+            assertions=assertions,
         )
 
     async def _check_node_assertions(
@@ -986,39 +997,70 @@ class Orchestrator:
         node_spec: NodeSpec,
         output_artifacts: list[Artifact],
         start_ms: int,
-    ) -> str | None:
+    ) -> tuple[str | None, list[AssertionResult]]:
         """Evaluate a node's declared assertions. Returns an error message if any
-        do not pass (so the caller can fail the node), or None when all pass.
+        do not pass (so the caller can fail the node), or None when all pass,
+        and the result of every assertion for the execution record.
         The message starts with ``assertion failed:`` when an assertion was
         violated, ``assertion error:`` when a judge could not answer, or
         ``assertion unknown:`` when a judge lacked the evidence to decide.
         """
-        from binex.eval.judge import make_judge
+        from binex.eval.judge import make_judge, resolve_judge_model
         from binex.eval.judge_ledger import judge_task_id
         from binex.eval.node_assertions import evaluate_assertions, summarize_failures
 
         content = output_artifacts[0].content if output_artifacts else ""
         latency_ms = now_ms() - start_ms
         node_cost = await self.execution_store.get_node_cost(run_id, node_id)
+        judge_id = judge_task_id(node_id)
         judge = (
-            make_judge(ledger=self._judge_ledger, task_id=judge_task_id(node_id))
+            make_judge(ledger=self._judge_ledger, task_id=judge_id)
             if any(a.judge for a in node_spec.assertions) else None
         )
+        judge_costs: dict[int, float | None] = {}
+
+        async def tracked_judge(a: Assertion, text: str) -> tuple[JudgeStatus, str]:
+            """The judge, noting what each call cost (a node may have several)."""
+            assert judge is not None
+            before = {c.id for c in await self.execution_store.list_costs(run_id)}
+            verdict = await judge(a, text)
+            spent = [
+                c for c in await self.execution_store.list_costs(run_id)
+                if c.task_id == judge_id and c.id not in before
+            ]
+            if spent and all(c.provenance != "unpriced" for c in spent):
+                judge_costs[id(a)] = sum(c.cost for c in spent)
+            return verdict
 
         outcomes = await evaluate_assertions(
             node_spec.assertions,
             content=content,
             cost=node_cost,
             latency_ms=latency_ms,
-            judge=judge,
+            judge=tracked_judge if judge is not None else None,
         )
+        results = [
+            AssertionResult(
+                name=o.assertion.name,
+                checks=o.assertion.describe_checks(),
+                status=o.status,
+                detail=o.judge_reason if o.passed else o.detail,
+                rubric=o.assertion.judge,
+                judge_model=(
+                    resolve_judge_model(o.assertion.judge_model) if o.assertion.judge else None
+                ),
+                judge_asked=o.judge_asked if o.assertion.judge else None,
+                judge_cost=judge_costs.get(id(o.assertion)),
+            )
+            for o in outcomes
+        ]
         if all(o.passed for o in outcomes):
-            return None
+            return None, results
         # Precedence: a rejection > an error (#145; the verdict is unreliable) >
         # "could not decide" (#154). Each outcome keeps its own tag in the text.
         statuses = {o.status for o in outcomes}
         kind = next(k for k in ("failed", "error", "unknown") if k in statuses)
-        return f"assertion {kind}: " + summarize_failures(outcomes)
+        return f"assertion {kind}: " + summarize_failures(outcomes), results
 
     # ------------------------------------------------------------------
     # Node cache
@@ -1096,7 +1138,16 @@ class Orchestrator:
             status=TaskStatus.COMPLETED,
             input_artifacts=input_artifacts, output_artifacts=artifacts,
             latency_ms=latency_ms, trace_id=trace_id, error=None,
+            assertions=await self._cached_assertions(entry),
         )
+
+    async def _cached_assertions(self, entry: CacheEntry) -> list[AssertionResult] | None:
+        """Assertion results of the execution that produced a cached output."""
+        source = [
+            r for r in await self.execution_store.list_records(entry.run_id)
+            if r.task_id == entry.node_id and r.status == TaskStatus.COMPLETED
+        ]
+        return reused_assertions(source[-1]) if source else None
 
     async def _fail_cache_offline(
         self,
@@ -1124,6 +1175,7 @@ class Orchestrator:
             status=TaskStatus.FAILED,
             input_artifacts=input_artifacts, output_artifacts=[],
             latency_ms=latency_ms, trace_id=trace_id, error=error_msg,
+            assertions=[] if node_spec.assertions else None,
         )
 
     def _build_task_node(

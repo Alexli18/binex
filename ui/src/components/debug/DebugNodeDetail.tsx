@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/skeleton';
 import { DebugArtifactViewer } from './DebugArtifactViewer';
 import { DebugErrorPanel } from './DebugErrorPanel';
+import { AssertionResults } from './AssertionResults';
 import type { DebugNode, DebugArtifact } from '@/hooks/useAnalysis';
 import { getStatusColors } from '@/lib/design-tokens';
 
@@ -139,6 +140,8 @@ function NodeDetailContent({
       {node.agent?.startsWith('cao://') && (
         <CaoDebugSection artifacts={node.artifacts} duration_s={node.duration_s} />
       )}
+
+      <AssertionResults node={node} />
 
       {/* Error */}
       {node.error && <DebugErrorPanel error={node.error} />}

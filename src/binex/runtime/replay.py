@@ -14,6 +14,7 @@ from binex.models.artifact import Artifact
 from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 from binex.models.workflow import NodeSpec, WorkflowSpec
+from binex.runtime._node_executor import reused_assertions
 from binex.runtime.dispatcher import Dispatcher
 from binex.runtime.user_vars import (
     check_no_missing_vars,
@@ -225,6 +226,7 @@ class ReplayEngine:
                 output_artifact_refs=orig_rec.output_artifact_refs,
                 latency_ms=0,
                 trace_id=trace_id,
+                assertions=reused_assertions(orig_rec),
             )
             await self.execution_store.record(cached_record)
 

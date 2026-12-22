@@ -5,7 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+import yaml
+
 from binex.models.artifact import Artifact
+from binex.models.assertion import AssertionResult
 from binex.models.task import TaskStatus
 
 
@@ -23,6 +26,9 @@ class NodeReport:
     input_artifacts: list[Artifact] = field(default_factory=list)
     output_artifacts: list[Artifact] = field(default_factory=list)
     blocked_by: list[str] = field(default_factory=list)
+    # None with assertions_declared: the run did not record the results (#181)
+    assertions: list[AssertionResult] | None = None
+    assertions_declared: bool = False
 
 
 @dataclass
@@ -42,9 +48,28 @@ class DebugReport:
     observed: bool = False
 
 
+async def run_node_specs(exec_store: Any, run: Any) -> dict[str, dict[str, Any]]:
+    """Node definitions the run was executed with, from its workflow snapshot."""
+    if not run.workflow_hash:
+        return {}
+    snapshot = await exec_store.get_workflow_snapshot(run.workflow_hash)
+    data = yaml.safe_load((snapshot or {}).get("content") or "")
+    nodes = data.get("nodes") if isinstance(data, dict) else None
+    return nodes if isinstance(nodes, dict) else {}
+
+
+def declares_assertions(rec: Any, specs: dict[str, dict[str, Any]]) -> bool:
+    """Did the node have assertions, whether or not their results were recorded?"""
+    if rec.assertions is not None:
+        return True
+    spec = specs.get(rec.task_id)
+    return isinstance(spec, dict) and bool(spec.get("assertions"))
+
+
 def _build_node_reports(
     records: list[Any],
     art_index: dict[str, Artifact],
+    specs: dict[str, dict[str, Any]],
 ) -> tuple[list[NodeReport], list[str]]:
     """Build NodeReport list from execution records.
 
@@ -68,6 +93,8 @@ def _build_node_reports(
             error=rec.error,
             input_artifacts=input_arts,
             output_artifacts=output_arts,
+            assertions=rec.assertions,
+            assertions_declared=declares_assertions(rec, specs),
         )
         nodes.append(node)
 
@@ -118,7 +145,9 @@ async def build_debug_report(
         delta = run.completed_at - run.started_at
         duration_ms = int(delta.total_seconds() * 1000)
 
-    nodes, failed_node_ids = _build_node_reports(records, art_index)
+    nodes, failed_node_ids = _build_node_reports(
+        records, art_index, await run_node_specs(exec_store, run),
+    )
     nodes.extend(_infer_skipped_nodes(len(records), run.total_nodes, failed_node_ids))
 
     return DebugReport(
@@ -187,6 +216,35 @@ def _filter_nodes(
     return nodes
 
 
+def assertion_lines(node: NodeReport) -> list[tuple[str, str]]:
+    """(status, text) lines about the node's assertions, for the CLI renderers."""
+    if not node.assertions_declared:
+        return []
+    if node.assertions is None:
+        return [("unknown", "Assertions: not recorded for this run")]
+    if not node.assertions:
+        return [("unknown", "Assertions: not checked, the node failed before")]
+    lines = [("", "Assertions:")]
+    for a in node.assertions:
+        what = "; ".join([*a.checks, *([f"judge: {a.rubric}"] if a.rubric else [])])
+        text = f"  [{a.status}] {f'{a.name}: ' if a.name else ''}{_truncate(what, 200)}"
+        if a.detail:
+            text += f"\n      {a.detail}"
+        notes = []
+        if a.rubric:
+            if a.judge_asked:
+                cost = "no cost recorded" if a.judge_cost is None else f"${a.judge_cost:.6f}"
+                notes.append(f"{a.judge_model}, {cost}")
+            else:
+                notes.append("judge not asked")
+        if a.reused_from:
+            notes.append(f"result of {a.reused_from}, not checked again")
+        if notes:
+            text += f"\n      ({'; '.join(notes)})"
+        lines.append((a.status, text))
+    return lines
+
+
 def _format_active_node_plain(node: NodeReport, lines: list[str]) -> None:
     """Append detail lines for a non-skipped node."""
     lines.append(f"  Agent:  {node.agent_id}")
@@ -199,6 +257,8 @@ def _format_active_node_plain(node: NodeReport, lines: list[str]) -> None:
         lines.append(f"  Output: {art.id} ({art.type})")
         if content_str:
             lines.append(f"          {content_str}")
+    for _, text in assertion_lines(node):
+        lines.extend(f"  {line}" for line in text.split("\n"))
     if node.error:
         lines.append(f"  ERROR:  {node.error}")
 
@@ -262,6 +322,9 @@ def format_debug_report_json(report: DebugReport) -> dict[str, Any]:
                 "model": n.model,
                 "error": n.error,
                 "blocked_by": n.blocked_by,
+                "assertions_declared": n.assertions_declared,
+                "assertions": None if n.assertions is None
+                else [a.model_dump(mode="json") for a in n.assertions],
                 "input_artifacts": [a.id for a in n.input_artifacts],
                 "output_artifacts": [
                     _artifact_json(a, report.run_id)
@@ -276,7 +339,10 @@ def format_debug_report_json(report: DebugReport) -> dict[str, Any]:
 __all__ = [
     "DebugReport",
     "NodeReport",
+    "assertion_lines",
     "build_debug_report",
+    "declares_assertions",
     "format_debug_report",
     "format_debug_report_json",
+    "run_node_specs",
 ]

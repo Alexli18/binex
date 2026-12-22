@@ -8,6 +8,8 @@ diagnostic tool.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, model_validator
 
 from binex.models.judge_options import JudgeOptions
@@ -74,5 +76,33 @@ class Assertion(BaseModel):
                 return f"{field}={val!r}" if field != "judge" else "judge"
         return "assertion"
 
+    def describe_checks(self) -> list[str]:
+        """Every declared check except the judge, e.g. ``contains 'Sources'``."""
+        return [
+            f"{field} {value!r}"
+            for field in (
+                "contains", "lacks", "matches", "equals", "min_length",
+                "max_length", "cost_max", "latency_max_ms",
+            )
+            if (value := getattr(self, field)) is not None
+        ]
 
-__all__ = ["Assertion"]
+
+class AssertionResult(BaseModel):
+    """How one assertion of a node turned out, as stored with its execution (#181)."""
+
+    name: str | None = None
+    checks: list[str] = Field(default_factory=list)  # the plain checks, described
+    status: Literal["passed", "failed", "unknown", "error"]
+    # Why it did not pass; for a judge that was asked, its reason for a pass too.
+    detail: str | None = None
+    rubric: str | None = None          # set when the assertion has a judge
+    judge_model: str | None = None
+    # False: a plain check of the same assertion had already failed.
+    judge_asked: bool | None = None
+    judge_cost: float | None = None    # None: not asked, or the model has no known price
+    # The run that this result comes from, when the node's output was reused.
+    reused_from: str | None = None
+
+
+__all__ = ["Assertion", "AssertionResult"]

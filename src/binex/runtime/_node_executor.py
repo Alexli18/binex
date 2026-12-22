@@ -8,6 +8,7 @@ from typing import Any
 
 from binex.graph.dag import DAG
 from binex.models.artifact import Artifact
+from binex.models.assertion import AssertionResult
 from binex.models.execution import ExecutionRecord
 from binex.models.task import TaskStatus
 from binex.stores.execution_store import ExecutionStore
@@ -48,6 +49,7 @@ async def record_execution(
     requested_model: str | None = None,
     actual_model: str | None = None,
     tool_calls: list[dict[str, Any]] | None = None,
+    assertions: list[AssertionResult] | None = None,
 ) -> None:
     """Create and store an ExecutionRecord."""
     record = ExecutionRecord(
@@ -65,5 +67,19 @@ async def record_execution(
         actual_model=actual_model,
         model=actual_model,
         tool_calls=tool_calls,
+        assertions=assertions,
     )
     await execution_store.record(record)
+
+
+def reused_assertions(record: ExecutionRecord) -> list[AssertionResult] | None:
+    """Results of *record* for an execution that reuses its output (#181).
+
+    Marked with the run that really checked them, also through a chain of reuse.
+    """
+    if record.assertions is None:
+        return None
+    return [
+        a.model_copy(update={"reused_from": a.reused_from or record.run_id})
+        for a in record.assertions
+    ]
