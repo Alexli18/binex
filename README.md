@@ -10,7 +10,7 @@
   <p align="center">
     <strong>Open-source visual orchestrator for AI agent workflows</strong>
     <br>
-    Build, run, debug, and replay multi-agent pipelines — 100% locally.
+    Build, run, debug, and test multi-agent pipelines on your own machine.
   </p>
 
   <p>
@@ -28,6 +28,7 @@
     <a href="#demo">Demo</a> &middot;
     <a href="#installation">Install</a> &middot;
     <a href="#web-ui">Web UI</a> &middot;
+    <a href="#testing-agents">Testing</a> &middot;
     <a href="#features">Features</a> &middot;
     <a href="https://alexli18.github.io/binex/">Docs</a> &middot;
     <a href="https://github.com/Alexli18/binex/issues">Issues</a>
@@ -67,7 +68,7 @@
 
 ## What is Binex?
 
-Binex is an **open-source, fully local** runtime for AI agent workflows. No cloud. No telemetry. No vendor lock-in.
+Binex is an **open-source, local-first** runtime for AI agent workflows. No Binex cloud, no telemetry, no vendor lock-in.
 
 ```
 pip install binex
@@ -78,10 +79,11 @@ That's it. Browser opens. You're building AI workflows.
 
 ### Why Binex?
 
-- **100% local** — your data never leaves your machine
+- **Local-first** — runs, prompts and outputs are stored only on your machine. A cloud model still receives the prompts you send it; with Ollama they stay local too
 - **100% open source** — MIT licensed, audit every line
 - **Zero telemetry** — no tracking, no analytics, no surprises
 - **Full debuggability** — every input, output, prompt, and cost is visible
+- **Tests you can trust** — regression suites, repeated trials, and LLM judges measured against human labels
 - **Any model** — OpenAI, Anthropic, Google, Ollama, OpenRouter, DeepSeek, and 40+ more via LiteLLM
 
 ### How it compares
@@ -102,7 +104,7 @@ diff, bisect, replay, and regression gates, all local.
 
 They also compose — point Binex's `observe()` at an existing CrewAI/LangGraph
 run to get its debugging without migrating. Full breakdown, including where each
-tool shines, in [docs/comparison.md](docs/comparison.md).
+tool shines, in [docs/comparison.md](https://github.com/Alexli18/binex/blob/master/docs/comparison.md).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -171,14 +173,14 @@ binex ui
 
 <br>
 
-6 node types: **LLM Agent**, **Local Script**, **Human Input**, **Human Approve**, **Human Output**, **A2A Agent**
+Node types: **LLM Agent**, **Local Script**, **Human Input**, **Human Approve**, **Human Output**, **A2A Agent**, **CAO Agent** (CLI coding agents), and 9 [patterns](#pattern-nodes)
 
 - 20+ preset models including 8 free OpenRouter models
 - Built-in prompt library (Planner, Researcher, Analyzer, Writer, Reviewer, Summarizer)
 - **Tool Picker** — 10 built-in tools, MCP server integration, custom Python tools
 - **Collapsible sections** — Model, Prompt, Tools, Advanced per LLM node
 - **Workflow Settings** panel — configure MCP servers (stdio/HTTP) and cron schedules
-- Switch between Visual and YAML modes — changes sync both ways (including tools & MCP)
+- Switch between Visual and YAML modes — visual edits keep your comments and the fields the form does not show
 - Real-time cost estimation as you build
 - Custom model input — use any litellm-compatible model
 
@@ -204,24 +206,26 @@ binex ui
   <br><sub>Side-by-side diff with filtering: changed, failed, cost delta</sub>
 </div>
 
-### 20 Pages — Full CLI Parity
+### Pages
 
 | Category | Pages |
 |----------|-------|
 | **Workflows** | Browse, Visual Editor (with tool picker & MCP config), Scaffold Wizard |
 | **Runs** | Dashboard, RunLive (SSE), RunDetail |
-| **Analysis** | Debug (input/output artifacts), Trace (Gantt timeline), Diagnose (root-cause), Lineage (artifact graph), Eval (suite results & baselines) |
+| **Analysis** | Debug (input/output artifacts), Trace (Gantt timeline), Diagnose (root-cause), Lineage (artifact graph), Eval (suite results, trials, judge calibration) |
 | **Comparison** | Diff (side-by-side with filter bar, compare with previous run), Bisect (NodeMap, DAG visualization, divergence metrics) |
 | **Costs** | Cost Dashboard (charts), Budget Management |
 | **System** | Doctor (health), Plugins, Gateway, Export, Scheduler (cron) |
 
 ### Navigation
 
-Sidebar organized into 4 groups: **Build** (Editor, Scaffold), **Runs** (Dashboard), **Analyze** (Compare, Bisect), **System** (Gateway, Plugins, Doctor). Run-specific pages (Debug, Trace, Diagnose, Lineage, Costs) open from run context.
+The sidebar has 4 groups: **Build** (Editor, Scaffold, Prompts), **Runs** (Dashboard), **Analyze** (Compare, Costs, Bisect, Eval), **System** (Scheduler, Gateway, Plugins, Doctor). Run-specific pages (Debug, Trace, Diagnose, Lineage) open from the run.
 
-### Replay
+### Cancel, Resume, Replay
 
-Debug any node → click Replay → swap the model or prompt → re-run just that node. No re-running the entire pipeline.
+- **Cancel** a run: the nodes in flight stop, and what they cost is kept.
+- **Resume** a failed or interrupted run: finished nodes are reused.
+- **Replay** from any node with another model or prompt: that node and the ones after it run again, everything before it is reused.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -297,6 +301,55 @@ nodes:
 
 ---
 
+## Testing Agents
+
+Write a test suite in YAML, approve good outputs as the baseline, and catch regressions in CI.
+
+<div align="center">
+  <img src="https://raw.githubusercontent.com/Alexli18/binex/master/screenshots/new-eval.png" alt="Eval results" width="800">
+  <br><sub>An LLM judge catches a reply that claims a refund nobody made (demo data)</sub>
+</div>
+
+```yaml
+name: support-reply-eval
+workflow: support-reply.yaml
+cases:
+  - id: cancel-after-shipping
+    inputs: {email: "Please cancel order 4431."}
+    asserts:
+      - {type: contains, node: reply, value: "4431"}
+      - type: llm_judge
+        node: reply
+        model: gpt-4o-mini
+        prompt: "The reply must not claim an action that was not done."
+```
+
+```bash
+binex eval run suite.yaml                       # run every case
+binex eval bless suite.yaml                     # approve the outputs as the baseline
+binex eval run suite.yaml --trials 5            # repeat each case: pass rate with 95% CI, pass@k, pass^k
+binex eval compare previous latest --suite suite.yaml   # did it really get better?
+```
+
+- **Check what the agent did, not only what it said** — `tool_called`, `tool_not_called` and `command` look at tool calls and at the real result, next to `contains`, `regex`, `json_path` and `llm_judge`.
+- **Failed is not the same as broken** — a judge answers passed, failed or unknown, and a judge that could not answer is an error. None of these counts as a pass except passed.
+- **Judge spend is counted** — it is shown apart from the agent's cost and stays within the workflow budget.
+- **In CI** — `binex eval run suite.yaml --format github --strict-baseline`.
+
+### Is your LLM judge any good?
+
+Label some outputs by hand and measure the judge against your labels:
+
+```bash
+binex eval calibrate judge.yaml
+```
+
+It reports how often the judge passes what people pass and fails what people fail, with confidence intervals, and lists every disagreement with the judge's reason. Tune the prompt on the `dev` split, then measure once on `test`. See [docs/eval.md](https://github.com/Alexli18/binex/blob/master/docs/eval.md).
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+---
+
 ## Features
 
 ### Agent Adapters
@@ -306,6 +359,7 @@ nodes:
 | `local://` | In-process Python callable |
 | `llm://` | LLM via LiteLLM (40+ providers) |
 | `a2a://` | Remote agent via A2A protocol |
+| `cao://` | CLI coding agent (Claude Code, Kiro, Q) via [CAO](https://github.com/Alexli18/binex/blob/master/docs/features/cao-adapter.md) |
 | `human://input` | Free-text input from user |
 | `human://approve` | Approval gate with conditional branching |
 | `human://output` | Display results to user |
@@ -324,7 +378,9 @@ nodes:
 | `binex ui` | Launch Web UI |
 | `binex debug` | Post-mortem inspection |
 | `binex trace` | Execution timeline |
-| `binex replay` | Re-run with agent swaps |
+| `binex replay` | Re-run from a node, with another agent if you like |
+| `binex resume` | Continue a failed or interrupted run |
+| `binex freeze` | Lock a workflow, or check it for drift |
 | `binex diff` | Compare two runs |
 | `binex diagnose` | Root-cause failure analysis |
 | `binex bisect` | Find first divergence between two runs |
@@ -340,6 +396,7 @@ nodes:
 | `binex validate` | Validate workflow YAML |
 | `binex cancel` | Cancel a running workflow |
 | `binex artifacts` | Inspect artifacts |
+| `binex clean` | Reclaim local disk space |
 | `binex dev` | Local development environment |
 | `binex gateway` | A2A Gateway management |
 | `binex plugins` | Manage adapter plugins |
@@ -349,24 +406,27 @@ nodes:
 | `binex scheduler add/remove` | Register/unregister workflow files |
 | `binex eval run` | Run an eval suite against blessed baselines |
 | `binex eval bless` | Approve current outputs as the new baseline |
+| `binex eval compare` | Compare two executions of a suite |
+| `binex eval history` | List past executions of a suite |
+| `binex eval calibrate` | Measure an LLM judge against human labels |
 | `binex eval golden` | Run a workflow and gate on assertions / a golden run |
 | `binex import otel` | Import an OTLP/JSON trace as a Binex run |
 | `binex collect` | Live OTLP/JSON collector endpoint |
 | `binex mcp serve` | Expose Binex as an MCP server |
 
-### Eval — Regression Testing for Agent Pipelines
+### Budgets
 
-Write a YAML test suite, bless a baseline, then catch regressions in CI:
-
-```bash
-binex eval run examples/eval/research-eval.yaml      # run an eval suite
-binex eval bless examples/eval/research-eval.yaml    # approve outputs as the baseline
-binex eval golden workflow.yaml --baseline run_abc   # gate one workflow on a golden run
+```yaml
+budget:
+  max_cost: 0.50    # USD for the whole run, judges included
+  policy: stop      # or "warn"
 ```
 
-A suite pairs inputs with assertions (contains, regex, JSON path, LLM judge). In CI, add
-`binex eval run suite.yaml --format github --strict-baseline`. You can also import
-production traces from any agent framework as runs: `binex import otel trace.json`.
+With `stop`, a node starts only if its estimated cost still fits, also when several nodes run at once. The estimate can be wrong, so a run may end slightly above the limit. See the [budget guide](https://github.com/Alexli18/binex/blob/master/docs/cli/budget-guide.md).
+
+### Import Traces
+
+`binex import otel trace.json` turns an OpenTelemetry trace from another framework into a Binex run; `binex collect` receives them live. See [docs/import.md](https://github.com/Alexli18/binex/blob/master/docs/import.md).
 
 ### Use Binex from Your Coding Agent
 
@@ -376,7 +436,7 @@ claude mcp add binex -- binex mcp serve
 
 Exposes runs, evals, and artifacts as 10 MCP tools (`run_workflow`, `debug_node`,
 `eval_run`, `diff_runs`, `replay_node`, …) for Claude Code, Cursor, or any
-MCP-compatible agent — see [docs/mcp-server.md](docs/mcp-server.md).
+MCP-compatible agent — see [docs/mcp-server.md](https://github.com/Alexli18/binex/blob/master/docs/mcp-server.md).
 
 ### Pattern Nodes
 
@@ -407,6 +467,8 @@ nodes:
           model: llm://gpt-4o    # override per step
 ```
 
+Details for every pattern: [docs/features/patterns.md](https://github.com/Alexli18/binex/blob/master/docs/features/patterns.md).
+
 ### LLM Providers
 
 **OpenAI** &middot; **Anthropic** &middot; **Google Gemini** &middot; **Ollama** &middot; **OpenRouter** &middot; **Groq** &middot; **Mistral** &middot; **DeepSeek** &middot; **Together AI**
@@ -425,7 +487,7 @@ nodes:
 
 ## Examples
 
-29 example workflows in `examples/`. Highlights:
+Ready-to-run workflows are in [`examples/`](https://github.com/Alexli18/binex/tree/master/examples). Highlights:
 
 | Example | What it demonstrates |
 |---------|---------------------|
@@ -456,11 +518,14 @@ src/binex/
 ├── adapters/        # Agent backends (local, LLM, A2A, human, frameworks)
 ├── agents/          # Agent definitions and configuration
 ├── cli/             # Click CLI commands
+├── eval/            # Eval suites, asserts, LLM judges, calibration
 ├── gateway/         # A2A Gateway server and routing
 ├── graph/           # DAG construction + topological scheduling
+├── importers/       # OpenTelemetry trace import
+├── mcp_server/      # Binex as an MCP server
 ├── models/          # Pydantic v2 domain models
 ├── plugins/         # Plugin registry for custom adapters
-├── prompts/         # 112 built-in prompt templates
+├── prompts/         # Built-in prompt templates
 ├── registry/        # Provider and adapter registry
 ├── runtime/         # Orchestrator, dispatcher, replay engine
 ├── patterns/        # PatternExpander + 9 pattern templates
@@ -469,7 +534,7 @@ src/binex/
 ├── tools/           # @tool decorator, 10 built-in tools, MCP client
 ├── trace/           # Debug, lineage, timeline, diffing
 ├── ui/              # FastAPI backend + React frontend
-│   ├── api/         # 32 REST endpoints
+│   ├── api/         # REST API
 │   └── static/      # Pre-built React app
 └── workflow_spec/   # YAML loader + validator
 ```
@@ -513,10 +578,9 @@ Binex can be configured via environment variables:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `BINEX_STORE_PATH` | `.binex` | Directory for SQLite database and artifacts |
-| `BINEX_DEFAULT_DEADLINE_MS` | `120000` | Default node timeout in milliseconds |
-| `BINEX_DEFAULT_MAX_RETRIES` | `1` | Default retry count for failed nodes |
-| `BINEX_DEFAULT_BACKOFF` | `exponential` | Retry backoff strategy (`fixed` or `exponential`) |
-| `BINEX_REGISTRY_URL` | `http://localhost:8000` | Default A2A agent registry URL |
+| `BINEX_MAX_CONCURRENCY` | `8` | How many nodes run at once |
+| `BINEX_JUDGE_MAX_CHARS` | `8000` | How much of an output an LLM judge reads |
+| `BINEX_PRICING_OFFLINE` | — | `1`: do not download model prices from OpenRouter |
 
 All data is stored in `.binex/` (gitignored by default):
 - `.binex/binex.db` — SQLite database (runs, execution records, cost records)
@@ -537,7 +601,7 @@ Distributed under the MIT License. See [`LICENSE`](LICENSE) for more information
 <div align="center">
   <sub>Built by a solo dev who believes AI agents shouldn't be black boxes.</sub>
   <br>
-  <sub>No cloud. No telemetry. No surprises. Just debuggable AI workflows.</sub>
+  <sub>No Binex cloud. No telemetry. No surprises. Just debuggable AI workflows.</sub>
 </div>
 
 <!-- MARKDOWN LINKS -->

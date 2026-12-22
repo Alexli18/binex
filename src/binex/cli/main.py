@@ -50,7 +50,7 @@ Examples:
   binex start                              Create a new project
 
 Learn more:
-  https://binex.dev/docs
+  https://alexli18.github.io/binex/
 """
 
 
