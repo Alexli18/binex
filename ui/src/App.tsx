@@ -2,7 +2,6 @@ import { useState, useCallback, useMemo } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import { Toaster } from '@/components/ui/sonner';
 import Sidebar from './components/Sidebar';
-import { HelpPanel } from './components/common/HelpPanel';
 import { CommandPalette } from './components/common/CommandPalette';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useFirstRunTour } from './hooks/useFirstRunTour';
@@ -45,7 +44,6 @@ export default function App() {
       <Toaster position="top-right" richColors />
       <CommandPalette open={cmdPaletteOpen} onOpenChange={setCmdPaletteOpen} />
       <Sidebar />
-      <HelpPanel />
       <main className="flex-1 overflow-auto">
         <Routes>
           <Route path="/" element={<Dashboard />} />

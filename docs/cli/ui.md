@@ -69,7 +69,7 @@ The first time you open the dashboard with an empty store (no runs yet), a short
 Scaffold generator, running a workflow, and inspecting the results. It appears
 only once; skipping or finishing it is remembered in your browser's
 `localStorage`, so it won't reappear. You can re-launch it anytime with **"Take
-the guided tour"** at the bottom of the help panel (the **?** button).
+the guided tour"** at the bottom of the help panel (the **?** button at the bottom of the sidebar).
 
 ## Options
 
