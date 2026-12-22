@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import sqlite3
+import time
 from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +21,8 @@ from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 
 logger = logging.getLogger(__name__)
+
+BUSY_TIMEOUT_MS = 5000
 
 # Additive schema migrations, applied in order and recorded in
 # ``PRAGMA user_version``. Append only — never reorder or remove an entry.
@@ -100,22 +103,38 @@ class SqliteExecutionStore:
         self._db_path = db_path
         self._db: aiosqlite.Connection | None = None
         self._initialized = False
+        # Tasks sharing this store (eval --parallel) must not open it twice (#213).
+        self._init_lock = asyncio.Lock()
         # In-memory running totals: invalidated on close/reinit
         self._node_costs: dict[str, dict[str, float]] = {}
         self._judge_costs: dict[str, float] = {}  # run_id -> judge spend (#147)
 
     async def _ensure_initialized(self) -> aiosqlite.Connection:
         if not self._initialized:
-            await self.initialize()
+            async with self._init_lock:
+                if not self._initialized:  # another task may have done it
+                    await self._open()
         assert self._db is not None
         return self._db
 
     async def initialize(self) -> None:
+        async with self._init_lock:
+            await self._open()
+
+    async def _open(self) -> None:
+        """Connect and bring the schema up to date. Call with the lock held."""
+        try:
+            await self._connect()
+        except BaseException:
+            # An open connection keeps its worker thread, and the process, alive.
+            await self.close()
+            raise
+
+    async def _connect(self) -> None:
         if self._db is not None:
             # Idempotent re-init: close the old connection or its aiosqlite
             # worker thread leaks and blocks interpreter shutdown.
-            await self._db.close()
-            self._db = None
+            await self.close()
         os.makedirs(os.path.dirname(self._db_path) or ".", exist_ok=True)
         # Before anything below changes the file (journal mode, new tables,
         # ALTERs): an older database is copied aside, or we stop here.
@@ -125,8 +144,8 @@ class SqliteExecutionStore:
         # instead of raising "database is locked" in rollback-journal mode.
         # busy_timeout waits out brief write locks; synchronous=NORMAL is the
         # safe, recommended pairing with WAL.
-        await self._db.execute("PRAGMA journal_mode=WAL")
-        await self._db.execute("PRAGMA busy_timeout=5000")
+        await self._db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+        await self._enable_wal()
         await self._db.execute("PRAGMA synchronous=NORMAL")
         await self._db.executescript("""
             CREATE TABLE IF NOT EXISTS runs (
@@ -268,6 +287,23 @@ class SqliteExecutionStore:
         except Exception as exc:
             logger.debug("CAO session orphan check failed: %s", exc)
 
+    async def _enable_wal(self) -> None:
+        """Switch to WAL, waiting while another connection does the same.
+
+        SQLite may answer SQLITE_BUSY to this switch at once, without honouring
+        ``busy_timeout``, when several connections open a new file together.
+        """
+        assert self._db is not None
+        deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+        while True:
+            try:
+                await self._db.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() > deadline:
+                    raise
+            await asyncio.sleep(0.02)
+
     async def _apply_migrations(self) -> None:
         """Bring an older database up to the current schema.
 
@@ -278,20 +314,34 @@ class SqliteExecutionStore:
         leaving a half-migrated schema behind.
         """
         assert self._db is not None
+        if await self._schema_version() >= len(MIGRATIONS):
+            return
+        # Take the write lock first and read the version again under it:
+        # another process may be migrating the same file. All or nothing.
+        await self._db.execute("BEGIN IMMEDIATE")
+        try:
+            for index in range(await self._schema_version(), len(MIGRATIONS)):
+                table, column, decl = MIGRATIONS[index]
+                cursor = await self._db.execute(f"PRAGMA table_info({table})")
+                existing = {r[1] for r in await cursor.fetchall()}
+                if not existing:
+                    raise RuntimeError(
+                        f"migration {index + 1}: table {table!r} does not exist"
+                    )
+                if column not in existing:
+                    await self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+                # PRAGMA can't take bound parameters; index is a trusted int.
+                await self._db.execute(f"PRAGMA user_version = {index + 1}")
+            await self._db.commit()
+        except BaseException:
+            await self._db.rollback()
+            raise
+
+    async def _schema_version(self) -> int:
+        assert self._db is not None
         cursor = await self._db.execute("PRAGMA user_version")
         row = await cursor.fetchone()
-        version = row[0] if row else 0
-        for index in range(version, len(MIGRATIONS)):
-            table, column, decl = MIGRATIONS[index]
-            cursor = await self._db.execute(f"PRAGMA table_info({table})")
-            existing = {r[1] for r in await cursor.fetchall()}
-            if not existing:
-                raise RuntimeError(f"migration {index + 1}: table {table!r} does not exist")
-            if column not in existing:
-                await self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-            # PRAGMA can't take bound parameters; index is a trusted int.
-            await self._db.execute(f"PRAGMA user_version = {index + 1}")
-            await self._db.commit()
+        return row[0] if row else 0
 
     async def close(self) -> None:
         if self._db:
