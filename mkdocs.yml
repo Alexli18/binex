@@ -66,6 +66,7 @@ nav:
     - validate: cli/validate.md
     - scaffold: cli/scaffold.md
     - cost: cli/cost.md
+    - Budget & cost guide: cli/budget-guide.md
     - clean: cli/clean.md
     - list: cli/list.md
     - start: cli/start.md
@@ -89,6 +90,7 @@ nav:
     - Binary Artifacts: features/binary-artifacts.md
     - Workspace: features/workspace.md
     - Dynamic Fan-out (foreach): features/foreach.md
+    - Pattern Nodes: features/patterns.md
     - Eval & Assertions: eval.md
     - MCP Server: mcp-server.md
     - Import from OTel: import.md
