@@ -1,6 +1,6 @@
 """Binex — debuggable runtime for A2A agents."""
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 
 
 def __getattr__(name: str) -> object:

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## v0.11.0
+
+*2026-12-22 — The web UI can cancel, resume and replay runs, shows judge verdicts, and no longer drops fields when you edit visually. Patterns repeat as documented, and concurrent nodes stay within the budget. Read the upgrade notes: some workflows cost more, run longer or need a small change.*
+
+### Upgrade notes
+
+**API**
+- `POST /api/v1/runs` and `POST /api/v1/runs/replay` answer at once with `status: "running"`. Scripts that read the final status from the response must poll `GET /api/v1/runs/{id}`. (#182, #183)
+
+**Workflows that may stop loading**
+- A pattern node with `foreach`, `back_edge`, `workspace` or another unsupported field, or with an unknown step or step key in `config.steps`. They were ignored; the error names them. (#199)
+- A negative `max_retries`. (#191)
+
+**Workflows that may cost more or give other results**
+- `reflexion` and `plan_execute` really repeat now, up to `max_iterations` times (default 3). (#204)
+- Assertions on a pattern node are checked: a run can fail on them, and their judges are paid for. (#197)
+- Several pattern steps get more input, e.g. `refine` now sees the draft. (#207)
+- Nodes with the same model use their own `temperature`, `max_tokens`, `api_base` and `api_key`. **If you set `api_base` on one node only, for example for a local server, set it on every node with that model; the others now call the provider's default address.** (#206)
+
+**Workflows that may take longer**
+- With a budget and `policy: stop`, parallel nodes wait for each other when their estimates do not fit into the budget together. (#150)
+
+**Data**
+- The database is upgraded on first use, after an automatic backup next to it. `binex eval calibrate` now stores the judged outputs in it; `--no-save` turns this off. (#180, #181)
+- Replaying a pattern run made by an older version can require `--allow-drift`. (#207)
+
 ### Features
 
 - **Case details on the Eval page.** A case expands to show each assert with its status and reason (including the judge's), every trial with a link to its run, and the judge cost. The execution header shows the pass rate with its 95% interval, assert counts by status, and pass@k / pass^k for repeated trials. The pass rate now matches the CLI: a case without a baseline is not a failure. (#179)

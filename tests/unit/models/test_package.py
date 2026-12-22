@@ -52,3 +52,12 @@ def test_version_matches_pyproject():
         f"binex.__version__ is {binex.__version__} but pyproject.toml says "
         f"{packaged} — bump both."
     )
+
+
+@pytest.mark.skipif(not _PYPROJECT.is_file(), reason="not running from a source checkout")
+@pytest.mark.parametrize("path", ["ui/src/components/Sidebar.tsx", "website/index.html"])
+def test_version_shown_to_users_matches_pyproject(path: str):
+    packaged = tomllib.loads(_PYPROJECT.read_text())["project"]["version"]
+    text = (_PYPROJECT.parent / path).read_text()
+    shown = set(re.findall(r"v(\d+\.\d+\.\d+)(?= · MIT|</)|installed binex-(\d+\.\d+\.\d+)", text))
+    assert {a or b for a, b in shown} == {packaged}
