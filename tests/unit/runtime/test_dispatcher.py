@@ -138,3 +138,34 @@ async def test_streaming_is_offered_to_any_adapter_that_declares_support():
     await d.dispatch(task, [], "trace", stream=True, stream_callback=chunks.append)
     assert adapter.kwargs.get("stream") is True
     assert adapter.kwargs.get("stream_callback") == chunks.append
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("max_retries", "attempts"), [(0, 1), (1, 1), (2, 2)])
+async def test_max_retries_is_the_number_of_attempts_and_at_least_one(
+    max_retries: int, attempts: int, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
+    async def handler(task, inputs):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("real error")
+
+    monkeypatch.setattr("binex.runtime.dispatcher._backoff_delay", lambda *_: 0)
+    dispatcher = Dispatcher()
+    dispatcher.register_adapter("local://echo", LocalPythonAdapter(handler=handler))
+    task = _make_task(retry_policy=RetryPolicy(max_retries=max_retries))
+    with pytest.raises(RuntimeError, match="real error"):
+        await dispatcher.dispatch(task, [], "trace-1")
+    assert calls == attempts
+
+
+def test_negative_max_retries_is_refused_when_the_workflow_loads() -> None:
+    from binex.workflow_spec.loader import load_workflow_from_string
+
+    with pytest.raises(ValueError, match="max_retries"):
+        load_workflow_from_string(
+            "name: w\nnodes:\n  a:\n    agent: local://echo\n    outputs: [o]\n"
+            "    retry_policy: {max_retries: -1}\n",
+        )

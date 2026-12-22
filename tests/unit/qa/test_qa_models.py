@@ -115,11 +115,6 @@ class TestRetryPolicyBoundaryValues:
         assert policy.max_retries == 0
         assert policy.backoff == "exponential"
 
-    def test_max_retries_negative_one_accepted(self) -> None:
-        """Negative retries accepted — no gt constraint on the field."""
-        policy = RetryPolicy(max_retries=-1)
-        assert policy.max_retries == -1
-
     def test_max_retries_one_default(self) -> None:
         """Default value is 1."""
         policy = RetryPolicy()
@@ -131,12 +126,6 @@ class TestRetryPolicyBoundaryValues:
         assert policy.max_retries == 0
         assert policy.backoff == "fixed"
 
-    def test_max_retries_negative_one_with_exponential_backoff(self) -> None:
-        """Negative retries combined with exponential backoff is valid."""
-        policy = RetryPolicy(max_retries=-1, backoff="exponential")
-        assert policy.max_retries == -1
-        assert policy.backoff == "exponential"
-
     def test_max_retries_zero_embedded_in_node(self) -> None:
         """Zero retries embedded in a NodeSpec is valid."""
         node = NodeSpec(
@@ -145,15 +134,6 @@ class TestRetryPolicyBoundaryValues:
             retry_policy=RetryPolicy(max_retries=0),
         )
         assert node.retry_policy.max_retries == 0
-
-    def test_max_retries_negative_embedded_in_node(self) -> None:
-        """Negative retries embedded in a NodeSpec is valid."""
-        node = NodeSpec(
-            agent="llm://gpt-4",
-            outputs=["r"],
-            retry_policy=RetryPolicy(max_retries=-1),
-        )
-        assert node.retry_policy.max_retries == -1
 
 
 # ===================================================================

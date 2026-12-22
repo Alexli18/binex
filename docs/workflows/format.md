@@ -111,7 +111,7 @@ The `when` field is commonly used with `human://approve` nodes but works with an
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `max_retries` | `int` | `1` | Maximum retry attempts |
+| `max_retries` | `int` | `1` | Total number of attempts, despite the name: `1` (and `0`) means no retries, `3` means up to two retries. Must not be negative. |
 | `backoff` | `"fixed"` or `"exponential"` | `"exponential"` | Backoff strategy between retries |
 
 ## Budget — `BudgetConfig`

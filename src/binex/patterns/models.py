@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 VALID_PATTERNS = frozenset({
     "critic", "debate", "best_of_n", "reflexion", "scatter",
@@ -12,7 +12,7 @@ VALID_PATTERNS = frozenset({
 class StepConfig(BaseModel):
     prompt: str | None = None
     model: str | None = None
-    max_retries: int | None = None
+    max_retries: int | None = Field(default=None, ge=0)
 
 class PatternSpec(BaseModel):
     id: str

@@ -46,9 +46,9 @@ class TestRetryPolicyBoundary:
         assert policy.max_retries == 0
 
     def test_max_retries_negative(self):
-        """Pydantic accepts negative int (no gt constraint); edge case documented."""
-        policy = RetryPolicy(max_retries=-1)
-        assert policy.max_retries == -1
+        """A negative number of attempts is refused (#191)."""
+        with pytest.raises(ValidationError, match="max_retries"):
+            RetryPolicy(max_retries=-1)
 
     def test_max_retries_large_value(self):
         """Large value should be accepted without overflow."""

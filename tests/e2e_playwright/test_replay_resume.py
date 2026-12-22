@@ -86,3 +86,30 @@ def test_resume_then_replay(server: str, page: Page, tmp_path: Path) -> None:
     replayed = _answer_and_wait(page)
     expect(page.get_by_text("Replayed from")).to_contain_text(f"{resumed} at question")
     assert _get(f"{server}/api/v1/runs/{replayed}")["forked_at_step"] == "question"
+
+
+VARS_FLOW = """\
+name: vars
+nodes:
+  only:
+    agent: local://echo
+    inputs: {topic: "${user.topic}"}
+    outputs: [out]
+"""
+
+
+def test_rerun_offers_the_variables_of_the_run(page: Page, tmp_path: Path) -> None:
+    (tmp_path / "vars.yaml").write_text(VARS_FLOW)
+    page.add_init_script("localStorage.setItem('binex.tour.v1.done', '1')")
+    with private_server(tmp_path, [["run", "vars.yaml", "--var", "topic=black cats"]]) as url:
+        first = _get(f"{url}/api/v1/runs")["runs"][0]["run_id"]
+        page.goto(f"{url}/runs/{first}")
+        page.get_by_role("button", name="Re-run").click()
+        expect(page.get_by_label("topic")).to_have_value("black cats")
+        page.get_by_label("topic").fill("dogs")
+        page.get_by_role("button", name="Run", exact=True).click()
+        page.wait_for_url(re.compile(rf"/runs/(?!{first})[^/]+$"))
+        rerun = _run_id(page)
+        assert _get(f"{url}/api/v1/runs/{rerun}/variables") == {
+            "variables": [{"name": "topic", "value": "dogs"}],
+        }

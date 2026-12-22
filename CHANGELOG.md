@@ -22,6 +22,8 @@
 - **Replay and resume keep the run's variables.** Re-executed nodes used to get the literal `${user.topic}` instead of the value given with `--var`. The values are now read back from the stored workflow; if one cannot be determined, the command stops and asks for it instead of sending the placeholder to the model. Resume also no longer re-runs finished nodes only because their prompt contains a variable. (#183)
 - **`POST /api/v1/runs/replay` answers at once**, with `status: "running"`, like `POST /runs`. **Scripts that read the final status from this response must poll `GET /api/v1/runs/{id}` instead.** Replays have a live page, can be cancelled, and can ask the user questions in the browser. (#183)
 - **Debug shows the prompt the run was given**, with variables and prompt files filled in, not the current text of the workflow file. (#183)
+- **Re-run keeps the run's variables.** It used to start the workflow without them. If the workflow uses variables, Re-run now shows the values of that run, to change or confirm; values that cannot be determined must be filled in. (#190)
+- **`max_retries: 0` means one attempt.** The node used to fail without being called, with `exceptions must derive from BaseException`. A negative number is refused when the workflow is loaded. (#191)
 
 ## v0.10.0
 
