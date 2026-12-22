@@ -12,6 +12,7 @@ import {
   type ToStringOptions,
 } from 'yaml';
 import type { Edge, Node } from 'reactflow';
+import { assertionToYaml, type AssertionItem } from './assertion-form';
 
 type Dict = Record<string, unknown>;
 
@@ -30,6 +31,7 @@ interface NodeSpecYaml extends Dict {
   inputs?: Dict;
   outputs?: string[];
   tools?: unknown[];
+  assertions?: Dict[];
   budget?: number | { max_cost?: number };
   cao?: Dict;
   /** Written by older editor versions; the backend reads `agent` and `config.steps`. */
@@ -112,6 +114,7 @@ function nodeData(id: string, spec: NodeSpecYaml): Dict {
     budget: typeof spec.budget === 'object' ? spec.budget?.max_cost : spec.budget,
     // Inline tool definitions have no form; they stay in the text untouched.
     tools: (spec.tools ?? []).filter((t) => typeof t === 'string'),
+    assertions: (spec.assertions ?? []).map((assertion, from): AssertionItem => ({ from, spec: assertion })),
     fromYaml: true,
   };
 }
@@ -184,6 +187,10 @@ class Patcher {
     const created = this.doc.createNode(inherited ?? []) as YAMLSeq;
     created.flow = true;
     return this.put(parent, key, created) as YAMLSeq;
+  }
+
+  create(value: Dict): unknown {
+    return this.doc.createNode(value);
   }
 
   set(map: YAMLMap, key: string, value: unknown): void {
@@ -296,6 +303,10 @@ function editNode(p: Patcher, map: YAMLMap, spec: NodeSpecYaml, before: Dict, af
     else p.set(map, 'budget', after.budget);
   }
 
+  if (!same(before.assertions, after.assertions)) {
+    editAssertions(p, map, spec, (after.assertions ?? []) as AssertionItem[]);
+  }
+
   const toolsWas = (before.tools ?? []) as string[];
   const toolsNow = (after.tools ?? []) as string[];
   if (!same(toolsWas, toolsNow)) {
@@ -307,6 +318,45 @@ function editNode(p: Patcher, map: YAMLMap, spec: NodeSpecYaml, before: Dict, af
     });
     for (const uri of toolsNow) if (!toolsWas.includes(uri)) seq.add(uri);
     if (seq.items.length === 0) map.delete('tools');
+  }
+}
+
+function editAssertions(p: Patcher, map: YAMLMap, spec: NodeSpecYaml, items: AssertionItem[]): void {
+  const written = spec.assertions ?? [];
+  const next = items
+    .map(({ from, spec: item }) => ({
+      from,
+      value: from !== undefined && same(item, written[from]) ? item : assertionToYaml(item),
+    }))
+    .filter((item): item is { from: number | undefined; value: Dict } => item.value !== null);
+  if (same(next.map((item) => item.value), written)) return;
+
+  p.changed = true;
+  const seq = p.seq(map, 'assertions', spec.assertions);
+  if (!written.length) seq.flow = false;
+  const old = [...seq.items];
+  seq.items = next.map(({ from, value }) => {
+    if (from === undefined) return p.create(value);
+    const was = written[from];
+    if (same(value, was)) return old[from];
+    const item = old[from];
+    // An alias or a merged item is shared: give this node its own copy.
+    if (!isMap(item) || !Object.keys(was).every((key) => item.has(key))) return p.create(value);
+    patchMap(p, item, was, value);
+    return item;
+  });
+  if (seq.items.length === 0) map.delete('assertions');
+}
+
+/** Change only the keys that differ; `judge_options` is patched the same way. */
+function patchMap(p: Patcher, map: YAMLMap, was: Dict, now: Dict): void {
+  for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) {
+    if (same(was[key], now[key])) continue;
+    if (key === 'judge_options' && was[key] && now[key]) {
+      patchMap(p, p.map(map, key, was[key]), was[key] as Dict, now[key] as Dict);
+    } else {
+      p.set(map, key, now[key]);
+    }
   }
 }
 
@@ -394,6 +444,9 @@ function newNodeSpec(data: Dict, deps: Array<{ name: string; output: string }>):
   }
   if (!isUnset(data.budget)) spec.budget = data.budget;
   if ((data.tools as string[] | undefined)?.length) spec.tools = data.tools;
+  const assertions = ((data.assertions ?? []) as AssertionItem[])
+    .map((item) => assertionToYaml(item.spec)).filter((item) => item !== null);
+  if (assertions.length) spec.assertions = assertions;
   spec.outputs = ['output'];
   return spec;
 }

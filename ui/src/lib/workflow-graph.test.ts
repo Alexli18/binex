@@ -254,3 +254,58 @@ describe('workflow settings', () => {
     expect(out.mcp_servers).toBeUndefined();
   });
 });
+
+describe('assertions (#181)', () => {
+  type Item = { from?: number; spec: Record<string, unknown> };
+  const items = (node: Node) => node.data.assertions as Item[];
+  const patch = (node: Node, index: number, change: Record<string, unknown>) => {
+    node.data.assertions = items(node).map((item, i) =>
+      (i === index ? { ...item, spec: { ...item.spec, ...change } } : item));
+  };
+
+  it('changes only the edited line; comments and YAML-only options stay', () => {
+    const out = edit(ALL_FIELDS, (_g, node) => patch(node('list'), 0, { judge: 'Is it short?' }));
+    expect(out).toBe(ALL_FIELDS.replace('Is every topic relevant?', 'Is it short?'));
+    const options = edit(ALL_FIELDS, (_g, node) =>
+      patch(node('list'), 0, { judge_options: { verdict: undefined, rpm: 10, max_tokens: 900 } }));
+    expect(load(options).nodes.list.assertions[0].judge_options).toEqual({ rpm: 10, max_tokens: 900 });
+    expect(options).toContain('# free tier');
+  });
+
+  it('removes one and keeps the other', () => {
+    const out = edit(ALL_FIELDS, (_g, node) => { node('list').data.assertions = [items(node('list'))[1]]; });
+    expect(load(out).nodes.list.assertions).toEqual(load(ALL_FIELDS).nodes.list.assertions.slice(1));
+    const none = edit(ALL_FIELDS, (_g, node) => { node('list').data.assertions = []; });
+    expect(load(none).nodes.list).not.toHaveProperty('assertions');
+  });
+
+  it('adds to an existing and to a new node, one per line', () => {
+    const added = { spec: { judge: 'Is it polite?', judge_model: '' } };
+    const out = edit(ALL_FIELDS, (graph, node) => {
+      node('work').data.assertions = [added];
+      drop(graph, 'extra', { agent: 'llm://m', nodeType: 'llm', assertions: [added, { spec: { contains: '' } }] });
+    });
+    expect(load(out).nodes.work.assertions).toEqual([{ judge: 'Is it polite?' }]);
+    expect(load(out).nodes.extra.assertions).toEqual([{ judge: 'Is it polite?' }]);
+    expect(out).toMatch(/assertions:\n\s+- judge: Is it polite\?\n/);
+  });
+
+  it('never writes an assertion the backend would refuse', () => {
+    const draft = edit(ALL_FIELDS, (_g, node) => {
+      node('list').data.assertions = [...items(node('list')), { spec: { judge: '', judge_model: 'm' } }];
+    });
+    expect(draft).toBe(ALL_FIELDS);
+    // Without a rubric the judge settings are an error, also next to another check
+    const text = 'name: a\nnodes:\n  x:\n    agent: llm://m\n    outputs: [o]\n    assertions:\n'
+      + '      - { contains: hi, judge: r, judge_model: m, judge_max_chars: 5 }\n';
+    const out = edit(text, (_g, node) => patch(node('x'), 0, { judge: '' }));
+    expect(load(out).nodes.x.assertions).toEqual([{ contains: 'hi' }]);
+  });
+
+  it('does not change another node through a shared anchor', () => {
+    const text = 'name: a\nnodes:\n  x:\n    agent: llm://m\n    outputs: [o]\n    assertions: &checks\n'
+      + '      - contains: hi\n  y:\n    agent: llm://m\n    outputs: [o]\n    assertions: *checks\n';
+    const out = load(edit(text, (_g, node) => patch(node('y'), 0, { contains: 'bye' })));
+    expect([out.nodes.x.assertions, out.nodes.y.assertions]).toEqual([[{ contains: 'hi' }], [{ contains: 'bye' }]]);
+  });
+});

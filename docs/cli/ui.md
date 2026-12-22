@@ -118,7 +118,7 @@ If the pre-built frontend assets are missing, rebuild them:
 
 ## Visual editor and your YAML
 
-The visual editor changes only what you change. Fields it has no form for, such as `assertions`, `when` or
+The visual editor changes only what you change. Fields it has no form for, such as `when`, `cache` or
 `retry_policy`, and your comments stay as you wrote them. Without edits, switching between **YAML** and **Visual**
 leaves the text untouched.
 
@@ -128,5 +128,11 @@ leaves the text untouched.
 | Connect two nodes | Adds `depends_on` and an input; existing inputs stay |
 | Delete a node or a connection | Removes the dependency and the inputs that came from it. A `when` that refers to it stays, so validation reports it instead of the condition silently disappearing |
 | Set **Budget Limit** | Writes the node's `budget` |
+| Edit **Assertions** | Writes the node's `assertions` |
+
+**Assertions** in the node form sets up a judge (rubric, model, where the verdict is, limits) and the checks
+`contains`, `lacks`, `matches`, `min_length` and `max_length`. Other fields, such as `cost_max` or `rpm`, are
+set in the YAML; the form names them and keeps them. An assertion without a rubric or a value is not written
+to the file. See [Node assertions](../eval.md#node-assertions). Assertions of a pattern node are not checked.
 
 If two nodes get the same name, the status bar says so and the YAML is not updated until you fix it.
