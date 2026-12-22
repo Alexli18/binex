@@ -333,7 +333,7 @@ class TestCFG004_DotenvMissing:
         # Just ensure no exception is raised and defaults are sane
         s = Settings()
         assert s.store_path  # non-empty
-        assert s.default_deadline_ms > 0
+        assert s.max_concurrency > 0
 
     def test_main_does_not_crash_without_dotenv_file(self, tmp_path) -> None:
         """main() should not raise even when .env doesn't exist."""

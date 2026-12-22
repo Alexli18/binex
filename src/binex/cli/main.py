@@ -40,6 +40,7 @@ from binex.cli.trace import trace_cmd
 from binex.cli.ui_cmd import ui_cmd
 from binex.cli.validate import validate_cmd
 from binex.cli.workflow_cmd import workflow_group
+from binex.settings import ineffective_variables
 from binex.telemetry import init_telemetry
 
 _EPILOG = """\b
@@ -105,4 +106,6 @@ cli.add_command(mcp_group, "mcp")
 def main() -> None:
     load_dotenv()
     init_telemetry()
+    for warning in ineffective_variables():
+        click.echo(f"Warning: {warning}", err=True)
     cli()

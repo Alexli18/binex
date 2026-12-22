@@ -1276,6 +1276,14 @@ class Orchestrator:
         if self._workspace is not None and node_spec.workspace is not None:
             config["_workspace_root"] = str(self._workspace.root)
 
+        deadline_ms, deadline_source = node_spec.deadline_ms, "the node's deadline_ms"
+        if not deadline_ms and spec.defaults:
+            deadline_ms = spec.defaults.deadline_ms
+            deadline_source = (
+                "defaults.deadline_ms" if "deadline_ms" in spec.defaults.model_fields_set
+                else "the built-in limit of a 'defaults' block without deadline_ms"
+            )
+
         task = TaskNode(
             id=f"{run_id}_{node_id}",
             run_id=run_id,
@@ -1285,9 +1293,8 @@ class Orchestrator:
             tools=node_spec.tools,
             inputs=node_spec.inputs,
             retry_policy=retry_policy,
-            deadline_ms=node_spec.deadline_ms or (
-                spec.defaults.deadline_ms if spec.defaults else None
-            ),
+            deadline_ms=deadline_ms,
+            deadline_source=deadline_source,
             config=config,
         )
         return task

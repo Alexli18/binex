@@ -15,7 +15,7 @@ from binex.cli.run_progress import can_use_live, install_live_wrapper, install_v
 from binex.models.artifact import Artifact
 from binex.runtime.orchestrator import Orchestrator
 from binex.workflow_spec.loader import load_workflow
-from binex.workflow_spec.validator import validate_workflow
+from binex.workflow_spec.validator import check_implicit_deadline, validate_workflow
 
 VERBOSE_CONTENT_MAX_LEN = 2000
 
@@ -82,6 +82,8 @@ def run_cmd(
             err=True,
         )
         sys.exit(2)
+    for warning in check_implicit_deadline(spec):
+        click.echo(f"Warning: {warning}", err=True)
 
     summary, node_errors, artifacts = asyncio.run(
         _run(

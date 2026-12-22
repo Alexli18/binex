@@ -11,7 +11,7 @@ from binex.adapters.base import AgentAdapter, ChargedAdapterError
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord, ExecutionResult
 from binex.models.task import TaskNode
-from binex.runtime.progress import ProgressReporter, run_with_heartbeat
+from binex.runtime.progress import HeartbeatTimeoutError, ProgressReporter, run_with_heartbeat
 from binex.telemetry import get_tracer
 
 
@@ -223,18 +223,39 @@ class Dispatcher:
             stream, stream_callback, reporter,
         )
 
+        # A TimeoutError of the adapter's own (a slow HTTP call, say) is not our
+        # deadline and must keep its text.
+        adapter_errors: list[TimeoutError] = []
+
+        async def call() -> ExecutionResult | list[Artifact]:
+            try:
+                return await coro
+            except TimeoutError as exc:
+                adapter_errors.append(exc)
+                raise
+
         heartbeat_ms = task.config.get("heartbeat_timeout_ms")
-        if heartbeat_ms:
-            # A node that reports progress is alive; the timeout is on silence.
-            result = await run_with_heartbeat(
-                asyncio.ensure_future(coro), reporter,
-                heartbeat_timeout_s=heartbeat_ms / 1000.0,
-                deadline_s=task.deadline_ms / 1000.0 if task.deadline_ms else None,
-            )
-        elif task.deadline_ms:
-            result = await asyncio.wait_for(coro, timeout=task.deadline_ms / 1000.0)
-        else:
-            result = await coro
+        try:
+            if heartbeat_ms:
+                # A node that reports progress is alive; the timeout is on silence.
+                result = await run_with_heartbeat(
+                    asyncio.ensure_future(call()), reporter,
+                    heartbeat_timeout_s=heartbeat_ms / 1000.0,
+                    deadline_s=task.deadline_ms / 1000.0 if task.deadline_ms else None,
+                )
+            elif task.deadline_ms:
+                result = await asyncio.wait_for(call(), timeout=task.deadline_ms / 1000.0)
+            else:
+                result = await coro
+        except HeartbeatTimeoutError:
+            raise
+        except TimeoutError as exc:
+            if exc in adapter_errors or not task.deadline_ms:
+                raise
+            source = f" ({task.deadline_source})" if task.deadline_source else ""
+            raise TimeoutError(
+                f"deadline exceeded: timed out after {task.deadline_ms / 1000:g} s{source}"
+            ) from exc
 
         if not isinstance(result, ExecutionResult):
             result = ExecutionResult(artifacts=result)

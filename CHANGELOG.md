@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Features
+
+- `defaults.deadline_ms: null` switches the deadline off. `binex run` and `binex validate` warn when a `defaults` block without `deadline_ms` brings the built-in 120 s with it. The limits themselves have not changed. (#217)
+
+### Fixes
+
+- A node stopped by its deadline says so: how long the limit was and where it was set. The error text was empty, and `binex diagnose` could not recognize a timeout. (#217)
+- `BINEX_DEFAULT_DEADLINE_MS`, `BINEX_DEFAULT_MAX_RETRIES`, `BINEX_DEFAULT_BACKOFF` and `BINEX_REGISTRY_URL` are removed. They never had an effect; if one is set, Binex now says so on stderr. The matching attributes of `binex.settings.Settings` are gone too. (#217)
+
 ## v0.11.1
 
 *2026-12-22 — Fixes `binex eval run --parallel`, which could fail cases that never ran, or hang. If you use `--parallel`, in CI above all, please upgrade. The database schema does not change.*

@@ -58,6 +58,7 @@ class TaskNode(BaseModel):
     attempt: int = 1
     retry_policy: RetryPolicy | None = None
     deadline_ms: int | None = None
+    deadline_source: str | None = None  # where the limit was set, for the error text
     tools: list[Any] = Field(default_factory=list)
     config: dict[str, Any] = Field(default_factory=dict)
 

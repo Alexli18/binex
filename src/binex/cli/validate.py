@@ -84,9 +84,9 @@ def validate_cmd(workflow_file: str, json_out: bool) -> None:
         _output_errors(errors, json_out, show_tip=True)
 
     # Phase 2b: advisory warnings (non-blocking) — e.g. fallback chains (#66)
-    from binex.workflow_spec.validator import check_fallback_chains
+    from binex.workflow_spec.validator import check_fallback_chains, check_implicit_deadline
 
-    warnings = check_fallback_chains(spec)
+    warnings = check_implicit_deadline(spec) + check_fallback_chains(spec)
     if warnings and not json_out:
         for w in warnings:
             click.echo(f"Warning: {w}", err=True)
