@@ -10,6 +10,7 @@ from typing import Any
 import click
 
 from binex.cli import get_stores
+from binex.cli.run_id import RUN_ID
 from binex.trace.lineage import build_lineage_tree, format_lineage_tree
 
 
@@ -29,7 +30,7 @@ def artifacts_cmd() -> None:
 
 
 @artifacts_cmd.command("list")
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
 def artifacts_list_cmd(run_id: str, json_out: bool) -> None:
     """List all artifacts for a run."""

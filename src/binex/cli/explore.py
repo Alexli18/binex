@@ -31,6 +31,7 @@ from binex.cli.explore_ui import (
 
 # Re-export utilities so existing imports from binex.cli.explore still work
 from binex.cli.explore_utils import _preview, _short_id, _time_ago  # noqa: F401
+from binex.cli.run_id import RUN_ID
 
 
 def _get_stores() -> Any:
@@ -49,7 +50,7 @@ Dashboard keys:
   r  replay       i  diagnose     f  diff
   b  bisect       ?  help         q  back  Q  quit
 """)
-@click.argument("run_id", required=False, default=None)
+@click.argument("run_id", type=RUN_ID, required=False, default=None)
 def explore_cmd(run_id: str | None) -> None:
     """Interactive dashboard for runs, traces, and artifacts."""
     try:

@@ -24,6 +24,7 @@ from binex.cli.bisect_format import (
     _render_footer_rich,
     _render_verdict_rich,
 )
+from binex.cli.run_id import RUN_ID
 from binex.runtime.replay import ImportedRunError, ensure_replayable
 
 
@@ -48,8 +49,8 @@ class BisectGroup(click.Group):
 
 
 @click.command("runs")
-@click.argument("good_run_id")
-@click.argument("bad_run_id")
+@click.argument("good_run_id", type=RUN_ID)
+@click.argument("bad_run_id", type=RUN_ID)
 @click.option(
     "--threshold", type=float, default=0.9, show_default=True,
     help="Content similarity threshold (0.0-1.0). Nodes below this are marked as diverged.",

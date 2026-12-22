@@ -10,6 +10,7 @@ from typing import Any
 import click
 
 from binex.cli import get_stores, has_rich
+from binex.cli.run_id import RUN_ID
 from binex.trace.parser import parse_trace_events
 from binex.trace.tracer import generate_timeline, generate_timeline_json
 
@@ -59,7 +60,7 @@ def trace_cmd() -> None:
 
 
 @trace_cmd.command("timeline")
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
 @click.option("--rich/--no-rich", "rich_out", default=None, help="Rich output (auto-detected)")
 def trace_timeline_cmd(run_id: str, json_out: bool, rich_out: bool | None) -> None:
@@ -86,7 +87,7 @@ async def _timeline(run_id: str, json_out: bool, rich_out: bool = False) -> None
 
 
 @trace_cmd.command("node")
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.argument("step")
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
 @click.option("--rich/--no-rich", "rich_out", default=None, help="Rich output (auto-detected)")
@@ -140,7 +141,7 @@ def _print_node_plain(record: Any) -> None:
 
 
 @trace_cmd.command("graph")
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
 @click.option("--rich/--no-rich", "rich_out", default=None, help="Rich output (auto-detected)")
 def trace_graph_cmd(run_id: str, json_out: bool, rich_out: bool | None) -> None:

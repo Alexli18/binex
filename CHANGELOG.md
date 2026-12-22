@@ -8,6 +8,7 @@
 
 ### Fixes
 
+- `latest` works as the run id in every command that takes one: `trace`, `diagnose`, `cost`, `artifacts list`, `export`, `replay`, `resume`, `cancel`, `diff`, `bisect`, `workflow compare` and `explore`. Until now only `debug` understood it, although the help of `diagnose` and the docs of `export` promised it. (#220)
 - A node stopped by its deadline says so: how long the limit was and where it was set. The error text was empty, and `binex diagnose` could not recognize a timeout. (#217)
 - `BINEX_DEFAULT_DEADLINE_MS`, `BINEX_DEFAULT_MAX_RETRIES`, `BINEX_DEFAULT_BACKOFF` and `BINEX_REGISTRY_URL` are removed. They never had an effect; if one is set, Binex now says so on stderr. The matching attributes of `binex.settings.Settings` are gone too. (#217)
 

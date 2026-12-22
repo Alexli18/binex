@@ -10,6 +10,7 @@ from typing import Any
 import click
 
 from binex.cli import get_stores
+from binex.cli.run_id import RUN_ID
 
 
 def _get_stores() -> Any:
@@ -38,7 +39,7 @@ def cost_group() -> None:
 
 
 @cost_group.command("show")
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
 def cost_show_cmd(run_id: str, json_out: bool) -> None:
     """Display cost breakdown for a run."""
@@ -50,7 +51,7 @@ Examples:
   binex cost simulate <run_id> --node writer --model claude-3-haiku-20240307
   binex cost simulate <run_id> --all-nodes gpt-4o-mini
 """)
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option("--node", "node", default=None, help="Node to swap (with --model)")
 @click.option("--model", "model", default=None, help="Target model for --node")
 @click.option("--all-nodes", "all_nodes_model", default=None,
@@ -365,7 +366,7 @@ def _find_node_budget(cost_records: Any, task_id: str) -> float | None:
 
 
 @cost_group.command("history")
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
 def cost_history_cmd(run_id: str, json_out: bool) -> None:
     """Display chronological cost events for a run."""

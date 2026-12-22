@@ -24,8 +24,8 @@ Exits `0` on success. Exits `1` if either run ID is not found.
 
 | Option | Type | Description |
 |---|---|---|
-| `RUN_A` | `string` | First run ID (the "baseline") |
-| `RUN_B` | `string` | Second run ID (the "comparison") |
+| `RUN_A` | `string` | First run ID (the "baseline"), or `latest` for the most recent run |
+| `RUN_B` | `string` | Second run ID (the "comparison"), or `latest` for the most recent run |
 | `--json-output` / `--json` | flag | Output as a structured JSON object |
 | `--rich` / `--no-rich` | flag | Enable or disable rich table output. Auto-detected by default (enabled if `rich` is installed) |
 | `--semantic` | flag | Analyze *meaningful vs cosmetic* changes with a model (opt-in, spends tokens) |

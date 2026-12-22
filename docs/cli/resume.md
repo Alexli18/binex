@@ -28,7 +28,7 @@ Exits `0` on success, `1` on failure.
 
 | Option | Type | Description |
 |---|---|---|
-| `RUN_ID` | `string` | The run to resume |
+| `RUN_ID` | `string` | The run to resume, or `latest` for the most recent run |
 | `--from` | `string` | Force re-execution from this node and everything downstream, overriding the status-based partition |
 | `--force` | flag | Override topology-drift and `running`-status refusals |
 | `--var` | `key=value` (repeatable) | Workflow variable; by default the original run's values are used |

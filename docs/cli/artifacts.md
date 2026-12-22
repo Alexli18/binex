@@ -31,7 +31,7 @@ Artifacts are stored as JSON files in `.binex/artifacts/` and are keyed by artif
 
 | Option | Type | Description |
 |---|---|---|
-| `RUN_ID` | `string` | Run to list artifacts for |
+| `RUN_ID` | `string` | Run to list artifacts for, or `latest` for the most recent run |
 | `--json-output` / `--json` | flag | Output as JSON array |
 
 ### artifacts show

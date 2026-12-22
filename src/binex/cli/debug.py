@@ -9,6 +9,7 @@ from typing import Any
 import click
 
 from binex.cli import get_stores, has_rich
+from binex.cli.run_id import RUN_ID
 from binex.trace.debug_report import (
     build_debug_report,
     format_debug_report,
@@ -28,7 +29,7 @@ Examples:
   binex debug <run_id> --node foo   Inspect a single node
   binex debug <run_id> --json       Machine-readable output
 """)
-@click.argument("run_id")
+@click.argument("run_id", type=RUN_ID)
 @click.option("--node", default=None, help="Show only the specified node")
 @click.option("--errors", is_flag=True, help="Show only failed/timed_out nodes")
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
@@ -61,17 +62,6 @@ def debug_cmd(
     click.echo(result)
 
 
-async def _resolve_run_id(run_id: str, exec_store: Any) -> str | None:
-    """Resolve 'latest' to the most recent run ID."""
-    if run_id != "latest":
-        return run_id
-    runs = await exec_store.list_runs()
-    if not runs:
-        return None
-    runs.sort(key=lambda r: r.started_at, reverse=True)
-    return str(runs[0].run_id)
-
-
 async def _debug_async(
     run_id: str,
     *,
@@ -84,10 +74,6 @@ async def _debug_async(
 
     exec_store, art_store = _get_stores()
     try:
-        resolved = await _resolve_run_id(run_id, exec_store)
-        if resolved is None:
-            return None
-        run_id = resolved
         report = await build_debug_report(exec_store, art_store, run_id)
         if report is None:
             return None

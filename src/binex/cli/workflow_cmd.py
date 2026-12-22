@@ -10,6 +10,7 @@ import click
 import yaml
 
 from binex.cli import get_stores
+from binex.cli.run_id import RUN_ID
 
 
 def _get_stores() -> Any:
@@ -45,8 +46,8 @@ Examples:
   binex workflow compare <run1> <run2>   Compare workflow YAML between two runs
   binex workflow compare abc123 def456   Show unified diff of workflow snapshots
 """)
-@click.argument("run_id_1")
-@click.argument("run_id_2")
+@click.argument("run_id_1", type=RUN_ID)
+@click.argument("run_id_2", type=RUN_ID)
 def compare_cmd(run_id_1: str, run_id_2: str) -> None:
     """Compare workflows used in two different runs."""
     asyncio.run(_diff(run_id_1, run_id_2))
