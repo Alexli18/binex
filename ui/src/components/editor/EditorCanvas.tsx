@@ -15,7 +15,7 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 import { MousePointerClick } from 'lucide-react';
 import { EditableNode } from './EditableNode';
-import { NodePalette, type NodeTypeConfig } from './NodePalette';
+import { NodePalette, NODE_TYPES, type NodeTypeConfig } from './NodePalette';
 
 const rfNodeTypes = { editable: EditableNode };
 
@@ -26,6 +26,8 @@ const defaultEdgeOptions = {
 };
 
 const connectionLineStyle = { stroke: '#e8a020', strokeWidth: 2, strokeDasharray: '6 3' };
+
+const DEFAULT_MODEL = NODE_TYPES.find((t) => t.type === 'llm')?.defaultAgent.replace('llm://', '');
 
 let nodeIdCounter = 0;
 
@@ -77,8 +79,12 @@ function InnerCanvas({
       if (!raw) return;
       const ntConfig: NodeTypeConfig = JSON.parse(raw);
       const position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
-      nodeIdCounter += 1;
-      const id = `${ntConfig.type}_${nodeIdCounter}`;
+      const taken = new Set(rfNodes.flatMap((n) => [n.id, n.data.label]));
+      let id: string;
+      do {
+        nodeIdCounter += 1;
+        id = `${ntConfig.type}_${nodeIdCounter}`;
+      } while (taken.has(id));
       const newNode: Node = {
         id,
         type: 'editable',
@@ -87,14 +93,15 @@ function InnerCanvas({
           label: id,
           nodeType: ntConfig.type,
           agent: ntConfig.defaultAgent,
-          config: {},
+          // A pattern has no agent of its own: it needs a model to run its steps.
+          config: ntConfig.agentPrefix === 'pattern://' ? { model: DEFAULT_MODEL } : {},
           color: ntConfig.color,
         },
       };
       setRfNodes((nds) => [...nds, newNode]);
       setTimeout(onGraphChange, 0);
     },
-    [screenToFlowPosition, setRfNodes, onGraphChange],
+    [rfNodes, screenToFlowPosition, setRfNodes, onGraphChange],
   );
 
   const onNodesDelete = useCallback(() => {

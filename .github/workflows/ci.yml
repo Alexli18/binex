@@ -64,7 +64,7 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
-      - run: npx tsc --noEmit
+      - run: npx tsc -b --noEmit
       - run: npx vitest run
 
   # Observer mode (#73) integrates with the *real* CrewAI library. The core

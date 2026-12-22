@@ -1,0 +1,102 @@
+# Every field of WorkflowSpec and NodeSpec, so that the visual editor is tested
+# against all of them. tests/unit/workflow_spec/test_editor_fixture.py fails when
+# a field is added to the models but not here.
+version: 1
+name: all-fields
+description: Uses every field
+schedule: "0 9 * * 1"
+concurrency:
+  openai: 2
+budget:
+  max_cost: 5.0
+  policy: warn
+defaults:
+  deadline_ms: 60000
+webhook:
+  url: https://example.com/hook
+workspace:
+  source: copy
+  path: ./data
+mcp_servers:
+  files:
+    command: npx
+    args: [-y, server-files]
+    env:
+      MODE: "yes"
+nodes:
+  list:
+    id: list
+    agent: llm://gpt-4o-mini
+    system_prompt: |
+      List the topics.
+      Answer as JSON.
+    inputs:
+      topic: "${user.topic}"
+    outputs: [topics]
+    output_schema:
+      type: array
+    config:
+      temperature: 0.2 # precise
+      api_base: https://example.com/v1
+    cache: true
+    repair:
+      enabled: true
+    fallbacks: [llm://gpt-4o]
+    budget:
+      max_cost: 0.5
+    cost:
+      estimate: 0.1
+    retry_policy:
+      max_retries: 2
+    deadline_ms: 30000
+    heartbeat_timeout_ms: 5000
+    tools:
+      - builtin://calculator
+      - name: lookup
+        description: Look a topic up
+    # The judge is paid: keep it cheap
+    assertions:
+      - judge: Is every topic relevant?
+        judge_model: gpt-4o-mini
+  work:
+    agent: llm://gpt-4o-mini
+    foreach: list
+    max_parallel: 2
+    max_items: 10
+    on_item_failure: fail_fast
+    item_key: $.id
+    depends_on: [list]
+    inputs:
+      topics: "${list.topics}"
+    outputs: [note]
+    workspace: read
+    routing:
+      strategy: cheapest
+  review:
+    agent: cao://reviewer
+    depends_on: [work]
+    when: "${work.note} != empty"
+    inputs:
+      note: "${work.note}"
+    outputs: [verdict]
+    cao:
+      provider: claude_code
+      timeout_minutes: 30
+      max_human_prompts: 4
+    back_edge:
+      target: work
+      when: "${review.verdict} == rejected"
+      max_iterations: 2
+  polish:
+    pattern: critic
+    agent: llm://gpt-4o-mini
+    depends_on: [review]
+    inputs:
+      verdict: "${review.verdict}"
+    outputs: [text]
+    config:
+      rounds: 2
+      steps:
+        draft:
+          model: llm://gpt-4o
+          prompt: Write a draft

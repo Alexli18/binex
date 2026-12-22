@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **The visual editor no longer drops workflow fields.** Switching to Visual and editing used to rewrite the file without budgets, assertions, conditions, defaults, descriptions and comments. The editor now patches only what you changed; without edits the text stays byte for byte. Renaming a node updates every reference to it. (#178)
+- **Budget Limit in the node form works.** It wrote `config.budget_limit`, which nothing reads; it now writes the node's `budget`. Files that still have the old key show a note in the form: the limit in them was never enforced. (#178)
+- **Patterns built in the editor load.** Their model and steps were saved where the backend does not look, so the workflow failed validation. Editing such a node moves them to `agent` and `config.steps`. (#178)
+- **Unsaved YAML survives switching to Visual**, a 30-minute CAO timeout is no longer turned into 60, and changing the schedule or MCP servers in YAML mode no longer rebuilds the file. (#178)
+
 ## v0.10.0
 
 *2026-12-22 — Judge options for reasoning models and rate-limited providers, and one retry loop shared by LLM nodes and eval judges. Read the upgrade notes: failing calls now behave differently.*

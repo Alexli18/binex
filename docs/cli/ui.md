@@ -77,3 +77,18 @@ If the pre-built frontend assets are missing, rebuild them:
 ```bash
 ./scripts/build-ui.sh
 ```
+
+## Visual editor and your YAML
+
+The visual editor changes only what you change. Fields it has no form for, such as `assertions`, `when` or
+`retry_policy`, and your comments stay as you wrote them. Without edits, switching between **YAML** and **Visual**
+leaves the text untouched.
+
+| In Visual mode | In the YAML |
+|---|---|
+| Rename a node | The node and every reference to it: `depends_on`, `inputs`, `when`, `foreach`, `back_edge` |
+| Connect two nodes | Adds `depends_on` and an input; existing inputs stay |
+| Delete a node or a connection | Removes the dependency and the inputs that came from it. A `when` that refers to it stays, so validation reports it instead of the condition silently disappearing |
+| Set **Budget Limit** | Writes the node's `budget` |
+
+If two nodes get the same name, the status bar says so and the YAML is not updated until you fix it.
