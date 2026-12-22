@@ -37,6 +37,8 @@ export interface ToolCall {
   result_truncated?: boolean;
   /** Set when the call failed. */
   error?: string;
+  /** The run that really made the call, when the node reused its output (#223). */
+  reused_from?: string;
 }
 
 export interface DebugNode {

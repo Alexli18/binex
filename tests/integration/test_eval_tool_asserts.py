@@ -134,6 +134,139 @@ def test_long_tool_results_are_truncated_in_the_record(tmp_path: Path, store: Pa
 
 
 # ---------------------------------------------------------------------------
+# Reused nodes and failed nodes (#223)
+# ---------------------------------------------------------------------------
+
+CALL = _tool_call_response(("calculator", '{"expression": "2+3"}'))
+RECORDED = {"round": 1, "name": "calculator", "arguments": {"expression": "2+3"}, "result": "5"}
+LAST_NODE = """\
+  last:
+    agent: "llm://gpt-4o-mini"
+    system_prompt: "Finish."
+    outputs: [final]
+    depends_on: [math]
+"""
+
+
+def _calls(store: Path, run_id: str, node: str = "math") -> list:
+    """tool_calls of every execution of *node* in the run, oldest first."""
+    with sqlite3.connect(store / "binex.db") as con:
+        rows = con.execute(
+            "SELECT tool_calls FROM execution_records WHERE run_id = ? AND task_id = ?"
+            " ORDER BY rowid", (run_id, node)).fetchall()
+    return [json.loads(raw) if raw else None for (raw,) in rows]
+
+
+def _binex(*args: str, script: tuple = ()) -> dict:
+    with patch("litellm.acompletion", _script(*script)):
+        result = CliRunner().invoke(cli, [*args, "--json"])
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.output
+    return json.loads(result.stdout)
+
+
+def test_tool_asserts_give_the_same_result_on_a_cached_run(
+    tmp_path: Path, store: Path,
+) -> None:
+    suite = _suite(tmp_path, """\
+        - {type: tool_called, tool: calculator, args: {expression: "2+3"}}
+        - {type: tool_not_called, tool: calculator}
+    """)
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(wf.read_text() + "    cache: true\n")
+    first = _eval(suite, CALL, _answer("5"))
+    assert [s for s, _ in _statuses(first)] == ["passed", "failed"]
+    for _ in range(2):  # no scripted reply left: the model is not asked again
+        cached = _eval(suite)
+        assert _statuses(cached) == _statuses(first)
+        assert _calls(store, cached["run_id"]) == [
+            [{**RECORDED, "reused_from": first["run_id"]}]]
+    assert _calls(store, first["run_id"]) == [[RECORDED]]  # the source is untouched
+
+
+def test_replay_keeps_tool_calls_through_a_chain_of_reuse(tmp_path: Path, store: Path) -> None:
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(WORKFLOW.format(workspace="") + LAST_NODE)
+    original = _binex("run", str(wf), "--cache", script=(CALL, _answer("5"), _answer("end")))
+    # original -> cache hit -> replay -> replay of the replay
+    run_id = _binex("run", str(wf), "--cache")["run_id"]
+    for _ in range(2):
+        run_id = _binex("replay", run_id, "--from", "last", "--workflow", str(wf),
+                        script=(_answer("end"),))["run_id"]
+        assert _calls(store, run_id) == [[{**RECORDED, "reused_from": original["run_id"]}]]
+        assert _calls(store, run_id, "last") == [None]
+    assert _calls(store, original["run_id"]) == [[RECORDED]]
+
+    with sqlite3.connect(store / "binex.db") as con:  # as an older version left it
+        con.execute("UPDATE execution_records SET tool_calls = NULL")
+    old = _binex("replay", original["run_id"], "--from", "last", "--workflow", str(wf),
+                 script=(_answer("end"),))
+    assert _calls(store, old["run_id"]) == [None]
+
+
+def test_resume_keeps_tool_calls_through_a_chain_of_reuse(tmp_path: Path, store: Path) -> None:
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(WORKFLOW.format(workspace="") + LAST_NODE)
+    # An empty reply fails `last`, so every run can be resumed again
+    original = _binex("run", str(wf), script=(CALL, _answer("5"), _answer("")))["run_id"]
+    run_id = original
+    for reply in ("", "end"):
+        run_id = _binex("resume", run_id, script=(_answer(reply),))["run_id"]
+        assert _calls(store, run_id) == [[{**RECORDED, "reused_from": original}]]
+    assert _calls(store, original) == [[RECORDED]]
+
+
+def test_a_cached_loop_keeps_the_calls_of_each_round(tmp_path: Path, store: Path) -> None:
+    """Rounds are several executions of one node; each has its own calls."""
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(
+        "name: loop\nnodes:\n  p:\n    pattern: reflexion\n    agent: llm://gpt-4o-mini\n"
+        '    tools: ["builtin://calculator"]\n    outputs: [out]\n'
+    )
+    script = (
+        CALL, _answer("draft 1"), _answer("be shorter"),  # only the actor calls the tool
+        _answer("draft 2"), CALL, _answer("DONE"),        # only the reflector does
+    )
+    first = _binex("run", str(wf), "--cache", script=script)["run_id"]
+    assert _calls(store, first, "p.actor") == [[RECORDED], None]
+    assert _calls(store, first, "p.reflector") == [None, [RECORDED]]
+    second = _binex("run", str(wf), "--cache")["run_id"]
+    reused = [{**RECORDED, "reused_from": first}]
+    assert _calls(store, second, "p.actor") == [reused, None]
+    assert _calls(store, second, "p.reflector") == [None, reused]
+
+
+@pytest.mark.parametrize("ending, error", [
+    (CALL, "Exceeded max tool rounds (1)"),
+    (_answer(""), "model returned no content"),
+    (ValueError("provider is down"), "provider is down"),
+])
+def test_a_node_that_fails_in_the_adapter_keeps_its_tool_calls(
+    tmp_path: Path, store: Path, ending, error: str,
+) -> None:
+    suite = _suite(tmp_path, "- {type: tool_not_called, tool: calculator}\n")
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(wf.read_text() + "    config: {max_tool_rounds: 1}\n")
+    replies = [CALL, ending]
+
+    async def fake(**kwargs):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    with patch("litellm.acompletion", fake):
+        result = CliRunner().invoke(cli, ["eval", "run", str(suite), "--json"])
+    case = json.loads(result.stdout)["cases"][0]
+    assert _statuses(case) == [("failed", "tool 'calculator' was called 1 time(s)")]
+    assert _calls(store, case["run_id"]) == [[RECORDED]]
+    with sqlite3.connect(store / "binex.db") as con:
+        [(message,)] = con.execute("SELECT error FROM execution_records").fetchall()
+        [(cost,)] = con.execute("SELECT cost FROM cost_records").fetchall()
+    assert error in message
+    assert cost > 0  # the replies before the failure were billed
+
+
+# ---------------------------------------------------------------------------
 # tool_called / tool_not_called
 # ---------------------------------------------------------------------------
 

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { VerdictBadge } from '@/components/common/VerdictBadge';
 import type { ToolCall } from '@/hooks/useAnalysis';
 
@@ -42,6 +43,14 @@ function Call({ call }: { call: ToolCall }) {
       {call.result_truncated && (
         <p className="text-[#80808a]">
           Only the first {call.result.length} characters of the result were stored.
+        </p>
+      )}
+      {call.reused_from && (
+        <p className="text-[#80808a]">
+          Not called again: the call is from{' '}
+          <Link className="text-amber-400 hover:underline" to={`/runs/${call.reused_from}`}>
+            {call.reused_from}
+          </Link>
         </p>
       )}
     </li>

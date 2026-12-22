@@ -100,14 +100,20 @@ characters, with `result_truncated: true` when cut) and an `error` when the
 call failed: unknown tool, invalid arguments, or an exception in the tool.
 
 To see the calls in the web UI, open the run, go to the **Debug** tab and select the
-node. A node without stored calls has no such section: it called no tool, failed before
-its final reply, reused an earlier output, or ran before Binex recorded calls.
+node. A reused call links to the run that made it. A node without stored calls has no such
+section: it called no tool, was stopped before its calls were stored (a deadline, for
+example), or ran before Binex recorded calls.
 
 - `tool_called` passes when the tool was called at least `min_calls` times
   (default 1), and at most `max_calls` when that is set. `args` narrows the
   count to calls whose arguments contain those keys with those values;
   `result_contains` narrows it to calls whose result contains the text.
 - `tool_not_called` passes when the tool was never called.
+- A node whose output was reused (`cache: true` or `--cache`, replay, resume) keeps
+  the calls that produced that output, so both asserts give the same result as
+  on the first run. Each such call has `reused_from`, the run that really made it.
+- A node that failed inside the model call (too many tool rounds, an empty final
+  reply, a provider error) keeps the calls of its last attempt.
 - Without `node`, both look at **every** node of the run. Tools are usually
   called by intermediate nodes, not by the terminal ones that content asserts
   default to.

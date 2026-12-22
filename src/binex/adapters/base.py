@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
 
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact
@@ -24,11 +24,17 @@ class ChargedAdapterError(Exception):
 
     Carries the spend so the dispatcher can record it: a failed call is still
     billed, and dropping it would under-report exactly the runs that failed.
+    ``tool_calls`` are the calls made before the failure (#223), in the format of
+    ``ExecutionRecord.tool_calls``.
     """
 
-    def __init__(self, message: str, *, cost: CostRecord | None = None) -> None:
+    def __init__(
+        self, message: str, *, cost: CostRecord | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
+    ) -> None:
         super().__init__(message)
         self.cost = cost
+        self.tool_calls = tool_calls
 
 
 class AgentAdapter(Protocol):

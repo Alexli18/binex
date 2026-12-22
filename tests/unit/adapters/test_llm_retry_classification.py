@@ -59,8 +59,10 @@ async def test_malformed_tool_arguments_are_reported_to_the_model():
     with patch.object(llm_mod, "run_tool_call", executed), \
          patch.object(LLMAdapter, "_completion_with_retry", AsyncMock(return_value=response)):
         messages: list[dict] = []
-        _, _, calls = await adapter._run_tool_loop(
+        calls: list[dict] = []
+        await adapter._run_tool_loop(
             messages, {"messages": messages}, _tool_message("{not json"), [tool], 3,
+            [], calls,
         )
 
     executed.assert_not_awaited()

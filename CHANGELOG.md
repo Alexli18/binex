@@ -10,6 +10,8 @@
 
 ### Fixes
 
+- A node reused from the cache, by replay or by resume keeps its tool calls, each marked with the run that made it (`reused_from`). Until now `tool_not_called` passed and `tool_called` failed on a cached node, whatever the agent had done. The Debug view links such a call to that run. (#223)
+- A node that fails after calling tools (too many tool rounds, an empty final reply, a provider error) keeps the calls of its last attempt. The replies paid for before "Exceeded max tool rounds" or a provider error now count towards the run's cost and budget. (#223)
 - `latest` works as the run id in every command that takes one: `trace`, `diagnose`, `cost`, `artifacts list`, `export`, `replay`, `resume`, `cancel`, `diff`, `bisect`, `workflow compare` and `explore`. Until now only `debug` understood it, although the help of `diagnose` and the docs of `export` promised it. (#220)
 - A node stopped by its deadline says so: how long the limit was and where it was set. The error text was empty, and `binex diagnose` could not recognize a timeout. (#217)
 - `BINEX_DEFAULT_DEADLINE_MS`, `BINEX_DEFAULT_MAX_RETRIES`, `BINEX_DEFAULT_BACKOFF` and `BINEX_REGISTRY_URL` are removed. They never had an effect; if one is set, Binex now says so on stderr. The matching attributes of `binex.settings.Settings` are gone too. (#217)

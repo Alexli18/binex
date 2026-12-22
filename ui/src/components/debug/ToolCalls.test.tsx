@@ -57,6 +57,12 @@ describe('ToolCalls', () => {
     expect(screen.getByText(/Only the first 2000 characters/)).toBeInTheDocument();
   });
 
+  it('links a reused call to the run that made it', () => {
+    show([call({ reused_from: 'run_1' }), call()]);
+    expect(screen.getAllByText(/Not called again/)).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'run_1' })).toHaveAttribute('href', '/runs/run_1');
+  });
+
   it.each([null, undefined, []])('shows no section for %s', (calls) => {
     show(calls);
     expect(screen.getByText('n1')).toBeInTheDocument();
