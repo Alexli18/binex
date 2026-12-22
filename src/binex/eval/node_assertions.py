@@ -35,6 +35,8 @@ class AssertionOutcome:
     assertion: Assertion
     status: JudgeStatus
     detail: str
+    judge_asked: bool = False
+    judge_reason: str | None = None
 
     @property
     def passed(self) -> bool:
@@ -104,6 +106,7 @@ async def evaluate_assertions(
 
     for a in assertions:
         status: JudgeStatus = "passed"
+        asked, reason = False, None
         detail = _check_content(a, text) or _check_metrics(a, cost, latency_ms)
         if detail is not None:
             status = "failed"
@@ -113,6 +116,7 @@ async def evaluate_assertions(
                 status = "error"
                 detail = "judge assertion declared but no judge is configured"
             else:
+                asked = True
                 verdict, reason = await judge(a, text)
                 if verdict == "failed":
                     status, detail = "failed", f"judge rejected: {reason}"
@@ -122,7 +126,10 @@ async def evaluate_assertions(
                     # Anything but an explicit pass/fail is an error — never a pass.
                     status, detail = "error", f"judge error: {reason}"
 
-        outcomes.append(AssertionOutcome(assertion=a, status=status, detail=detail or "ok"))
+        outcomes.append(AssertionOutcome(
+            assertion=a, status=status, detail=detail or "ok",
+            judge_asked=asked, judge_reason=reason,
+        ))
 
     return outcomes
 

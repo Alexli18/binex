@@ -13,6 +13,19 @@ export interface DebugArtifact {
   blob_url?: string;
 }
 
+/** How one assertion of a node turned out (#181). */
+export interface AssertionResult {
+  name: string | null;
+  checks: string[];
+  status: 'passed' | 'failed' | 'unknown' | 'error';
+  detail: string | null;
+  rubric: string | null;
+  judge_model: string | null;
+  judge_asked: boolean | null;
+  judge_cost: number | null;
+  reused_from: string | null;
+}
+
 export interface DebugNode {
   node_id: string;
   status: string;
@@ -25,6 +38,9 @@ export interface DebugNode {
   model?: string;
   input_artifacts?: DebugArtifact[];
   artifacts: DebugArtifact[];
+  assertions_declared?: boolean;
+  /** null while declared: the run did not record the results. */
+  assertions?: AssertionResult[] | null;
 }
 
 export interface DebugData {

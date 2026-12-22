@@ -1,10 +1,11 @@
 import { useState, useMemo } from 'react';
-import { CheckCircle2, XCircle, Clock, SkipForward, Search } from 'lucide-react';
+import { CheckCircle2, XCircle, Clock, SkipForward, Search, ClipboardCheck } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getStatusColors } from '@/lib/design-tokens';
 import type { DebugNode } from '@/hooks/useAnalysis';
+import { countVerdicts, worstVerdict } from './assertion-summary';
 
 const statusIcon = (status: string) => {
   const tokens = getStatusColors(status);
@@ -112,6 +113,7 @@ export function DebugNodeList({
                       </p>
                     )}
                   </div>
+                  <AssertionMark node={node} />
                   {node.error && (
                     <XCircle size={12} className={`${getStatusColors('failed').text} shrink-0`} />
                   )}
@@ -122,6 +124,24 @@ export function DebugNodeList({
         )}
       </div>
     </div>
+  );
+}
+
+const MARK_COLOR = {
+  passed: 'text-green-400',
+  failed: 'text-red-400',
+  unknown: 'text-amber-400',
+  error: 'text-purple-400',
+};
+
+function AssertionMark({ node }: { node: DebugNode }) {
+  const worst = worstVerdict(node.assertions ?? []);
+  if (!worst) return null;
+  const label = `Assertions: ${countVerdicts(node.assertions ?? [])}`;
+  return (
+    <span title={label} aria-label={label} role="img" className="shrink-0">
+      <ClipboardCheck size={12} className={MARK_COLOR[worst]} />
+    </span>
   );
 }
 

@@ -43,6 +43,7 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("runs", "eval_suite_id", "TEXT"),
     ("runs", "eval_case_id", "TEXT"),
     ("runs", "source", "TEXT"),
+    ("execution_records", "assertions", "TEXT"),       # #181
 ]
 
 
@@ -162,7 +163,8 @@ class SqliteExecutionStore:
                 error TEXT,
                 trace_events TEXT,
                 requested_model TEXT,
-                actual_model TEXT
+                actual_model TEXT,
+                assertions TEXT
             );
             CREATE TABLE IF NOT EXISTS cost_records (
                 id TEXT PRIMARY KEY,
@@ -402,8 +404,8 @@ class SqliteExecutionStore:
             """INSERT INTO execution_records (id, run_id, task_id, parent_task_id,
                agent_id, status, input_artifact_refs, output_artifact_refs,
                prompt, model, tool_calls, latency_ms, timestamp, trace_id, error,
-               trace_events, requested_model, actual_model)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               trace_events, requested_model, actual_model, assertions)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 execution_record.id,
                 execution_record.run_id,
@@ -425,6 +427,9 @@ class SqliteExecutionStore:
                 else None,
                 execution_record.requested_model,
                 execution_record.actual_model,
+                json.dumps([a.model_dump(mode="json") for a in execution_record.assertions])
+                if execution_record.assertions is not None
+                else None,
             ),
         )
         await db.commit()
@@ -664,6 +669,7 @@ class SqliteExecutionStore:
             trace_events=json.loads(row[15]) if len(row) > 15 and row[15] else None,
             requested_model=row[16] if len(row) > 16 else None,
             actual_model=row[17] if len(row) > 17 else None,
+            assertions=json.loads(row[18]) if len(row) > 18 and row[18] else None,
         )
 
     # ------------------------------------------------------------------

@@ -8,6 +8,7 @@ Do not edit them by hand — regenerate with the release itself.
 |---|---|---|
 | `binex-v0.8.1.db` | `binex==0.8.1` from PyPI | one `binex hello` run (`hello-world`, completed, 2 execution records); `user_version = 0` |
 | `binex-v0.9.0.db` | `binex==0.9.0` from PyPI | one `binex hello` run (`hello-world`, completed, 2 execution records); `user_version = 19` |
+| `binex-v0.10.0.db` | `binex==0.10.0` from PyPI | one `binex hello` run (`hello-world`, completed, 2 execution records); `user_version = 19` |
 
 Regenerate (then add a row for each new release):
 

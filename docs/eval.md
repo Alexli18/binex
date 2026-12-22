@@ -588,6 +588,21 @@ Assertions are enforced on **every** run (`binex run`, `binex eval`, scheduler),
 not only during eval — a violated contract blocks the node wherever it runs.
 Nodes with no `assertions` are unaffected (zero overhead).
 
+### Seeing the results
+
+The result of every assertion is stored with the node's execution, including the
+ones that passed. Open the run in the web UI, tab **Debug**, and pick a node, or use `binex debug
+<run_id>` (add `--json` for scripts). For each assertion you see its status, the
+reason, and for a judge the rubric, the model and what the call cost.
+
+| Shown | Meaning |
+|---|---|
+| `passed`, `failed`, `unknown`, `error` | the result, as described above |
+| judge not asked | a cheaper check of the same assertion had already failed |
+| not checked again | the output was reused (`--cache`, replay, resume); the result is from the named run |
+| not checked | the node failed before its assertions |
+| not recorded | the run was made by a version that did not store results |
+
 ## Golden-run regression testing
 
 Assertions catch known-bad output. To catch *unexpected* change, compare a fresh

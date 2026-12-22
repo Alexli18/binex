@@ -8,7 +8,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from binex.cli.ui import STATUS_CONFIG, get_console, make_panel
-from binex.trace.debug_report import DebugReport, NodeReport, _truncate
+from binex.trace.debug_report import DebugReport, NodeReport, _truncate, assertion_lines
 
 
 def format_debug_report_rich(
@@ -37,6 +37,12 @@ def format_debug_report_rich(
     nodes = _filter_nodes(report.nodes, node_filter, errors_only)
     for node in nodes:
         console.print(_render_node_rich(node))
+
+
+# "unknown" and "error" are not rejections, so they do not look like one
+_ASSERTION_STYLE = {
+    "passed": "green", "failed": "red", "unknown": "yellow", "error": "magenta",
+}
 
 
 def _render_node_rich(node: NodeReport) -> Panel:
@@ -75,6 +81,9 @@ def _render_active_node_parts(node: NodeReport) -> list[Text | Markdown]:
         meta.append(f"  Input:  {art.id} <- {art.lineage.produced_by}\n")
     for art in node.output_artifacts:
         meta.append(f"  Output: {art.id} ({art.type})\n")
+    for status, text in assertion_lines(node):
+        for line in text.split("\n"):
+            meta.append(f"  {line}\n", style=_ASSERTION_STYLE.get(status, ""))
     if node.error:
         meta.append(f"  ERROR:  {node.error}", style="bold red")
     parts.append(meta)
