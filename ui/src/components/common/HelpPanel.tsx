@@ -98,14 +98,15 @@ export function HelpPanel() {
       <button
         onClick={() => setOpen(!open)}
         className={cn(
-          'fixed top-14 right-3 z-40 p-2 rounded-full transition-colors',
+          'p-1.5 rounded-full transition-colors',
           open
             ? 'bg-amber-500 text-black'
             : 'bg-[#1a1a1d] text-[#80808a] hover:text-[#f0f0f0] hover:bg-[#252528] border border-[#252528]',
         )}
         aria-label="Toggle help panel"
+        title="Help for this page"
       >
-        <HelpCircle size={18} />
+        <HelpCircle size={14} />
       </button>
 
       {/* Sliding panel */}

@@ -6,6 +6,7 @@
  * produce and patches just the differences into the text; everything else,
  * comments included, stays as it was written (#178).
  */
+import { layoutByLevel } from './graph-layout';
 import yaml from 'js-yaml';
 import {
   Document, YAMLMap, YAMLSeq, isAlias, isMap, isScalar, isSeq, parseDocument, visit,
@@ -122,11 +123,12 @@ function nodeData(id: string, spec: NodeSpecYaml): Dict {
 export function yamlToRfGraph(content: string): WorkflowGraph {
   const parsed = (content.trim() ? yaml.load(content) : null) as WorkflowYaml | null;
   const entries = Object.entries(parsed?.nodes ?? {});
+  const positions = layoutByLevel(new Map(entries.map(([id, spec]) => [id, spec.depends_on ?? []])));
   return {
-    nodes: entries.map(([id, spec], i) => ({
+    nodes: entries.map(([id, spec]) => ({
       id,
       type: 'editable',
-      position: { x: 250, y: i * 120 + 50 },
+      position: positions.get(id)!,
       data: nodeData(id, spec),
     })),
     edges: entries.flatMap(([id, spec]) =>

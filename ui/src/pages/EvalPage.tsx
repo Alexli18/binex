@@ -84,7 +84,7 @@ function CaseRow({ c }: { c: CaseResult }) {
       onClick={() => setOpen(!open)}
       style={{ cursor: 'pointer', borderBottom: open ? 'none' : `1px solid ${BORDER}` }}
     >
-      <td style={{ padding: '10px 16px', color: TEXT, fontSize: 13, minWidth: 200 }}>
+      <td style={{ padding: '10px 8px', color: TEXT, fontSize: 13, minWidth: 170 }}>
         <button
           type="button"
           aria-expanded={open}
@@ -100,17 +100,17 @@ function CaseRow({ c }: { c: CaseResult }) {
           </div>
         )}
       </td>
-      <td style={{ padding: '10px 16px' }}><VerdictBadge verdict={c.verdict} /></td>
-      <td style={{ padding: '10px 16px', color: MUTED, fontSize: 12 }}>
+      <td style={{ padding: '10px 8px' }}><VerdictBadge verdict={c.verdict} /></td>
+      <td style={{ padding: '10px 8px', color: MUTED, fontSize: 12 }}>
         {c.similarity !== null ? (c.similarity ?? 0).toFixed(3) : '—'}
       </td>
-      <td style={{ padding: '10px 16px', color: MUTED, fontSize: 12 }}>
+      <td style={{ padding: '10px 8px', color: MUTED, fontSize: 12 }}>
         {c.cost_delta !== null ? `$${(c.cost_delta ?? 0).toFixed(4)}` : '—'}
       </td>
-      <td style={{ padding: '10px 16px', color: MUTED, fontSize: 12 }}>
+      <td style={{ padding: '10px 8px', color: MUTED, fontSize: 12 }}>
         {c.latency_delta_ms !== null ? `${c.latency_delta_ms}ms` : '—'}
       </td>
-      <td style={{ padding: '10px 16px', color: RED, fontSize: 11, maxWidth: 220 }}>
+      <td style={{ padding: '10px 8px', color: RED, fontSize: 11, maxWidth: 220 }}>
         {issues.length > 0 && (
           <span title={issues.join('\n')} className="line-clamp-2 break-words">
             {issues[0]}
@@ -161,7 +161,7 @@ function ExecutionDetail({ id }: { id: string }) {
         <thead>
           <tr style={{ borderBottom: `1px solid ${BORDER}` }}>
             {['Case', 'Verdict', 'Similarity', 'Cost Δ', 'Latency Δ', 'Issues'].map(h => (
-              <th key={h} style={{ padding: '8px 16px', textAlign: 'left', fontSize: 11, color: MUTED, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{h}</th>
+              <th key={h} style={{ padding: '8px', textAlign: 'left', fontSize: 11, color: MUTED, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>{h}</th>
             ))}
           </tr>
         </thead>

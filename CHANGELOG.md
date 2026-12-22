@@ -2,9 +2,19 @@
 
 ## Unreleased
 
+## v0.11.1
+
+*2026-12-22 — Fixes `binex eval run --parallel`, which could fail cases that never ran, or hang. If you use `--parallel`, in CI above all, please upgrade. The database schema does not change.*
+
 ### Fixes
 
 - `binex eval run --parallel` no longer fails cases with `duplicate column name` or `Safety level may not be changed inside a transaction`, and no longer hangs. The cases opened the same database at the same time; it is now opened once, and migrations are safe between processes. The results table also prints why a case failed, and an agent without an adapter fails its case instead of stopping the whole suite with a traceback. (#213)
+- The visual editor places parallel nodes side by side. They were drawn in one column, so a fan-out looked like a chain. (#215)
+- The help button moved to the bottom of the sidebar. It covered part of "New Run" and "Diagnose". The case table on the Eval page fits a 1280 px window. (#216)
+
+### Documentation
+
+- The README describes 0.11: testing agents, measuring an LLM judge, budgets, cancel and resume. Four environment variables that have no effect are no longer listed. `binex --help` links to the real documentation.
 
 ## v0.11.0
 

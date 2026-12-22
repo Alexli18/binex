@@ -1,3 +1,4 @@
+import { HelpPanel } from "./common/HelpPanel";
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
 import {
@@ -225,17 +226,20 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      {/* Version */}
-      {!collapsed && (
-        <div style={{
-          padding: "8px 14px",
-          borderTop: `1px solid ${BORDER}`,
-          fontSize: 9,
-          color: "#4a4a52",
-        }}>
-          v0.11.0 · MIT
-        </div>
-      )}
+      {/* Version and help: here the button covers no page action (#216) */}
+      <div style={{
+        padding: collapsed ? "6px 0" : "6px 8px 6px 14px",
+        borderTop: `1px solid ${BORDER}`,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: collapsed ? "center" : "space-between",
+        minHeight: 40,
+        fontSize: 9,
+        color: "#4a4a52",
+      }}>
+        {!collapsed && <span>v0.11.1 · MIT</span>}
+        <HelpPanel />
+      </div>
     </aside>
   );
 }
