@@ -10,7 +10,7 @@ from binex.patterns.models import PatternSpec
 DEFAULT_PROMPTS = {
     "planner": "Create a step-by-step plan",
     "executor": "Execute the plan",
-    "verifier": "Verify execution results. Output DONE if satisfactory.",
+    "verifier": "Verify the execution results",
 }
 
 STEP_ORDER = ("planner", "executor", "verifier")
@@ -61,6 +61,8 @@ def expand_plan_execute(
         "target": f"{spec.id}.planner",
         "max_iterations": max_iter,
         "when": "true",
+        "until": "DONE",
+        "returns": f"{spec.id}.executor",
     }]
 
     return nodes, edges, back_edges

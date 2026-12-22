@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 VALID_PATTERNS = frozenset({
     "critic", "debate", "best_of_n", "reflexion", "scatter",
@@ -10,6 +10,8 @@ VALID_PATTERNS = frozenset({
 })
 
 class StepConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a mistyped key must not be ignored
+
     prompt: str | None = None
     model: str | None = None
     max_retries: int | None = Field(default=None, ge=0)

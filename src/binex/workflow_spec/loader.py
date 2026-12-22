@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from binex.models.refs import WHEN_LITERALS, WHEN_RE
 from binex.models.workflow import WorkflowSpec
 
 
@@ -131,9 +132,6 @@ def _resolve_file_prompts(data: dict[str, Any], base_dir: Path | None = None) ->
             ) from exc
 
 
-_WHEN_RE = re.compile(r"^\$\{([\w-]+)\.([\w-]+)\}\s*(==|!=)\s*(.+)$")
-_WHEN_LITERALS = frozenset({"true", "false"})
-
 
 def _validate_back_edges(spec: WorkflowSpec) -> None:
     """Validate all back_edge declarations in the workflow spec."""
@@ -161,7 +159,7 @@ def _validate_back_edges(spec: WorkflowSpec) -> None:
             )
 
         when_stripped = be.when.strip()
-        if when_stripped not in _WHEN_LITERALS and not _WHEN_RE.match(when_stripped):
+        if when_stripped not in WHEN_LITERALS and not WHEN_RE.match(when_stripped):
             raise ValueError(
                 f"Node '{node_id}': back_edge has invalid when condition syntax: {be.when!r}"
             )

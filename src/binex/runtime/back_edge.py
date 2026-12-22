@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import logging
-import re
 
 import click
 
 from binex.graph.dag import DAG
 from binex.graph.scheduler import Scheduler
 from binex.models.artifact import Artifact
+from binex.models.refs import WHEN_LITERALS, WHEN_RE
 from binex.models.workflow import WorkflowSpec
+from binex.runtime.pattern_loop import next_round_inputs, pattern_loop
 
 logger = logging.getLogger(__name__)
-
-_WHEN_RE = re.compile(r"^\$\{([\w-]+)\.([\w-]+)\}\s*(==|!=)\s*(.+)$")
 
 
 def evaluate_when(when_str: str, node_artifacts: dict[str, list[Artifact]]) -> bool:
@@ -23,7 +22,9 @@ def evaluate_when(when_str: str, node_artifacts: dict[str, list[Artifact]]) -> b
     Returns True if the condition is satisfied, False otherwise.
     Raises ValueError for malformed when strings.
     """
-    m = _WHEN_RE.match(when_str.strip())
+    if when_str.strip() in WHEN_LITERALS:
+        return WHEN_LITERALS[when_str.strip()]
+    m = WHEN_RE.match(when_str.strip())
     if not m:
         raise ValueError(f"Invalid when condition syntax: {when_str!r}")
 
@@ -56,8 +57,16 @@ async def evaluate_back_edge(
     pending_feedback: dict[str, list[Artifact]],
     *,
     interactive: bool = True,
+    pattern_done: bool = False,
 ) -> None:
-    """Evaluate back_edge after successful node execution. Resets chain if triggered."""
+    """Evaluate back_edge after successful node execution. Resets chain if triggered.
+
+    *pattern_done*: the last round of a pattern is over, so there is nothing to
+    evaluate, or to ask the user.
+    """
+    if pattern_done:
+        scheduler.restart_execution_count(node_id)
+        return
     back_edge = spec.nodes[node_id].back_edge
     if back_edge is None:
         return
@@ -85,16 +94,23 @@ async def evaluate_back_edge(
             scheduler.mark_failed(node_id)
         return
 
-    # Collect feedback artifacts for injection into target node
-    feedback_arts = [
-        a for a in node_artifacts.get(node_id, [])
-        if a.type == "feedback"
-    ]
-    if feedback_arts:
-        pending_feedback[back_edge.target] = feedback_arts
+    loop = pattern_loop(spec.nodes[node_id])
+    if loop is not None:
+        targets = loop["targets"]
+        for target in targets:
+            pending_feedback[target] = next_round_inputs(loop, node_id, node_artifacts)
+    else:
+        targets = [back_edge.target]
+        # Collect feedback artifacts for injection into target node
+        feedback_arts = [
+            a for a in node_artifacts.get(node_id, [])
+            if a.type == "feedback"
+        ]
+        if feedback_arts:
+            pending_feedback[back_edge.target] = feedback_arts
 
     # Reset chain and archive old artifacts
-    reset_nodes = scheduler.reset_chain(back_edge.target, node_id, dag)
+    reset_nodes = scheduler.reset_chain(targets, node_id, dag)
     for nid in reset_nodes:
         old = node_artifacts.pop(nid, [])
         node_artifacts_history.setdefault(nid, []).append(old)

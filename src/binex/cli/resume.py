@@ -91,7 +91,10 @@ async def _run_resume(
                 f"Run '{run_id}' has no recorded workflow_path; cannot resume."
             )
 
-        spec = load_workflow(parent.workflow_path, user_vars=user_vars)
+        try:
+            spec = load_workflow(parent.workflow_path, user_vars=user_vars)
+        except ValueError as exc:
+            raise ResumeError(str(exc)) from exc
 
         engine = ResumeEngine(
             execution_store=execution_store,

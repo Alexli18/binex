@@ -106,6 +106,11 @@ class Scheduler:
         """Return how many times a node has been re-executed (0 = never reset)."""
         return self._execution_count.get(node_id, 0)
 
+    def restart_execution_count(self, node_id: str) -> None:
+        """The node's own loop is over: if an outer loop resets it once more,
+        that is run 0 of a new loop, not one more repetition of this one."""
+        self._execution_count[node_id] = -1
+
     def mark_pending_again(self, node_id: str) -> None:
         """Reset a completed/failed node back to pending for re-execution."""
         was_satisfied = node_id in self._completed or node_id in self._skipped
@@ -129,11 +134,11 @@ class Scheduler:
                     self._dep_count[dep] += 1
                     self._ready.discard(dep)
 
-    def reset_chain(self, from_node: str, to_node: str, dag: DAG) -> list[str]:
-        """Reset all nodes on any path from from_node to to_node (inclusive)."""
-        # Forward reachable from from_node (bounded by to_node)
+    def reset_chain(self, from_nodes: list[str], to_node: str, dag: DAG) -> list[str]:
+        """Reset all nodes on any path from one of from_nodes to to_node (inclusive)."""
+        # Forward reachable from from_nodes (bounded by to_node)
         forward_reachable: set[str] = set()
-        queue = deque([from_node])
+        queue = deque(from_nodes)
         while queue:
             current = queue.popleft()
             if current in forward_reachable:
@@ -144,7 +149,7 @@ class Scheduler:
             for dep in dag.dependents(current):
                 queue.append(dep)
 
-        # Backward reachable from to_node (bounded by from_node)
+        # Backward reachable from to_node (bounded by from_nodes)
         backward_reachable: set[str] = set()
         queue = deque([to_node])
         while queue:
@@ -152,12 +157,12 @@ class Scheduler:
             if current in backward_reachable:
                 continue
             backward_reachable.add(current)
-            if current == from_node:
+            if current in from_nodes:
                 continue
             for dep in dag.dependencies(current):
                 queue.append(dep)
 
-        # Intersection = nodes on path from from_node to to_node
+        # Intersection = nodes on path from from_nodes to to_node
         on_path = forward_reachable & backward_reachable
         result = []
         for node_id in on_path:

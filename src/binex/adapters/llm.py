@@ -132,9 +132,13 @@ class LLMAdapter:
         return expanded
 
     def _build_completion_kwargs(
-        self, messages: list[dict[str, Any]],
+        self, messages: list[dict[str, Any]], config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Build kwargs dict for litellm.acompletion, including optional params."""
+        """Build kwargs dict for litellm.acompletion, including optional params.
+
+        *config* is that of the node being executed. It wins over the adapter's
+        own values: nodes with the same model share one adapter (#206).
+        """
         kwargs: dict[str, Any] = {"model": self._model, "messages": messages}
         optional = {
             "api_base": self._api_base,
@@ -142,7 +146,10 @@ class LLMAdapter:
             "temperature": self._temperature,
             "max_tokens": self._max_tokens,
         }
-        for key, value in optional.items():
+        for key, default in optional.items():
+            value = (config or {}).get(key)
+            if value is None:
+                value = default
             if value is not None:
                 kwargs[key] = value
         return kwargs
@@ -430,7 +437,7 @@ class LLMAdapter:
             messages.append({"role": "system", "content": task.system_prompt})
         messages.append({"role": "user", "content": user_content})
 
-        kwargs = self._build_completion_kwargs(messages)
+        kwargs = self._build_completion_kwargs(messages, task.config)
 
         # Auto-repair setup (issue #65)
         output_schema = task.config.get("output_schema")

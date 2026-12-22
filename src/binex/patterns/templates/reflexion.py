@@ -9,10 +9,7 @@ from binex.patterns.models import PatternSpec
 
 DEFAULT_PROMPTS = {
     "actor": "Attempt the task",
-    "reflector": (
-        "Reflect on the attempt. Output DONE if satisfactory, "
-        "or provide improvement guidance."
-    ),
+    "reflector": "Reflect on the attempt and say how to improve it",
 }
 
 
@@ -72,6 +69,8 @@ def expand_reflexion(
         "target": f"{spec.id}.actor",
         "max_iterations": max_iter,
         "when": "true",
+        "until": "DONE",
+        "returns": f"{spec.id}.actor",
     }]
 
     return nodes, edges, back_edges

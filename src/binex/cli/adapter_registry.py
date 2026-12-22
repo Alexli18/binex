@@ -51,15 +51,12 @@ def _register_llm_adapter(
     from binex.adapters.llm import LLMAdapter
 
     model = agent.removeprefix("llm://")
-    config = node.config
+    # No settings of *node* here: other nodes with this model use the adapter
+    # too, and each takes its own from its config when it runs (#206).
     dispatcher.register_adapter(
         agent,
         LLMAdapter(
             model=model,
-            api_base=config.get("api_base"),
-            api_key=config.get("api_key"),
-            temperature=config.get("temperature"),
-            max_tokens=config.get("max_tokens"),
             workflow_dir=workflow_dir,
             mcp_manager=mcp_manager,
         ),

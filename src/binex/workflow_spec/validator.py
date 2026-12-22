@@ -7,14 +7,14 @@ import os
 import re
 from collections import deque
 
-from binex.models.workflow import CaoConfig, WorkflowSpec
+from binex.models.refs import WHEN_RE
+from binex.models.workflow import CaoConfig, NodeSpec, WorkflowSpec
 
 logger = logging.getLogger(__name__)
 
 _INTERPOLATION_RE = re.compile(r"\$\{(\w+)\.(\w+)\}")
 
 
-_WHEN_RE = re.compile(r"^\$\{(\w+)\.(\w+)\}\s*(==|!=)\s*(.+)$")
 
 
 def validate_workflow(spec: WorkflowSpec) -> list[str]:
@@ -196,6 +196,18 @@ def _check_entry_nodes(
         errors.append("Workflow has no entry nodes (all nodes have dependencies)")
 
 
+def _condition_sources(spec: WorkflowSpec, node: NodeSpec) -> set[str]:
+    """Nodes that a ``when`` may refer to: the direct dependencies. Every step of
+    a pattern has the pattern's condition, so for a step also those of its first."""
+    group = node.config.get("_pattern_group")
+    if group is None:
+        return set(node.depends_on)
+    return {
+        dep for n in spec.nodes.values() if n.config.get("_pattern_group") == group
+        for dep in n.depends_on
+    }
+
+
 def _check_when_conditions(
     spec: WorkflowSpec, node_ids: set[str], errors: list[str],
 ) -> None:
@@ -203,7 +215,7 @@ def _check_when_conditions(
     for node_id, node in spec.nodes.items():
         if node.when is None:
             continue
-        m = _WHEN_RE.match(node.when.strip())
+        m = WHEN_RE.match(node.when.strip())
         if not m:
             errors.append(
                 f"Node '{node_id}': when condition has invalid syntax: {node.when!r}"
@@ -214,7 +226,7 @@ def _check_when_conditions(
             errors.append(
                 f"Node '{node_id}': when condition references unknown node '{ref_node}'"
             )
-        elif ref_node not in node.depends_on:
+        elif ref_node not in _condition_sources(spec, node):
             errors.append(
                 f"Node '{node_id}': when condition references node '{ref_node}' "
                 f"which is not in depends_on"

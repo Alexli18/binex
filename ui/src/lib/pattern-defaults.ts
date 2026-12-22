@@ -15,7 +15,7 @@ export const PATTERN_DEFAULT_PROMPTS: Record<string, Record<string, string>> = {
   },
   reflexion: {
     actor: 'Attempt the task.',
-    reflector: 'Reflect on the attempt. List what failed and what to improve. Output DONE if satisfactory.',
+    reflector: 'Reflect on the attempt and say how to improve it.',
   },
   scatter: {
     mapper: 'Split the input into independent sub-tasks.',
@@ -35,6 +35,6 @@ export const PATTERN_DEFAULT_PROMPTS: Record<string, Record<string, string>> = {
   plan_execute: {
     planner: 'Create a step-by-step plan with clear success criteria for each step.',
     executor: 'Execute the plan step by step and produce the final result.',
-    verifier: 'Verify execution results against the plan. Output DONE if satisfactory.',
+    verifier: 'Verify the execution results.',
   },
 };

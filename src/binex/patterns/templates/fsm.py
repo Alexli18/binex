@@ -1,4 +1,4 @@
-"""FSM pattern template: one node per state, linear chain with back-edges."""
+"""FSM pattern template: one node per state, run once in the listed order."""
 
 from __future__ import annotations
 
@@ -13,9 +13,11 @@ DEFAULT_PROMPT_TEMPLATE = "{state_name}: Process this state"
 def expand_fsm(
     spec: PatternSpec,
 ) -> tuple[list[NodeSpec], list[tuple[str, str]], list[dict[str, Any]]]:
-    """Expand FSM pattern into state nodes with linear edges and back-edges."""
-    states: list[str] = spec.config.get("states", ["start", "end"])
-    max_iter = spec.config.get("max_iterations", 3)
+    """Expand FSM pattern into a chain of state nodes."""
+    raw = spec.config.get("states") or ["start", "end"]
+    if isinstance(raw, str):  # the visual editor writes "plan, research, write"
+        raw = [name.strip() for name in raw.split(",") if name.strip()]
+    states: list[str] = raw
     group_meta = {"_pattern_group": spec.id, "_pattern_type": "fsm"}
     nodes: list[NodeSpec] = []
 
@@ -58,14 +60,4 @@ def expand_fsm(
     for i in range(len(states) - 1):
         edges.append((f"{spec.id}.{states[i]}", f"{spec.id}.{states[i + 1]}"))
 
-    # Back-edges: each state (except first) can go back to first state
-    back_edges: list[dict[str, Any]] = []
-    for state in states[1:]:
-        back_edges.append({
-            "node_id": f"{spec.id}.{state}",
-            "target": f"{spec.id}.{states[0]}",
-            "max_iterations": max_iter,
-            "when": "true",
-        })
-
-    return nodes, edges, back_edges
+    return nodes, edges, []
