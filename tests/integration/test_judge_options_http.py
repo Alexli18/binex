@@ -17,6 +17,12 @@ from tests.integration.openai_server import OpenAIServer
 RATE_LIMITED = 429
 
 
+@pytest.fixture(autouse=True)
+def _own_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Calibration reports are stored: not in the store of whoever runs the tests."""
+    monkeypatch.setenv("BINEX_STORE_PATH", str(tmp_path / "store"))
+
+
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[OpenAIServer]:
     monkeypatch.setenv("NVIDIA_NIM_API_KEY", "test")

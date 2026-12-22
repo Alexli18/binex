@@ -58,6 +58,7 @@ class InMemoryExecutionStore:
         self._cache_entries: dict[str, CacheEntry] = {}
         self._eval_baselines: dict[tuple[str, str], str] = {}
         self._eval_results: dict[str, dict[str, Any]] = {}
+        self._calibration_reports: dict[str, dict[str, Any]] = {}
 
     async def close(self) -> None:
         pass
@@ -298,6 +299,32 @@ class InMemoryExecutionStore:
 
     async def get_eval_result(self, result_id: str) -> dict[str, Any] | None:
         return self._eval_results.get(result_id)
+
+    async def save_calibration_report(
+        self, report: dict[str, Any], items: list[dict[str, Any]],
+    ) -> str:
+        import uuid
+        from datetime import UTC, datetime
+        report_id = "cal_" + uuid.uuid4().hex[:12]
+        self._calibration_reports[report_id] = {
+            "id": report_id,
+            "name": report["name"],
+            "executed_at": datetime.now(UTC).isoformat(),
+            "report": json.loads(json.dumps(report)),
+            "items": json.loads(json.dumps(items)),
+        }
+        return report_id
+
+    async def list_calibration_reports(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = [
+            {k: v for k, v in row.items() if k != "items"}
+            for row in self._calibration_reports.values()
+        ]
+        rows.sort(key=lambda r: r["executed_at"], reverse=True)
+        return rows[:limit]
+
+    async def get_calibration_report(self, report_id: str) -> dict[str, Any] | None:
+        return self._calibration_reports.get(report_id)
 
 
 __all__ = [

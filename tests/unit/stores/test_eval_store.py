@@ -282,3 +282,27 @@ async def test_sqlite_damaged_eval_row_does_not_hide_the_others(sqlite_store, ra
     assert payloads[good]["total"] == 1
     row = await sqlite_store.get_eval_result(bad)
     assert row is not None and row["payload"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+async def test_calibration_reports_round_trip(backend, tmp_path):
+    store = (
+        InMemoryExecutionStore() if backend == "memory"
+        else SqliteExecutionStore(str(tmp_path / "binex.db"))
+    )
+    try:
+        ids = [
+            await store.save_calibration_report({"name": n, "tpr": None}, [{"id": "a"}])
+            for n in ("first", "second")
+        ]
+        rows = await store.list_calibration_reports()
+        assert [r["id"] for r in rows] == ids[::-1]
+        assert set(rows[0]) == {"id", "name", "executed_at", "report"}
+        assert len(await store.list_calibration_reports(limit=1)) == 1
+        found = await store.get_calibration_report(ids[0])
+        assert found["report"] == {"name": "first", "tpr": None}
+        assert found["items"] == [{"id": "a"}]
+        assert await store.get_calibration_report("nope") is None
+    finally:
+        await store.close()

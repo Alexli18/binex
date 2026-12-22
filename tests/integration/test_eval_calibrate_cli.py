@@ -6,15 +6,21 @@ call is stubbed, answering from the output text so the verdicts are known.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import sqlite3
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
+import httpx
 import litellm
 import pytest
 from click.testing import CliRunner
 
 from binex.cli.main import cli
+from binex.stores.backends.sqlite import SqliteExecutionStore
+from binex.ui.server import create_app
 
 _real = litellm.acompletion
 
@@ -44,6 +50,12 @@ def _node_judge():
         return await _real(**kwargs, mock_response=_node_reply(user))
 
     return fake, calls
+
+
+@pytest.fixture(autouse=True)
+def _own_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Calibration reports are stored: not in the store of whoever runs the tests."""
+    monkeypatch.setenv("BINEX_STORE_PATH", str(tmp_path / "store"))
 
 
 @pytest.fixture
@@ -148,3 +160,78 @@ def test_invalid_file_exits_2(tmp_path: Path) -> None:
     path.write_text("name: c\njudge: {judge: r}\nitems: []\n")
     result = _invoke(str(path), "--yes", judge=_node_judge()[0])
     assert result.exit_code == 2 and "at least one item" in result.output
+
+
+# -- saved reports (#180) ----------------------------------------------------
+
+def _get(path: str) -> httpx.Response:
+    async def get() -> httpx.Response:
+        transport = httpx.ASGITransport(app=create_app())
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            return await client.get(f"/api/v1/eval/calibrations{path}")
+
+    return asyncio.run(get())
+
+
+def _saved() -> list[dict[str, Any]]:
+    return _get("").json()["calibrations"]
+
+
+def test_the_report_is_saved_with_the_judged_outputs(node_set: Path) -> None:
+    judge, _ = _node_judge()
+    result = _invoke(str(node_set), "--yes", "--json", judge=judge)
+    printed = json.loads(result.stdout)
+
+    [row] = _saved()
+    assert f"Saved report {row['id']}" in result.stderr
+    assert (row["name"], row["model"], row["split"], row["readable"]) == (
+        "polite-judge", "gpt-4o-mini", "dev", True)
+    assert "items" not in row
+    saved = _get(f"/{row['id']}").json()
+    assert {k: saved[k] for k in printed} == printed
+    assert saved["rubric"] == "The answer must be polite." and saved["file_changed"] is False
+    items = {i["id"]: i for i in saved["items"]}
+    assert len(items) == 5
+    assert items["rude2"] == {
+        "id": "rude2", "split": "dev", "output": "Thank you, figure it out.",
+        "label": "fail", "judge": "passed", "reason": "polite",
+    }
+
+    node_set.write_text(node_set.read_text() + "# edited\n")
+    assert _get(f"/{row['id']}").json()["file_changed"] is True
+    node_set.unlink()
+    assert _get(f"/{row['id']}").json()["file_changed"] is None
+    assert _get("/nope").status_code == 404
+
+
+def test_no_save_and_declining_store_nothing(node_set: Path) -> None:
+    judge, _ = _node_judge()
+    result = _invoke(str(node_set), "--yes", "--no-save", judge=judge)
+    assert "Agreement" in result.stdout and "Saved" not in result.stderr
+    _invoke(str(node_set), judge=judge, input_text="n\n")
+    assert _saved() == []
+
+
+def test_a_failed_save_does_not_lose_the_paid_report(
+    node_set: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def broken(*_: Any) -> str:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(SqliteExecutionStore, "save_calibration_report", broken)
+    judge, _ = _node_judge()
+    result = _invoke(str(node_set), "--yes", "--json", judge=judge)
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["total"] == 5
+    assert "Warning: the report was not saved: disk full" in result.stderr
+
+
+def test_a_damaged_report_does_not_hide_the_others(node_set: Path, tmp_path: Path) -> None:
+    judge, _ = _node_judge()
+    for _i in range(2):
+        _invoke(str(node_set), "--yes", judge=judge)
+    newest, _older = _saved()
+    with sqlite3.connect(tmp_path / "store" / "binex.db") as con:
+        con.execute("UPDATE calibration_reports SET report = '{' WHERE id = ?", (newest["id"],))
+    assert [r["readable"] for r in _saved()] == [False, True]
+    assert _get(f"/{newest['id']}").json()["error_code"] == "calibration_unreadable"

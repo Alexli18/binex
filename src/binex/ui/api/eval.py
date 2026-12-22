@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query
@@ -83,3 +85,65 @@ async def get_eval_baselines(suite: str = Query(...)) -> dict[str, Any]:
             for case_id, run_id in baselines.items()
         ],
     }
+
+
+@router.get("/calibrations")
+async def list_calibrations(limit: int = Query(default=50, ge=1, le=500)) -> dict[str, Any]:
+    """Saved judge calibration reports, newest first, in short (#180)."""
+    exec_store, _ = _get_stores()
+    try:
+        rows = await exec_store.list_calibration_reports(limit=limit)
+    finally:
+        await exec_store.close()
+    return {"calibrations": [
+        {
+            "id": row["id"],
+            "name": row["name"],
+            "executed_at": row["executed_at"],
+            "readable": row["report"] is not None,
+            **{
+                key: (row["report"] or {}).get(key)
+                for key in ("model", "split", "total", "decided", "agreement")
+            },
+        }
+        for row in rows
+    ]}
+
+
+@router.get("/calibrations/{report_id}")
+async def get_calibration(report_id: str) -> dict[str, Any]:
+    """One report with the judged outputs.
+
+    ``file_changed`` compares the calibration file with the one that was used;
+    null when the file cannot be read any more.
+    """
+    exec_store, _ = _get_stores()
+    try:
+        row = await exec_store.get_calibration_report(report_id)
+    finally:
+        await exec_store.close()
+    if row is None:
+        raise APIError(
+            404, "calibration_not_found", f"Calibration report '{report_id}' not found",
+        )
+    if row["report"] is None or row["items"] is None:
+        raise APIError(
+            500, "calibration_unreadable",
+            f"Calibration report '{report_id}' cannot be read: the stored row is damaged",
+        )
+    return {
+        **row["report"],
+        "id": row["id"],
+        "executed_at": row["executed_at"],
+        "items": row["items"],
+        "file_changed": await asyncio.to_thread(_file_changed, row["report"]),
+    }
+
+
+def _file_changed(report: dict[str, Any]) -> bool | None:
+    from binex.eval.calibration import file_hash
+
+    try:
+        return bool(file_hash(Path(report["file"])) != report["file_hash"])
+    except OSError:
+        return None

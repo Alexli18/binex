@@ -172,5 +172,24 @@ class ExecutionStore(Protocol):
         """Retrieve one row by id, same shape as list_eval_results; None if missing."""
         ...
 
+    async def save_calibration_report(
+        self, report: dict[str, Any], items: list[dict[str, Any]],
+    ) -> str:
+        """Persist a judge calibration report (#180); returns its generated id.
+
+        *items* hold the judged outputs. They are stored apart from the report,
+        so that listing reports does not read them.
+        """
+        ...
+
+    async def list_calibration_reports(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Recent reports, newest first: id, name, executed_at and ``report``
+        (None when the stored row cannot be read)."""
+        ...
+
+    async def get_calibration_report(self, report_id: str) -> dict[str, Any] | None:
+        """One report with its ``items`` as well; None if missing."""
+        ...
+
 
 __all__ = ["ExecutionStore"]

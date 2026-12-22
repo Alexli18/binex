@@ -1,7 +1,7 @@
 import { countByStatus, money, percent, percentRange } from './format';
 import type { EvalExecutionDetail } from './types';
 
-function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
+export function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div>
       <div className="text-[11px] uppercase tracking-wider text-[#80808a]">{label}</div>
