@@ -78,7 +78,7 @@ async def test_a_failing_migration_is_not_swallowed(tmp_path, monkeypatch):
 # Backup before migrating, and upgrade from a database a real release wrote.
 # ---------------------------------------------------------------------------
 
-_V081_DB = Path(__file__).parents[2] / "fixtures" / "sqlite" / "binex-v0.8.1.db"
+_FIXTURES = Path(__file__).parents[2] / "fixtures" / "sqlite"
 
 
 def _backups(db: Path) -> list[Path]:
@@ -97,9 +97,10 @@ def _legacy_db(db: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_v081_database_upgrades_and_keeps_runs(tmp_path):
+@pytest.mark.parametrize("release", ["0.8.1", "0.9.0"])
+async def test_released_database_upgrades_and_keeps_runs(tmp_path, release):
     db = tmp_path / "binex.db"
-    shutil.copyfile(_V081_DB, db)
+    shutil.copyfile(_FIXTURES / f"binex-v{release}.db", db)
     with sqlite3.connect(db) as con:
         (run_id,) = con.execute("SELECT run_id FROM runs").fetchone()
 

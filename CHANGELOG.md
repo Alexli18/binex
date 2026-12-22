@@ -1,12 +1,13 @@
 # Changelog
 
-## Unreleased
+## v0.10.0
+
+*2026-12-22 — Judge options for reasoning models and rate-limited providers, and one retry loop shared by LLM nodes and eval judges. Read the upgrade notes: failing calls now behave differently.*
 
 ### Upgrade notes
 
 - **Judge calls are retried.** A node `judge:` or a suite `llm_judge` that hits a rate limit, a 5xx, a timeout or a dropped connection is now tried up to 3 times before it becomes an `error`, so a judge outage takes longer to surface. Set `max_attempts: 1` in the judge options for the old behaviour. (#171)
 - **Truncated judge replies are an `error`.** A judge reply cut at the token limit (`finish_reason: length`) used to count if it began with a verdict. (#171)
-
 - **LLM nodes make fewer requests on failure.** A failing `llm://` call now makes at most 3 requests. It used to make up to 9 with OpenAI-compatible providers, because the SDK client retried inside each of our attempts. The wait between attempts now follows the server's `Retry-After` (at most 60 s). If you relied on the extra attempts, set a `retry_policy` on the node. (#172)
 
 ### Features
