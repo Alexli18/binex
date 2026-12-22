@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from binex.models.judge_options import JudgeOptions
+
 
 class EvalThresholds(BaseModel):
     """Comparison thresholds — None means the threshold is not enforced.
@@ -95,6 +97,8 @@ class EvalAssert(BaseModel):
     model: str | None = None
     # How much of the output the judge sees (default: BINEX_JUDGE_MAX_CHARS or 8000).
     max_chars: int | None = Field(default=None, gt=0)
+    # Model parameters, verdict position, retry and rate limit (#171)
+    options: JudgeOptions | None = None
 
     # tool_called / tool_not_called (#155): recorded tool calls of the node (or
     # of every node when `node` is not set).
@@ -141,6 +145,8 @@ class EvalAssert(BaseModel):
             raise ValueError("Assert of type 'json_path' requires 'path'")
         if self.max_chars is not None and t != "llm_judge":
             raise ValueError("'max_chars' applies only to asserts of type 'llm_judge'")
+        if self.options is not None and t != "llm_judge":
+            raise ValueError("'options' applies only to asserts of type 'llm_judge'")
         if t == "llm_judge":
             if self.prompt is None:
                 raise ValueError("Assert of type 'llm_judge' requires 'prompt'")

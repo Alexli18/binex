@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from binex.eval.judge_call import JudgeReplyError, JudgeSkippedError, call_judge
 from binex.eval.node_assertions import JudgeFn, JudgeStatus
 from binex.models.assertion import Assertion
 
@@ -28,6 +30,15 @@ _SYSTEM = (
     "a single line: 'PASS: <reason>' or 'FAIL: <reason>'. If the output does not "
     "contain enough information to decide, reply 'UNKNOWN: <what is missing>' "
     "instead of guessing. Be concise."
+)
+
+_SYSTEM_VERDICT_LAST = (
+    "You are a strict evaluation judge. Given a RUBRIC and the OUTPUT of an "
+    "automated step, decide whether the output satisfies the rubric. First "
+    "reason briefly about the evidence. Then write the verdict on the last line, "
+    "on its own: 'PASS: <reason>' or 'FAIL: <reason>'. If the output does not "
+    "contain enough information to decide, make the last line "
+    "'UNKNOWN: <what is missing>' instead of guessing. Write nothing after it."
 )
 
 DEFAULT_JUDGE_MAX_CHARS = 8000
@@ -116,6 +127,35 @@ def parse_verdict(text: str) -> tuple[JudgeStatus, str]:
     return "error", f"unparseable judge reply: {stripped[:120]!r}"
 
 
+# The verdict word, optionally after "Verdict:" and inside Markdown emphasis, then
+# a separator or the end of the line: "PASS or FAIL" and "PASS/FAIL" do not match.
+_LAST_LINE_RE = re.compile(
+    r"[\s*_`#>]*(?:(?:final\s+)?verdict[\s*_`]*:)?[\s*_`]*"
+    r"(pass|fail|unknown)[*_`]*\s*(?:[:.,\u2013\u2014-][\s*_`]*(.*))?",
+    re.IGNORECASE,
+)
+_VERDICT_STATUS: dict[str, JudgeStatus] = {
+    "pass": "passed", "fail": "failed", "unknown": "unknown",
+}
+_REASONING_TAIL_CHARS = 300
+
+
+def parse_last_verdict(text: str) -> tuple[JudgeStatus, str]:
+    """Parse a reply that reasons first and ends with the verdict line (#171).
+
+    Only the last non-empty line counts: a verdict word inside the reasoning
+    ("this is not a PASS") is never taken for the verdict. Without a reason on
+    that line, the end of the reasoning is the reason.
+    """
+    reasoning, _, last = text.strip().rpartition("\n")
+    match = _LAST_LINE_RE.fullmatch(last.strip())
+    if match is None:
+        return "error", f"unparseable judge reply: no verdict on the last line: {last[:120]!r}"
+    word = match.group(1).lower()
+    reason = (match.group(2) or "").strip() or reasoning.strip()[-_REASONING_TAIL_CHARS:]
+    return _VERDICT_STATUS[word], reason or word
+
+
 def make_judge(
     default_model: str | None = None,
     *,
@@ -131,11 +171,6 @@ def make_judge(
     """
 
     async def _judge(assertion: Assertion, content: str) -> tuple[JudgeStatus, str]:
-        import litellm
-
-        from binex.llm_runtime import quiet_litellm
-        quiet_litellm()
-
         resolved = resolve_judge_model(assertion.judge_model or default_model)
         rubric = assertion.judge or ""
         try:
@@ -144,28 +179,19 @@ def make_judge(
             return "error", str(exc)
         clip = clip_for_judge(content, limit)
         user = f"RUBRIC:\n{rubric}\n\nOUTPUT:\n{clip.text}"
-        messages = [
-            {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": user},
-        ]
-        reservation = await ledger.reserve(resolved, _SYSTEM + user) if ledger else None
-        if reservation is not None and not reservation.allowed:
-            return "error", reservation.reason
-        resp = None
+        options = assertion.judge_options
+        verdict_last = options is not None and options.verdict == "last"
         try:
-            resp = await litellm.acompletion(
-                model=resolved, messages=messages, temperature=0,
+            reply = await call_judge(
+                resolved, _SYSTEM_VERDICT_LAST if verdict_last else _SYSTEM, user,
+                options=options, ledger=ledger, task_id=task_id,
             )
-            reply = resp["choices"][0]["message"]["content"] or ""
+        except (JudgeSkippedError, JudgeReplyError) as exc:
+            return "error", str(exc)
         except Exception as exc:  # noqa: BLE001 — judge must never crash the run
             logger.warning("judge call failed (%s): %s", resolved, exc)
             return "error", f"{type(exc).__name__}: {exc}"
-        finally:
-            if ledger is not None and reservation is not None:
-                await ledger.settle(
-                    reservation, task_id=task_id, model=resolved, response=resp,
-                )
-        status, reason = parse_verdict(reply)
+        status, reason = parse_last_verdict(reply) if verdict_last else parse_verdict(reply)
         return apply_truncation(status, reason, clip, "judge_max_chars")
 
     return _judge
@@ -178,6 +204,7 @@ __all__ = [
     "apply_truncation",
     "clip_for_judge",
     "make_judge",
+    "parse_last_verdict",
     "parse_verdict",
     "resolve_judge_max_chars",
     "resolve_judge_model",

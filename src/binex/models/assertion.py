@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, model_validator
 
+from binex.models.judge_options import JudgeOptions
+
 
 class Assertion(BaseModel):
     """A single post-execution check on a node's output or metrics.
@@ -35,6 +37,8 @@ class Assertion(BaseModel):
     # How much of the output the judge sees (default: BINEX_JUDGE_MAX_CHARS or 8000).
     # A PASS on output longer than this is an error — the rest was never seen.
     judge_max_chars: int | None = Field(default=None, gt=0)
+    # Model parameters, verdict position, retry and rate limit (#171)
+    judge_options: JudgeOptions | None = None
 
     @model_validator(mode="after")
     def _at_least_one_check(self) -> Assertion:
@@ -53,6 +57,8 @@ class Assertion(BaseModel):
             raise ValueError("judge_model requires a judge rubric")
         if self.judge_max_chars is not None and self.judge is None:
             raise ValueError("judge_max_chars requires a judge rubric")
+        if self.judge_options is not None and self.judge is None:
+            raise ValueError("judge_options requires a judge rubric")
         return self
 
     def label(self) -> str:

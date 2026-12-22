@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Upgrade notes
+
+- **Judge calls are retried.** A node `judge:` or a suite `llm_judge` that hits a rate limit, a 5xx, a timeout or a dropped connection is now tried up to 3 times before it becomes an `error`, so a judge outage takes longer to surface. Set `max_attempts: 1` in the judge options for the old behaviour. (#171)
+- **Truncated judge replies are an `error`.** A judge reply cut at the token limit (`finish_reason: length`) used to count if it began with a verdict. (#171)
+
+### Features
+
+- **Judge options.** `judge_options:` (node) / `options:` (suite `llm_judge`): `max_tokens`, `reasoning_effort`, `extra_body`, `timeout`, `api_base`, reasoning-first verdicts (`verdict: last`), `max_attempts` and a requests-per-minute limit (`rpm`). `eval calibrate` honours them and reports retried requests. See [Judge options](https://alexli18.github.io/binex/eval/#judge-options). (#171)
+
 ## v0.9.0
 
 *2026-12-22 — LLM judges you can trust and pay for honestly, an eval toolkit for reliability (repeated trials, confidence intervals, judge calibration, tool-call and environment asserts), and the fixes from the 2026-12 engineering audit. Read the upgrade notes: several checks got stricter.*

@@ -21,6 +21,7 @@ import uuid
 from dataclasses import dataclass
 
 from binex.models.cost import BudgetConfig, CostRecord
+from binex.models.judge_options import JudgeOptions
 from binex.stores.execution_store import ExecutionStore
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,8 @@ logger = logging.getLogger(__name__)
 # gates the call — the recorded cost is always the actual one. Reasoning models
 # get REASONING_COMPLETION_TOKENS instead (model_catalog, #158).
 JUDGE_COMPLETION_TOKENS = 80
+# `verdict: last` asks for written reasoning before the verdict (#171).
+JUDGE_REASONED_COMPLETION_TOKENS = 400
 
 JUDGE_TASK_SUFFIX = "::judge"
 
@@ -38,14 +41,28 @@ def judge_task_id(node_id: str) -> str:
     return f"{node_id}{JUDGE_TASK_SUFFIX}"
 
 
-def estimate_judge_cost(model: str, prompt_text: str) -> float | None:
+def judge_completion_tokens(model: str, options: JudgeOptions | None = None) -> int:
+    """Completion tokens to expect from one judge call, capped by ``max_tokens``."""
+    from binex.model_catalog import expected_completion_tokens
+
+    reasoned = options is not None and options.verdict == "last"
+    expected = expected_completion_tokens(
+        model, JUDGE_REASONED_COMPLETION_TOKENS if reasoned else JUDGE_COMPLETION_TOKENS,
+    )
+    if options is not None and options.max_tokens is not None:
+        return min(expected, options.max_tokens)
+    return expected
+
+
+def estimate_judge_cost(
+    model: str, prompt_text: str, options: JudgeOptions | None = None,
+) -> float | None:
     """Estimated cost of one judge call, or None when the model is unpriced."""
     # Lazy: cost_simulation imports litellm, which costs ~1.5s at CLI startup.
     from binex.cost_simulation import price_tokens
-    from binex.model_catalog import expected_completion_tokens
     from binex.trace.semantic_judge import count_tokens
 
-    completion = expected_completion_tokens(model, JUDGE_COMPLETION_TOKENS)
+    completion = judge_completion_tokens(model, options)
     return price_tokens(model, count_tokens(model, prompt_text), completion)
 
 
@@ -77,14 +94,20 @@ class JudgeLedger:
         self.reserved = 0.0
         self.spent = 0.0
         self.calls = 0
+        self.retries = 0  # repeated requests after a transient failure (#171)
         self.exceeded = False  # a call was refused under policy "stop"
 
-    async def reserve(self, model: str, prompt_text: str) -> Reservation:
+    def count_retry(self) -> None:
+        self.retries += 1
+
+    async def reserve(
+        self, model: str, prompt_text: str, options: JudgeOptions | None = None,
+    ) -> Reservation:
         """Check the budget for one call and hold its estimate until settled."""
         if self._budget is None:
             return Reservation(allowed=True)
         # May fetch the OpenRouter catalog (blocking I/O): off the event loop.
-        estimate = await asyncio.to_thread(estimate_judge_cost, model, prompt_text)
+        estimate = await asyncio.to_thread(estimate_judge_cost, model, prompt_text, options)
         if estimate is None:
             logger.warning(
                 "judge model %r has no known price; the call cannot be checked "
@@ -141,5 +164,6 @@ __all__ = [
     "JudgeLedger",
     "Reservation",
     "estimate_judge_cost",
+    "judge_completion_tokens",
     "judge_task_id",
 ]

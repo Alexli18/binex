@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from binex.eval import checks
 from binex.eval.judge import apply_truncation, clip_for_judge, resolve_judge_max_chars
+from binex.eval.judge_call import call_judge
 from binex.eval.judge_ledger import JudgeLedger, judge_task_id
 from binex.eval.models import AssertResult, EvalAssert, EvalCase
+from binex.models.judge_options import JudgeOptions
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
 
@@ -293,8 +296,40 @@ def _eval_json_path(idx: int, assert_def: EvalAssert, content: str) -> AssertRes
     )
 
 
-class JudgeSkippedError(RuntimeError):
-    """The judge was not called: the call would exceed the workflow budget."""
+def _judge_system(verdict_last: bool) -> str:
+    verdict, reason = '"verdict": "pass" | "fail" | "unknown"', '"reason": "brief explanation"'
+    if verdict_last:
+        shape = f"{{{reason}, {verdict}}}"
+        order = "Write the reason first and derive the verdict from it. "
+    else:
+        shape, order = f"{{{verdict}, {reason}}}", ""
+    return (
+        f"You are an AI output evaluator. Respond ONLY with valid JSON: {shape}. {order}"
+        'Use "unknown" when the output does not contain enough information to '
+        "decide, instead of guessing. Do not include any other text."
+    )
+
+
+def _last_json_object(text: str) -> dict[str, Any] | None:
+    """The JSON object a reply ends with, or None.
+
+    For ``verdict: last``: a model may reason in prose, even quoting JSON,
+    before its answer. Only a closing code fence may follow the object, so a
+    verdict quoted in the reasoning is not taken for the answer.
+    """
+    body = re.sub(r"\s*```\s*$", "", text).rstrip()
+    decoder = json.JSONDecoder()
+    pos = 0
+    while (start := body.find("{", pos)) != -1:
+        try:
+            value, end = decoder.raw_decode(body, start)
+        except json.JSONDecodeError:
+            pos = start + 1
+            continue
+        if end == len(body):
+            return value if isinstance(value, dict) else None
+        pos = end
+    return None
 
 
 async def _call_llm_judge(
@@ -302,45 +337,28 @@ async def _call_llm_judge(
     prompt: str,
     model: str,
     *,
+    options: JudgeOptions | None = None,
     ledger: JudgeLedger | None = None,
     task_id: str = "judge",
 ) -> dict[str, Any]:
-    """Call litellm for an llm_judge assert and return the parsed JSON object.
+    """Call the model for an llm_judge assert and return the parsed JSON object.
 
     The reply goes through the shared ``repair_json_text`` (strips a Markdown
     fence, trailing commas). The type of ``pass`` is checked by the caller.
     """
-    import litellm
-
-    from binex.llm_runtime import quiet_litellm
     from binex.runtime.json_repair import repair_json_text
-    quiet_litellm()
 
-    system = (
-        "You are an AI output evaluator. Respond ONLY with valid JSON: "
-        '{"verdict": "pass" | "fail" | "unknown", "reason": "brief explanation"}. '
-        'Use "unknown" when the output does not contain enough information to '
-        "decide, instead of guessing. Do not include any other text."
+    verdict_last = options is not None and options.verdict == "last"
+    raw = await call_judge(
+        model, _judge_system(verdict_last),
+        f"Output to evaluate:\n{content}\n\nEvaluation instruction:\n{prompt}",
+        options=options, ledger=ledger, task_id=task_id,
     )
-    user_msg = f"Output to evaluate:\n{content}\n\nEvaluation instruction:\n{prompt}"
-
-    reservation = await ledger.reserve(model, system + user_msg) if ledger else None
-    if reservation is not None and not reservation.allowed:
-        raise JudgeSkippedError(reservation.reason)
-    response = None
-    try:
-        response = await litellm.acompletion(
-            model=model,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user_msg},
-            ],
-            temperature=0,
-        )
-    finally:
-        if ledger is not None and reservation is not None:
-            await ledger.settle(reservation, task_id=task_id, model=model, response=response)
-    raw = response.choices[0].message.content or ""
+    if verdict_last:
+        last = _last_json_object(raw)
+        if last is None:
+            raise ValueError(f"judge reply does not end with a JSON object: {raw[-120:]!r}")
+        return last
     repaired = repair_json_text(raw)
     if repaired is None:
         raise ValueError(f"judge reply is not JSON: {raw[:120]!r}")
@@ -394,7 +412,8 @@ async def _eval_llm_judge(
         clip = clip_for_judge(content, resolve_judge_max_chars(assert_def.max_chars))
         verdict = await _call_llm_judge(
             clip.text, assert_def.prompt, assert_def.model,  # type: ignore[arg-type]
-            ledger=ledger, task_id=judge_task_id(assert_def.node or "terminal"),
+            options=assert_def.options, ledger=ledger,
+            task_id=judge_task_id(assert_def.node or "terminal"),
         )
         judged = _verdict_status(verdict)
         if judged.startswith("error: "):

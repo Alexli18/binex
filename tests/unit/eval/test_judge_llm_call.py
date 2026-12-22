@@ -51,7 +51,8 @@ async def test_fail_reply_parsed():
 
 
 @pytest.mark.asyncio
-async def test_llm_exception_is_an_error_not_a_rejection():
+async def test_llm_exception_is_an_error_not_a_rejection(monkeypatch):
+    monkeypatch.setattr("binex.eval.judge_call.RETRY_BACKOFF", 0)
     judge = make_judge()
     mock = AsyncMock(side_effect=ConnectionError("api down"))
 
@@ -72,7 +73,7 @@ async def test_empty_reply_is_an_error():
         status, reason = await judge(_assertion(), "anything")
 
     assert status == "error"
-    assert "unparseable" in reason
+    assert reason.startswith("empty_or_truncated_reply")
 
 
 @pytest.mark.asyncio
