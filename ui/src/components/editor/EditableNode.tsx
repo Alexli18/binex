@@ -24,6 +24,8 @@ export interface EditableNodeData {
   config: Record<string, unknown>;
   color: string;
   tools?: string[];
+  /** Node-level `budget` (max cost in USD), not a model parameter. */
+  budget?: number;
 }
 
 function EditableNodeInner({ data, id, selected }: NodeProps<EditableNodeData>) {
@@ -32,6 +34,7 @@ function EditableNodeInner({ data, id, selected }: NodeProps<EditableNodeData>) 
   const [label, setLabel] = useState(data.label);
   const [agent, setAgent] = useState(data.agent);
   const [config, setConfig] = useState<Record<string, unknown>>(data.config || {});
+  const [budget, setBudget] = useState(data.budget);
   const [tools, setTools] = useState<string[]>(data.tools || []);
   const [promptPanelOpen, setPromptPanelOpen] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
@@ -71,7 +74,14 @@ function EditableNodeInner({ data, id, selected }: NodeProps<EditableNodeData>) 
   const updateLabel = useCallback((newLabel: string) => {
     setLabel(newLabel);
     data.label = newLabel;
-  }, [data]);
+    notifyChange();
+  }, [data, notifyChange]);
+
+  const updateBudget = useCallback((value: number | undefined) => {
+    setBudget(value);
+    data.budget = value;
+    notifyChange();
+  }, [data, notifyChange]);
 
   const toggleTool = useCallback((uri: string) => {
     setTools((prev) => {
@@ -245,11 +255,16 @@ function EditableNodeInner({ data, id, selected }: NodeProps<EditableNodeData>) 
             <CollapsibleSection title="Advanced">
               <div>
                 <label className="text-slate-400 block mb-0.5">Budget Limit ($)</label>
-                <Input type="number" step="0.01" value={(config.budget_limit as number) || ''}
-                  onChange={(e) => updateConfig('budget_limit', parseFloat(e.target.value) || undefined)}
+                <Input type="number" step="0.01" value={budget ?? ''}
+                  onChange={(e) => updateBudget(parseFloat(e.target.value) || undefined)}
                   placeholder="No limit"
                   className="h-7 bg-slate-700 border-slate-600 text-slate-200"
                   onClick={(e) => e.stopPropagation()} />
+                {config.budget_limit !== undefined && (
+                  <p className="mt-0.5 text-amber-400">
+                    config.budget_limit: {String(config.budget_limit)} in the file has no effect. Set the limit here.
+                  </p>
+                )}
               </div>
             </CollapsibleSection>
           </>

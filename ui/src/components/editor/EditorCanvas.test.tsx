@@ -29,7 +29,8 @@ vi.mock('reactflow', async (importOriginal) => {
   };
 });
 
-vi.mock('./NodePalette', () => ({
+vi.mock('./NodePalette', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./NodePalette')>()),
   NodePalette: () => <div data-testid="node-palette" />,
 }));
 

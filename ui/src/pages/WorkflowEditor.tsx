@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { useNodesState, useEdgesState, type Node, type Edge } from 'reactflow';
-import yaml from 'js-yaml';
+import { useNodesState, useEdgesState } from 'reactflow';
 import { EditorToolbar, type EditorMode } from '@/components/editor/EditorToolbar';
 import { EditorCanvas } from '@/components/editor/EditorCanvas';
 import { EditorYaml } from '@/components/editor/EditorYaml';
@@ -12,141 +11,11 @@ import { useWorkflows, useWorkflow, useSaveWorkflow } from '../hooks/useWorkflow
 import { useCreateRun } from '../hooks/useRuns';
 import { shouldAutoSelectFirstWorkflow } from '@/lib/editor-autoselect';
 import { parseWorkflowYaml, type WorkflowNode, type WorkflowEdge } from '../lib/yaml-to-graph';
-import { graphToYaml } from '../lib/graph-to-yaml';
+import { applyGraphToYaml, yamlToRfGraph, type WorkflowGraph } from '../lib/workflow-graph';
 import { api } from '../lib/api';
 import { toast } from 'sonner';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { Input } from '@/components/ui/input';
-
-// ---------------------------------------------------------------------------
-// Helpers (kept local — only used by the orchestrator)
-// ---------------------------------------------------------------------------
-
-/**
- * Maps agent URI prefixes to a node type and a border/icon colour.
- *
- * Hex values are taken directly from the design-tokens palette so that
- * EditableNode's inline `style={{ borderColor }}` stays in sync with the
- * Tailwind classes used in read-only CustomNode:
- *   llm    → violet-500  (#8b5cf6)
- *   local  → cyan-500    (#06b6d4)
- *   a2a    → indigo-500  (#6366f1)
- *   human  → amber-500   (#f59e0b)
- */
-function agentToNodeType(agent: string): { nodeType: string; color: string } {
-  if (agent.startsWith('llm://')) return { nodeType: 'llm', color: '#e8a020' };
-  if (agent.startsWith('local://')) return { nodeType: 'local', color: '#22d3ee' };
-  if (agent.startsWith('human://')) {
-    if (agent.includes('input')) return { nodeType: 'human-input', color: '#22c55e' };
-    return { nodeType: 'human-approve', color: '#22c55e' };
-  }
-  if (agent.startsWith('a2a://')) return { nodeType: 'a2a', color: '#f472b6' };
-  if (agent.startsWith('cao://')) return { nodeType: 'cao', color: '#f97316' };
-  return { nodeType: 'local', color: '#22d3ee' };
-}
-
-interface ParsedYamlWorkflow {
-  name?: string;
-  schedule?: string;
-  mcp_servers?: Record<string, unknown>;
-  nodes?: Record<string, {
-    agent?: string;
-    pattern?: string;
-    model?: string;
-    steps?: Record<string, { model?: string; prompt?: string; max_retries?: number }>;
-    depends_on?: string[];
-    config?: Record<string, unknown>;
-    system_prompt?: string;
-    inputs?: Record<string, string>;
-    outputs?: string[];
-    tools?: string[];
-    cao?: Record<string, unknown>;
-  }>;
-}
-
-interface YamlParseResult {
-  nodes: Node[];
-  edges: Edge[];
-  mcpServers: Record<string, unknown>;
-  schedule: string;
-}
-
-function yamlToRfGraph(yamlContent: string): YamlParseResult {
-  if (!yamlContent.trim()) return { nodes: [], edges: [], mcpServers: {}, schedule: '' };
-  const parsed = yaml.load(yamlContent) as ParsedYamlWorkflow;
-  if (!parsed?.nodes) return { nodes: [], edges: [], mcpServers: {}, schedule: '' };
-
-  const entries = Object.entries(parsed.nodes);
-  const nodes: Node[] = entries.map(([id, spec], i) => {
-    const isPattern = !!spec.pattern;
-    const agent = isPattern ? `pattern://${spec.pattern}` : (spec.agent ?? 'local://echo');
-    const { nodeType, color } = isPattern
-      ? { nodeType: 'pattern', color: '#a78bfa' }
-      : agentToNodeType(agent);
-
-    const patternModel = spec.model?.startsWith('llm://')
-      ? spec.model.slice(6)
-      : spec.model;
-
-    const parsedSteps = spec.steps
-      ? Object.fromEntries(
-          Object.entries(spec.steps).map(([k, v]) => [
-            k,
-            {
-              model: v.model?.startsWith('llm://') ? v.model.slice(6) : (v.model ?? ''),
-              prompt: v.prompt ?? '',
-              ...(v.max_retries !== undefined ? { max_retries: v.max_retries } : {}),
-            },
-          ]),
-        )
-      : undefined;
-
-    const config: Record<string, unknown> = {
-      ...spec.config,
-      ...(spec.system_prompt ? { system_prompt: spec.system_prompt } : {}),
-      ...(spec.cao ?? {}),
-    };
-    if (isPattern) {
-      if (patternModel) config.model = patternModel;
-      if (parsedSteps) config.steps = parsedSteps;
-      if (Array.isArray(config.states)) {
-        config.states = (config.states as string[]).join(',');
-      }
-    }
-
-    return {
-      id,
-      type: 'editable',
-      position: { x: 250, y: i * 120 + 50 },
-      data: {
-        label: id,
-        nodeType,
-        agent,
-        config,
-        system_prompt: spec.system_prompt,
-        inputs: spec.inputs,
-        outputs: spec.outputs,
-        tools: spec.tools ?? [],
-        color,
-      },
-    };
-  });
-
-  const edges: Edge[] = [];
-  for (const [id, spec] of entries) {
-    if (spec.depends_on) {
-      for (const dep of spec.depends_on) {
-        edges.push({ id: `${dep}->${id}`, source: dep, target: id });
-      }
-    }
-  }
-  return {
-    nodes,
-    edges,
-    mcpServers: parsed.mcp_servers ?? {},
-    schedule: parsed.schedule ?? '',
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Main orchestrator
@@ -172,6 +41,7 @@ export default function WorkflowEditor() {
   const [graphNodes, setGraphNodes] = useState<WorkflowNode[]>([]);
   const [graphEdges, setGraphEdges] = useState<WorkflowEdge[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [graphError, setGraphError] = useState<string | null>(null);
   const [showSaveAs, setShowSaveAs] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const [fileFilter, setFileFilter] = useState('');
@@ -186,6 +56,27 @@ export default function WorkflowEditor() {
 
   const isDirty = content !== originalContent;
 
+  // Read by timers and by the loading effect, which must see the latest values
+  // without re-running when they change.
+  const latest = useRef({ content, originalContent, mode, rfNodes, rfEdges, mcpServers, schedule });
+  latest.current = { content, originalContent, mode, rfNodes, rfEdges, mcpServers, schedule };
+  // The text the graph was built from; visual edits are patched into it.
+  const baseRef = useRef('');
+  const loadedPathRef = useRef<string | null>(null);
+  // Remounts the canvas with a new graph: nodes keep their form state by id.
+  const [graphVersion, setGraphVersion] = useState(0);
+
+  const showGraph = useCallback((text: string, graph: WorkflowGraph) => {
+    if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current);
+    syncDebounceRef.current = null;
+    baseRef.current = text;
+    setRfNodes(graph.nodes);
+    setRfEdges(graph.edges);
+    setMcpServers(graph.mcpServers as Record<string, McpServerConfig>);
+    setSchedule(graph.schedule);
+    setGraphVersion((v) => v + 1);
+  }, [setRfNodes, setRfEdges]);
+
   const filteredFiles = useMemo(() => {
     const list = workflows ?? [];
     if (!fileFilter) return list;
@@ -195,24 +86,22 @@ export default function WorkflowEditor() {
 
   // Load file content when workflow data arrives or selected path changes
   useEffect(() => {
-    if (workflowData?.content != null) {
-      setContent(workflowData.content);
-      setOriginalContent(workflowData.content);
-      // Extract workflow-level settings from YAML
-      try {
-        const result = yamlToRfGraph(workflowData.content);
-        setMcpServers((result.mcpServers ?? {}) as Record<string, McpServerConfig>);
-        setSchedule(result.schedule ?? '');
-        // If in visual mode, also sync RF nodes/edges
-        if (mode === 'visual') {
-          setRfNodes(result.nodes);
-          setRfEdges(result.edges);
-        }
-      } catch {
-        // parse error handled by debounced effect
-      }
+    if (workflowData?.content == null) return;
+    const fetched = workflowData.content;
+    const samePath = loadedPathRef.current === selectedPath;
+    loadedPathRef.current = selectedPath;
+    // A refetch of what we loaded or saved must not discard edits made since.
+    if (samePath && fetched === latest.current.originalContent) return;
+    setOriginalContent(fetched);
+    if (fetched === latest.current.content) return;
+    setContent(fetched);
+    try {
+      showGraph(fetched, yamlToRfGraph(fetched));
+    } catch {
+      // The parse error is shown by the debounced effect; there is no graph to edit.
+      setMode('yaml');
     }
-  }, [workflowData, selectedPath, mode, setRfNodes, setRfEdges]);
+  }, [workflowData, selectedPath, showGraph]);
 
   // Sync selectedPath with URL query param whenever it changes
   // Also clear stale content so old file data is never shown
@@ -274,55 +163,101 @@ export default function WorkflowEditor() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [isDirty]);
 
+  /** The text with visual edits applied, or null (and a message) if they cannot be. */
+  const flushVisual = useCallback((): string | null => {
+    if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current);
+    syncDebounceRef.current = null;
+    const now = latest.current;
+    if (now.mode !== 'visual') return now.content;
+    try {
+      const text = applyGraphToYaml(baseRef.current, {
+        nodes: now.rfNodes, edges: now.rfEdges, mcpServers: now.mcpServers, schedule: now.schedule,
+      });
+      setContent(text);
+      setGraphError(null);
+      return text;
+    } catch (err) {
+      setGraphError(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }, []);
+
   // Sync visual -> YAML
   const syncVisualToYaml = useCallback(() => {
     if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current);
-    syncDebounceRef.current = setTimeout(() => {
-      const yamlStr = graphToYaml(rfNodes, rfEdges, 'my-workflow', { mcpServers, schedule });
-      setContent(yamlStr);
-    }, 500);
-  }, [rfNodes, rfEdges, mcpServers, schedule]);
+    syncDebounceRef.current = setTimeout(flushVisual, 500);
+  }, [flushVisual]);
+
+  useEffect(() => () => { if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current); }, []);
 
   useEffect(() => {
-    const handler = () => syncVisualToYaml();
-    window.addEventListener('binex:node-data-change', handler);
-    return () => window.removeEventListener('binex:node-data-change', handler);
+    window.addEventListener('binex:node-data-change', syncVisualToYaml);
+    return () => window.removeEventListener('binex:node-data-change', syncVisualToYaml);
   }, [syncVisualToYaml]);
 
   const switchToVisual = useCallback(() => {
+    if (latest.current.mode === 'visual') return;
     try {
-      const result = yamlToRfGraph(content);
-      setRfNodes(result.nodes);
-      setRfEdges(result.edges);
-      setMcpServers((result.mcpServers ?? {}) as Record<string, McpServerConfig>);
-      setSchedule(result.schedule ?? '');
+      showGraph(content, yamlToRfGraph(content));
       setParseError(null);
+      setGraphError(null);
       setMode('visual');
     } catch (err) {
       setParseError(err instanceof Error ? err.message : String(err));
     }
-  }, [content, setRfNodes, setRfEdges]);
+  }, [content, showGraph]);
 
   const switchToYaml = useCallback(() => {
-    const yamlStr = graphToYaml(rfNodes, rfEdges, 'my-workflow', { mcpServers, schedule });
-    setContent(yamlStr);
-    setMode('yaml');
-  }, [rfNodes, rfEdges, mcpServers, schedule]);
+    if (flushVisual() !== null) setMode('yaml');
+  }, [flushVisual]);
+
+  const openSettings = useCallback(() => {
+    if (mode === 'yaml') {
+      try {
+        const graph = yamlToRfGraph(content);
+        setMcpServers(graph.mcpServers as Record<string, McpServerConfig>);
+        setSchedule(graph.schedule);
+      } catch {
+        toast.error('Fix the YAML before changing workflow settings');
+        return;
+      }
+    }
+    setSettingsOpen(true);
+  }, [mode, content]);
+
+  const changeSettings = useCallback((change: Partial<Pick<WorkflowGraph, 'mcpServers' | 'schedule'>>) => {
+    if (change.mcpServers) setMcpServers(change.mcpServers as Record<string, McpServerConfig>);
+    if (change.schedule !== undefined) setSchedule(change.schedule);
+    if (mode === 'visual') {
+      syncVisualToYaml();
+      return;
+    }
+    try {
+      setContent(applyGraphToYaml(content, { ...yamlToRfGraph(content), ...change }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  }, [mode, content, syncVisualToYaml]);
 
   const handleSave = useCallback(() => {
     if (!selectedPath) return;
+    const content = flushVisual();
+    if (content === null) return;
     saveMutation.mutate(
       { path: selectedPath, content },
       { onSuccess: () => { setOriginalContent(content); toast.success('Workflow saved'); } },
     );
-  }, [selectedPath, content, saveMutation]);
+  }, [selectedPath, flushVisual, saveMutation]);
 
   const handleSaveAs = useCallback(
     (path: string) => {
+      const content = flushVisual();
+      if (content === null) return;
       saveMutation.mutate(
         { path, content },
         {
           onSuccess: () => {
+            loadedPathRef.current = path;
             setSelectedPath(path);
             setOriginalContent(content);
             setShowSaveAs(false);
@@ -331,20 +266,23 @@ export default function WorkflowEditor() {
         },
       );
     },
-    [content, saveMutation],
+    [flushVisual, saveMutation],
   );
 
   const handleRun = useCallback(async () => {
+    const content = flushVisual();
+    if (content === null) return;
     let pathToRun = selectedPath;
     if (!pathToRun) {
       const tempPath = `_temp_workflow_${Date.now()}.yaml`;
       try {
         await api.put(`/workflows/${tempPath}`, { content });
         pathToRun = tempPath;
+        loadedPathRef.current = tempPath;
         setSelectedPath(tempPath);
         setOriginalContent(content);
       } catch { return; }
-    } else if (isDirty) {
+    } else if (content !== originalContent) {
       try {
         await api.put(`/workflows/${pathToRun}`, { content });
         setOriginalContent(content);
@@ -359,7 +297,7 @@ export default function WorkflowEditor() {
         onError: (err) => { toast.error(`Run failed: ${(err as Error).message}`); },
       },
     );
-  }, [selectedPath, content, isDirty, createRun, navigate]);
+  }, [selectedPath, flushVisual, originalContent, createRun, navigate]);
 
   // Keyboard shortcuts: Cmd+S to save, Cmd+Enter to run, Cmd+O to open files
   useKeyboardShortcuts(useMemo(() => [
@@ -425,13 +363,14 @@ export default function WorkflowEditor() {
         onSwitchToYaml={switchToYaml}
         onSave={() => (selectedPath ? handleSave() : setShowSaveAs(true))}
         onRun={handleRun}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={openSettings}
       />
 
       <WorkflowEditorProvider value={{ mcpServerNames: Object.keys(mcpServers) }}>
       <div className="flex flex-1 min-h-0">
         {mode === 'visual' ? (
           <EditorCanvas
+            key={graphVersion}
             rfNodes={rfNodes}
             rfEdges={rfEdges}
             setRfNodes={setRfNodes}
@@ -456,14 +395,16 @@ export default function WorkflowEditor() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         mcpServers={mcpServers}
-        onMcpServersChange={(servers) => { setMcpServers(servers); syncVisualToYaml(); }}
+        onMcpServersChange={(servers) => changeSettings({ mcpServers: servers as Record<string, unknown> })}
         schedule={schedule}
-        onScheduleChange={(cron) => { setSchedule(cron); syncVisualToYaml(); }}
+        onScheduleChange={(cron) => changeSettings({ schedule: cron })}
       />
 
       {/* Status bar */}
       <div style={{ display: "flex", alignItems: "center", gap: 16, padding: "4px 16px", background: "#131315", borderTop: "1px solid #252528", fontSize: 10, color: "#4a4a52" }}>
-        {parseError ? (
+        {graphError ? (
+          <span role="alert" style={{ color: "#ef4444" }}>Not applied to YAML: {graphError}</span>
+        ) : parseError ? (
           <span style={{ color: "#ef4444" }}>Parse error: {parseError}</span>
         ) : content.trim() ? (
           <span style={{ color: "#e8a020" }}>YAML valid</span>
@@ -498,8 +439,9 @@ export default function WorkflowEditor() {
                   setSelectedPath(null);
                   setContent('');
                   setOriginalContent('');
-                  setRfNodes([]);
-                  setRfEdges([]);
+                  loadedPathRef.current = null;
+                  showGraph('', yamlToRfGraph(''));
+                  setGraphError(null);
                   setMode('visual');
                   setFilesOpen(false);
                 }}
@@ -528,10 +470,13 @@ export default function WorkflowEditor() {
                 <button
                   key={f}
                   onClick={() => {
+                    setFilesOpen(false);
+                    if (f === selectedPath) return;
                     setSelectedPath(f);
                     setContent('');
                     setOriginalContent('');
-                    setFilesOpen(false);
+                    showGraph('', yamlToRfGraph(''));
+                    setGraphError(null);
                   }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
                     f === selectedPath
