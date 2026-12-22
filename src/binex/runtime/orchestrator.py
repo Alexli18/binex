@@ -40,6 +40,10 @@ from binex.webhook import WebhookSender
 
 logger = logging.getLogger(__name__)
 
+# How long a cancelled run waits for its nodes to unwind (close a request, an
+# adapter's cleanup) before it is finalised without them.
+CANCEL_GRACE_SECONDS = 5.0
+
 
 class Orchestrator:
     """Runs a workflow: parse -> DAG -> schedule -> dispatch -> collect."""
@@ -76,6 +80,10 @@ class Orchestrator:
         self._workspace: Any = None
         self._workspace_lock: Any = None
         self._judge_ledger: Any = None  # per-run JudgeLedger (#147)
+        # Cancellation (#182): node tasks still running, and what is needed to
+        # finalise the run if it is cancelled (None once it is finalised).
+        self._in_flight: set[asyncio.Task[None]] = set()
+        self._unfinished: tuple[RunSummary, Scheduler, float] | None = None
         self._stream = stream
         self._stream_callback = stream_callback
         self._event_callback = event_callback
@@ -112,6 +120,10 @@ class Orchestrator:
         other node goes through exactly the same engine as a fresh run).
         ``prior_cost`` is spend already attributed to this run's lineage; it
         counts toward the workflow budget and the reported total.
+
+        Cancelling the task that awaits this stops the run (#182): node tasks are
+        cancelled, no new node starts, the run is stored as ``cancelled`` with
+        the cost recorded so far, and ``CancelledError`` propagates.
         """
         if isinstance(workflow, dict):
             spec = WorkflowSpec(**workflow)
@@ -137,8 +149,63 @@ class Orchestrator:
                     spec, span, run_id=run_id,
                     seeded=seeded or {}, prior_cost=prior_cost,
                 )
+        except asyncio.CancelledError:
+            await self._finalize_cancelled()
+            raise
         finally:
-            self._active_run = False
+            try:
+                await self._stop_in_flight()
+                await self._close_connections()
+            finally:
+                self._unfinished = None
+                self._active_run = False
+
+    async def _stop_in_flight(self) -> None:
+        """Cancel node tasks that are still running and wait for them to unwind."""
+        tasks, self._in_flight = self._in_flight, set()
+        if not tasks:
+            return
+        for task in tasks:
+            task.cancel()
+        done, stuck = await asyncio.wait(tasks, timeout=CANCEL_GRACE_SECONDS)
+        for task in done:
+            if not task.cancelled() and (exc := task.exception()) is not None:
+                logger.warning("Node task failed while being cancelled: %s", exc)
+        if stuck:
+            logger.warning("%d node task(s) did not stop after cancellation", len(stuck))
+
+    async def _finalize_cancelled(self) -> None:
+        """Stop the nodes, then store the run as cancelled with its real cost."""
+        await self._stop_in_flight()
+        if self._unfinished is None:  # not started, or already finalised
+            return
+        summary, scheduler, prior_cost = self._unfinished
+        try:
+            cost = await self.execution_store.get_run_cost_summary(summary.run_id)
+            summary.total_cost = prior_cost + cost.total_cost
+            summary.completed_nodes = len(scheduler.completed)
+            summary.failed_nodes = len(scheduler.failed)
+            summary.skipped_nodes = len(scheduler.skipped)
+            summary.completed_at = datetime.now(UTC)
+            summary.status = "cancelled"
+            await self.execution_store.update_run(summary)
+        except Exception:  # the cancellation itself must still propagate
+            logger.exception("Could not store run '%s' as cancelled", summary.run_id)
+
+    async def _close_connections(self) -> None:
+        """Release MCP servers and adapters, however the run ended."""
+        mcp_mgr = getattr(self.dispatcher, "_mcp_manager", None)
+        if mcp_mgr is not None:
+            await mcp_mgr.close_all()
+
+        # Close CAO adapter HTTP clients if any
+        for adapter in self.dispatcher._adapters.values():
+            close_fn = getattr(adapter, "close", None)
+            if close_fn is not None and callable(close_fn):
+                try:
+                    await close_fn()
+                except Exception:
+                    logger.debug("Failed to close adapter %s", adapter, exc_info=True)
 
     async def _run_workflow_inner(
         self,
@@ -217,6 +284,8 @@ class Orchestrator:
             )
             await self.execution_store.create_run(summary)
 
+        self._unfinished = (summary, scheduler, prior_cost)
+
         # node_id -> list of output artifacts
         node_artifacts: dict[str, list[Artifact]] = {}
         node_artifacts_history: dict[str, list[list[Artifact]]] = {}
@@ -231,7 +300,7 @@ class Orchestrator:
         # concurrency limiter caps how many actually run), then wake on the
         # first completion \u2014 no batch barrier, no polling. A slow node no
         # longer blocks nodes whose dependencies already completed.
-        in_flight: set[asyncio.Task[None]] = set()
+        self._in_flight = set()
         while True:
             # Budget gates only the dispatch of *new* work; skip the check when
             # nothing is ready so a floating-point overshoot on the final node
@@ -271,13 +340,13 @@ class Orchestrator:
                     if not coros:
                         continue  # every ready node was skipped
                     for coro in coros:
-                        in_flight.add(asyncio.ensure_future(coro))
+                        self._in_flight.add(asyncio.ensure_future(coro))
 
-            if not in_flight:
+            if not self._in_flight:
                 break
 
-            done, in_flight = await asyncio.wait(
-                in_flight, return_when=asyncio.FIRST_COMPLETED,
+            done, self._in_flight = await asyncio.wait(
+                self._in_flight, return_when=asyncio.FIRST_COMPLETED,
             )
             for task in done:
                 exc = task.exception()
@@ -297,12 +366,17 @@ class Orchestrator:
                 budget_exceeded = True
                 skip_all_remaining(scheduler, scheduler.ready_nodes())
 
+        # `binex cancel` in another process marks the run without stopping it;
+        # finishing must not turn that terminal status into "completed" (#182).
+        stored = await self.execution_store.get_run(run_id)
+        marked_cancelled = stored is not None and stored.status == "cancelled"
+
         summary.completed_at = datetime.now(UTC)
         summary.completed_nodes = len(scheduler.completed)
         summary.failed_nodes = len(scheduler.failed)
         summary.skipped_nodes = len(scheduler.skipped)
         summary.total_cost = accumulated_cost
-        summary.status = self._determine_final_status(
+        summary.status = "cancelled" if marked_cancelled else self._determine_final_status(
             budget_exceeded, scheduler, self._tolerated_failures,
         )
 
@@ -312,6 +386,7 @@ class Orchestrator:
         span.set_attribute("run.node_count", summary.total_nodes)
 
         await self.execution_store.update_run(summary)
+        self._unfinished = None
 
         # Fire webhook if configured
         webhook_url = (
@@ -321,20 +396,6 @@ class Orchestrator:
         sender = WebhookSender.from_config(url=webhook_url)
         if sender is not None:
             await self._fire_webhook(sender, spec, summary)
-
-        # Close MCP server connections if any
-        mcp_mgr = getattr(self.dispatcher, "_mcp_manager", None)
-        if mcp_mgr is not None:
-            await mcp_mgr.close_all()
-
-        # Close CAO adapter HTTP clients if any
-        for adapter in self.dispatcher._adapters.values():
-            close_fn = getattr(adapter, "close", None)
-            if close_fn is not None and callable(close_fn):
-                try:
-                    await close_fn()
-                except Exception:
-                    logger.debug("Failed to close adapter %s", adapter, exc_info=True)
 
         return summary
 

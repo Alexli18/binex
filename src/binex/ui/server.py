@@ -40,6 +40,7 @@ from binex.ui.api.system import router as system_router
 from binex.ui.api.tools import router as tools_router
 from binex.ui.api.trace import router as trace_router
 from binex.ui.api.workflows import router as workflows_router
+from binex.ui.run_tasks import RUN_STOP_TIMEOUT_SECONDS, run_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,12 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("CAO orphan recovery timed out (3s limit)")
     except Exception as exc:
         logger.debug("CAO orphan recovery skipped: %s", exc)
-    yield
+    try:
+        yield
+    finally:
+        # Runs die with the process; stop them properly, so they are stored as
+        # cancelled instead of staying "running" for ever (#182).
+        await run_tasks.cancel_all(timeout=RUN_STOP_TIMEOUT_SECONDS)
 
 
 def create_app(*, dev: bool = False) -> FastAPI:

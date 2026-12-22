@@ -43,15 +43,17 @@ class PendingPrompts:
         if entry is None:
             raise KeyError(f"Prompt '{prompt_id}' not registered")
 
-        if timeout is not None:
-            await asyncio.wait_for(entry["event"].wait(), timeout=timeout)
-        else:
-            await entry["event"].wait()
-
-        response: dict[str, Any] = entry["response"]
-        # Clean up after retrieval
-        del self._pending[prompt_id]
-        return response
+        try:
+            if timeout is not None:
+                await asyncio.wait_for(entry["event"].wait(), timeout=timeout)
+            else:
+                await entry["event"].wait()
+            response: dict[str, Any] = entry["response"]
+            return response
+        finally:
+            # Answered, timed out or cancelled with its run (#182): either way
+            # nobody is waiting any more, so a late answer must get a 404.
+            self._pending.pop(prompt_id, None)
 
     def respond(self, prompt_id: str, data: dict[str, Any]) -> bool:
         """Submit a response for a pending prompt.

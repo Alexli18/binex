@@ -37,12 +37,14 @@ export function useSSE(runId: string | undefined) {
   const clearCaoPrompt = useCallback(() => setPendingCaoPrompt(null), []);
   const clearOutput = useCallback(() => setOutputResult(null), []);
 
-  const addEvent = useCallback((event: RunEvent, eventId?: string) => {
+  /** False for an event already seen: the server replays a run's events on reconnect. */
+  const addEvent = useCallback((event: RunEvent, eventId?: string): boolean => {
     if (eventId) {
-      if (seenEventIdsRef.current.has(eventId)) return;
+      if (seenEventIdsRef.current.has(eventId)) return false;
       seenEventIdsRef.current.add(eventId);
     }
     setEvents((prev) => [...prev, event]);
+    return true;
   }, []);
 
   const connect = useCallback(() => {
@@ -120,31 +122,31 @@ export function useSSE(runId: string | undefined) {
     // Human-in-the-loop prompt events
     es.addEventListener('human:prompt_needed', (e: MessageEvent) => {
       const prompt = JSON.parse(e.data) as HumanPromptEvent;
-      setPendingPrompt(prompt);
-      addEvent(
+      const isNew = addEvent(
         { ...prompt, timestamp: new Date().toISOString() },
         (e as MessageEvent & { lastEventId?: string }).lastEventId || undefined,
       );
+      if (isNew) setPendingPrompt(prompt);
     });
 
     // Human output events
     es.addEventListener('human:output', (e: MessageEvent) => {
       const output = JSON.parse(e.data) as HumanOutputEvent;
-      setOutputResult(output);
-      addEvent(
+      const isNew = addEvent(
         { type: 'node:completed', node_id: output.node_id, timestamp: new Date().toISOString() },
         (e as MessageEvent & { lastEventId?: string }).lastEventId || undefined,
       );
+      if (isNew) setOutputResult(output);
     });
 
     // CAO waiting-for-input events
     es.addEventListener('cao:waiting_input', (e: MessageEvent) => {
       const prompt = JSON.parse(e.data) as CaoPromptEvent;
-      setPendingCaoPrompt(prompt);
-      addEvent(
+      const isNew = addEvent(
         { type: 'cao:waiting_input', node_id: prompt.node_id, timestamp: new Date().toISOString() },
         (e as MessageEvent & { lastEventId?: string }).lastEventId || undefined,
       );
+      if (isNew) setPendingCaoPrompt(prompt);
     });
   }, [runId, addEvent]);
 

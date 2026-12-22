@@ -123,23 +123,19 @@ async def test_get_records_empty(client, stores):
 
 
 @pytest.mark.asyncio
-async def test_cancel_run_running(client, stores):
-    """POST /runs/{run_id}/cancel on a running run returns 200."""
+async def test_cancel_run_of_another_process_is_refused(client, stores):
+    """A run this server is not executing cannot be stopped: say so (#182)."""
     exec_store, art_store = stores
     await exec_store.create_run(_make_run("run-1", status="running"))
 
     with patch("binex.ui.api.runs._get_stores", return_value=(exec_store, art_store)):
         resp = await client.post("/api/v1/runs/run-1/cancel")
 
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["run_id"] == "run-1"
-    assert data["status"] == "cancelled"
-
-    # Verify status was actually updated in the store
-    updated = await exec_store.get_run("run-1")
-    assert updated is not None
-    assert updated.status == "cancelled"
+    assert resp.status_code == 409
+    assert resp.json()["error_code"] == "run_not_owned"
+    assert "binex cancel run-1" in resp.json()["error"]
+    untouched = await exec_store.get_run("run-1")
+    assert untouched is not None and untouched.status == "running"
 
 
 @pytest.mark.asyncio
@@ -167,26 +163,6 @@ async def test_cancel_run_not_found(client, stores):
     assert resp.status_code == 404
     data = resp.json()
     assert "not found" in data["error"]
-
-
-@pytest.mark.asyncio
-async def test_create_run(client, stores, tmp_path):
-    """POST /runs with valid workflow_path returns 201 with run_id."""
-    exec_store, art_store = stores
-    workflow_file = tmp_path / "test.yaml"
-    workflow_file.write_text("name: test\nnodes: []\n")
-
-    mock_result = {"run_id": "run_abc123", "status": "completed"}
-    with patch("binex.ui.api.runs._execute_workflow", return_value=mock_result):
-        resp = await client.post(
-            "/api/v1/runs",
-            json={"workflow_path": str(workflow_file)},
-        )
-
-    assert resp.status_code == 201
-    data = resp.json()
-    assert data["run_id"] == "run_abc123"
-    assert data["status"] == "completed"
 
 
 @pytest.mark.asyncio

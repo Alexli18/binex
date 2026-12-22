@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { sendCaoTerminalInput } from '@/lib/api';
+import { CancelRunButton } from '@/components/common/CancelRunButton';
 
 export interface CaoPromptEvent {
   terminal_id: string;
@@ -10,9 +11,12 @@ export interface CaoPromptEvent {
 interface Props {
   prompt: CaoPromptEvent;
   onDone: () => void;
+  /** Stop the whole run (see HumanPromptModal). */
+  onCancelRun?: () => void;
+  cancelling?: boolean;
 }
 
-export function CaoInputModal({ prompt, onDone }: Props) {
+export function CaoInputModal({ prompt, onDone, onCancelRun, cancelling }: Props) {
   const [text, setText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +70,7 @@ export function CaoInputModal({ prompt, onDone }: Props) {
 
         {/* Footer */}
         <div className="px-6 py-3 border-t border-[#252528] flex justify-end gap-2">
+          {onCancelRun && <CancelRunButton onClick={onCancelRun} cancelling={cancelling} />}
           <button
             onClick={submit}
             disabled={submitting || !text.trim()}

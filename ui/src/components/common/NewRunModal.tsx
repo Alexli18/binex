@@ -60,7 +60,7 @@ export function NewRunModal({ open, onClose }: NewRunModalProps) {
       {
         onSuccess: (data) => {
           handleOpenChange(false);
-          navigate(`/runs/${data.run_id}`);
+          navigate(data.status === 'running' ? `/runs/${data.run_id}/live` : `/runs/${data.run_id}`);
         },
         onError: (err) => {
           setErrorMsg((err as Error).message);
