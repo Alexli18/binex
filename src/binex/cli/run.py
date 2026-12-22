@@ -61,7 +61,11 @@ def run_cmd(
         import os
         os.environ["BINEX_NO_FALLBACK"] = "1"
     user_vars = _parse_vars(var)
-    spec = load_workflow(workflow_file, user_vars=user_vars)
+    try:
+        spec = load_workflow(workflow_file, user_vars=user_vars)
+    except ValueError as exc:  # broken YAML, an invalid or unsupported field
+        click.echo(f"Error: {exc}", err=True)
+        sys.exit(2)
 
     if frozen:
         _check_frozen(spec, lockfile)

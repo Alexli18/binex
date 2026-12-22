@@ -1,6 +1,7 @@
 # Pattern Nodes
 
-Pattern Nodes are macro-nodes that expand into full sub-DAG pipelines at runtime. Declare a pattern in YAML with a single node; the `PatternExpander` wires up all internal steps before execution begins.
+A pattern node is one node in the YAML that becomes several steps when the workflow is loaded. You see the
+steps, with their own prompts, costs and outputs, in every run.
 
 ## Quick start
 
@@ -9,256 +10,250 @@ name: review_pipeline
 nodes:
   fetch:
     agent: llm://gpt-4o-mini
-    system_prompt: "Fetch and summarize the document."
+    system_prompt: "Summarize the document."
+    outputs: [summary]
 
   review:
     pattern: critic
-    model: gpt-4o
+    agent: llm://gpt-4o
     depends_on: [fetch]
+    outputs: [result]
     config:
       rounds: 2
 
   publish:
     agent: llm://gpt-4o-mini
     system_prompt: "Format the reviewed content for publication."
+    inputs:
+      text: "${review.result}"
+    outputs: [article]
     depends_on: [review]
 ```
 
-The `review` node expands into `review.draft → review.critique → review.refine` before the workflow runs. `publish.depends_on` is automatically rewired to `review.refine` (the exit node).
+`review` becomes `review.draft → review.critique → review.refine`. `publish` waits for `review.refine`, and
+`${review.result}` is the output of that last step.
 
 ## Declaring a pattern node
 
 ```yaml
 nodes:
   my_node:
-    pattern: <pattern_type>       # required: one of the 9 patterns
-    model: gpt-4o-mini            # default model for all steps
-    system_prompt: "..."          # prepended to every step prompt
-    depends_on: [other_node]      # wired to pattern entry node
-    config:                       # pattern-specific settings
-      key: value
-    steps:                        # per-step overrides
-      step_name:
-        model: gpt-4o
-        system_prompt: "Override prompt for this step only."
+    pattern: critic               # one of the 9 patterns
+    agent: llm://gpt-4o-mini      # default model of all steps
+    system_prompt: "Be concise."  # put before the prompt of every step
+    outputs: [result]             # outputs of the last step
+    config:
+      rounds: 2                   # settings of the pattern, see below
+      temperature: 0.3            # any other key is a model setting of every step
+      steps:                      # changes to single steps, all optional
+        critique:
+          model: llm://gpt-4o
+          prompt: "List factual errors only."
+          max_retries: 3
 ```
+
+A step has only the keys `model`, `prompt` and `max_retries`. For numbered steps, `worker` stands for every
+`worker_1`, `worker_2`, ...; an entry with the number wins, and one with a
+number that is too high is ignored with a warning. An unknown step or key is an error.
+
+### Other node fields
+
+| Field | Applies to |
+|---|---|
+| `when` | the whole pattern: if the condition is not met, every step is skipped |
+| `cache`, `tools`, `retry_policy`, `deadline_ms`, `heartbeat_timeout_ms`, `fallbacks`, `routing`, `cao` | every step |
+| `budget` | every step separately, so the pattern can spend it several times |
+| `output_schema`, `repair` | the step that writes the result: the last one; `actor` in `reflexion`, `executor` in `plan_execute` |
+| `assertions` | the result, see [Assertions](#assertions) |
+
+Any other field, such as `foreach`, `back_edge` or `workspace`, is an error when the workflow is loaded. A
+`back_edge` of another node can return to a step: `target: review.draft`. The pattern then runs all its rounds
+again.
+
+## Repeating patterns
+
+`critic` and `debate` run `rounds` times: always exactly that many, 1 by default.
+
+`reflexion` and `plan_execute` repeat until the last step answers `DONE`, at most `max_iterations` times, 3 by
+default. **They can therefore cost up to three times a single pass.** Binex adds the request to answer `DONE` to
+the prompt of the last step, also to your own. The word must stand alone on the first or the last line.
+
+- Every step of a new round runs again, and its first step (in `debate`, every agent) also receives the last
+  result and the remarks on it.
+- After the last allowed round the last result is taken, without a question on the terminal.
+- `reflexion` and `plan_execute` pass on the work of `actor` or `executor`, not the review of it.
 
 ## Built-in patterns
 
 ### `critic`
 
-Three-step self-improvement: **draft → critique → refine**.
+**draft → critique → refine**
 
 ```yaml
 pattern: critic
+agent: llm://gpt-4o-mini
+outputs: [result]
 config:
-  rounds: 1        # number of draft→critique→refine cycles (default: 1)
-steps:
-  draft:
-    model: gpt-4o-mini
-  critique:
-    model: gpt-4o
-  refine:
-    model: gpt-4o-mini
+  rounds: 2        # default: 1
+  steps:
+    critique:
+      model: llm://gpt-4o
 ```
-
-Exit node: `<id>.refine`
-
----
 
 ### `debate`
 
-Two agents argue opposing sides, a judge picks the winner: **pro → con → judge**.
+**agent_1..N (parallel) → collector → judge**
 
 ```yaml
 pattern: debate
+agent: llm://gpt-4o-mini
+system_prompt: "Should the company move to a four-day week?"
+outputs: [verdict]
 config:
-  rounds: 1
-steps:
-  pro:
-    system_prompt: "Argue strongly in favour of the proposal."
-  con:
-    system_prompt: "Argue strongly against the proposal."
-  judge:
-    model: gpt-4o
+  agents: 2        # default: 2
+  rounds: 1        # default: 1
+  steps:
+    agent_1:
+      prompt: "Argue strongly in favour of the proposal."
+    agent_2:
+      prompt: "Argue strongly against the proposal."
+    judge:
+      model: llm://gpt-4o
 ```
-
-Exit node: `<id>.judge`
-
----
 
 ### `best_of_n`
 
-Generate N independent candidates, pick the best: **candidate_1..N → selector**.
+**variant_1..N (parallel) → judge**
 
 ```yaml
 pattern: best_of_n
+agent: llm://gpt-4o-mini
+outputs: [best]
 config:
-  n: 3            # number of parallel candidates (default: 3)
-steps:
-  candidate:
-    system_prompt: "Generate one solution."
-  selector:
-    system_prompt: "Pick the best candidate and explain why."
+  variants: 3      # default: 3
+  temperature: 1.0
+  steps:
+    judge:
+      prompt: "Pick the best variant and return it unchanged."
 ```
-
-Exit node: `<id>.selector`
-
----
 
 ### `reflexion`
 
-Iterative self-reflection: **act → evaluate → reflect** (loops).
+**actor → reflector**, repeated until `DONE`
 
 ```yaml
 pattern: reflexion
+agent: llm://gpt-4o-mini
+outputs: [result]
 config:
-  max_iterations: 3
-steps:
-  act:
-    system_prompt: "Attempt to solve the task."
-  evaluate:
-    system_prompt: "Score the attempt: pass/fail with reasoning."
-  reflect:
-    system_prompt: "Produce an improved attempt based on evaluation."
+  max_iterations: 3   # default: 3
+  steps:
+    reflector:
+      prompt: "Check the attempt against the task."
 ```
-
-Exit node: `<id>.reflect`
-
----
 
 ### `scatter`
 
-Fan-out/fan-in: **mapper → worker_1..N (parallel) → reducer**.
+**mapper → worker_1..N (parallel) → reducer**
 
 ```yaml
 pattern: scatter
+agent: llm://gpt-4o-mini
+outputs: [summary]
 config:
-  max_workers: 4    # number of parallel workers (default: 10)
-steps:
-  mapper:
-    system_prompt: "Split input into sub-tasks."
-  worker:
-    system_prompt: "Process the assigned sub-task."
-  reducer:
-    system_prompt: "Combine all worker results."
+  max_workers: 4      # number of workers, default: 10
+  steps:
+    worker:
+      prompt: "Process the assigned sub-task."
 ```
-
-Exit node: `<id>.reducer`
-
----
 
 ### `fsm`
 
-Finite state machine: cycles through **state_1..N → terminal** until a terminal state is reached.
+One step per state, run once, in the listed order. There are no transition conditions; for a condition use
+`when`, for a loop `back_edge`, both on ordinary nodes.
 
 ```yaml
 pattern: fsm
+agent: llm://gpt-4o-mini
+outputs: [summary]
 config:
-  states: [idle, processing, done]
-  terminal: done
-steps:
-  idle:
-    system_prompt: "Check if work is available."
-  processing:
-    system_prompt: "Process one item."
-  done:
-    system_prompt: "Summarize completed work."
+  states: [collect, process, report]   # default: [start, end]
+  steps:
+    collect:
+      prompt: "Collect the open requests."
+    process:
+      prompt: "Process them."
+    report:
+      prompt: "Summarize the completed work."
 ```
-
-Exit node: `<id>.terminal_state`
-
----
 
 ### `constitutional`
 
-Two-pass content review: **draft → critique (per-principle) → revise**.
+**generate → critique_principles → revise**
 
 ```yaml
 pattern: constitutional
+agent: llm://gpt-4o-mini
+outputs: [result]
 config:
-  principles:
-    - "Be factually accurate."
-    - "Avoid harmful content."
-steps:
-  draft:
-    system_prompt: "Write a response."
-  critique:
-    system_prompt: "Evaluate the draft against the stated principle."
-  revise:
-    system_prompt: "Rewrite the draft addressing all critiques."
+  steps:
+    critique_principles:
+      prompt: "List violations of these principles: be accurate; avoid harmful content."
 ```
-
-Exit node: `<id>.revise`
-
----
 
 ### `chain_of_verification`
 
-Draft → verify each claim → synthesize verified output.
+**generate → extract_claims → verify_each → revise**
 
 ```yaml
 pattern: chain_of_verification
+agent: llm://gpt-4o-mini
+outputs: [answer]
 config:
-  num_verifications: 3
-steps:
-  draft:
-    system_prompt: "Draft an answer."
-  verify:
-    system_prompt: "Identify and verify one key claim."
-  synthesize:
-    system_prompt: "Produce a final answer using only verified facts."
+  steps:
+    verify_each:
+      model: llm://gpt-4o
 ```
-
-Exit node: `<id>.synthesize`
-
----
 
 ### `plan_execute`
 
-Decompose a task then execute each step: **planner → executor_1..N → aggregator**.
+**planner → executor → verifier**, repeated until `DONE`
 
 ```yaml
 pattern: plan_execute
+agent: llm://gpt-4o-mini
+outputs: [result]
 config:
-  max_steps: 5
-steps:
-  planner:
-    system_prompt: "Decompose the task into numbered steps."
-  executor:
-    system_prompt: "Execute the assigned step."
-  aggregator:
-    system_prompt: "Combine all step outputs into a final result."
+  max_iterations: 3   # default: 3
+  steps:
+    planner:
+      prompt: "Break the task into numbered steps."
 ```
-
-Exit node: `<id>.aggregator`
-
----
 
 ## Assertions
 
-`assertions` on a pattern node check the output of its last step, which is the pattern's result. They are the
-same as on any other node, see [Node assertions](../eval.md#node-assertions). If the pattern repeats its steps
-(`rounds`, `max_iterations`), the last step is checked, and a judge is paid, each time it runs. `cost_max` and
-`latency_max_ms` measure the last step, not the whole pattern.
-
-Other node fields, such as `when`, `cache`, `tools` or `retry_policy`, have no effect on a pattern node; a
-warning names them when the workflow is loaded.
+`assertions` on a pattern node check its result. They are the same as on any other node, see
+[Node assertions](../eval.md#node-assertions). If the pattern repeats, they are checked, and a judge is paid,
+once, after the last round. `cost_max` and `latency_max_ms` measure the last step, not the whole pattern.
 
 ## Chaining patterns
 
-Pattern nodes can depend on each other. Dependency rewiring is automatic:
+Pattern nodes can depend on each other:
 
 ```yaml
 nodes:
   brainstorm:
     pattern: scatter
+    agent: llm://gpt-4o-mini
+    outputs: [ideas]
     config:
       max_workers: 3
 
   polish:
     pattern: critic
-    depends_on: [brainstorm]   # automatically wired to brainstorm.reducer
+    agent: llm://gpt-4o-mini
+    outputs: [result]
+    depends_on: [brainstorm]   # waits for brainstorm.reducer
 ```
 
 ## Web UI

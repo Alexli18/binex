@@ -38,6 +38,7 @@ from binex.runtime.budget import (
 )
 from binex.runtime.concurrency import ConcurrencyLimiter
 from binex.runtime.dispatcher import Dispatcher
+from binex.runtime.pattern_loop import is_last_round, pattern_loop, pattern_result
 from binex.settings import Settings
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
@@ -923,8 +924,20 @@ class Orchestrator:
 
         # Post-execution assertions (issue #60): a declared contract that blocks
         # the node — and its dependents — when the output/metrics violate it.
-        assertions: list[AssertionResult] | None = [] if node_spec.assertions else None
-        if succeeded and node_spec.assertions:
+        # Assertions of a repeating pattern are about its result, so they wait
+        # for the last round (#204).
+        reply = output_artifacts
+        last_round = succeeded and is_last_round(
+            node_spec, scheduler.get_execution_count(node_id), reply,
+        )
+        if last_round:
+            output_artifacts = await self._take_pattern_result(
+                node_id, node_spec, reply, node_artifacts,
+            )
+        assertions: list[AssertionResult] | None = (
+            [] if node_spec.assertions and (last_round or not succeeded) else None
+        )
+        if last_round and node_spec.assertions:
             assert_error, assertions = await self._check_node_assertions(
                 run_id, node_id, node_spec, output_artifacts, start_ms,
             )
@@ -933,7 +946,7 @@ class Orchestrator:
                 error_msg = assert_error
 
         if succeeded and cache_key is not None:
-            await self._store_cache(cache_key, run_id, node_id, output_artifacts)
+            await self._store_cache(cache_key, run_id, node_id, reply)
 
         if succeeded:
             scheduler.mark_completed(node_id)
@@ -944,6 +957,7 @@ class Orchestrator:
                 node_artifacts, node_artifacts_history,
                 self._pending_feedback,
                 interactive=self._interactive,
+                pattern_done=last_round and pattern_loop(node_spec) is not None,
             )
         else:
             scheduler.mark_failed(node_id)
@@ -989,6 +1003,22 @@ class Orchestrator:
             tool_calls=tool_calls,
             assertions=assertions,
         )
+
+    async def _take_pattern_result(
+        self,
+        node_id: str,
+        node_spec: NodeSpec,
+        reply: list[Artifact],
+        node_artifacts: dict[str, list[Artifact]],
+    ) -> list[Artifact]:
+        """The pattern's result if this node only reviews it, else *reply*."""
+        result = pattern_result(node_spec, node_id, reply, node_artifacts)
+        if result is None:
+            return reply
+        for art in result:
+            await self.artifact_store.store(art)
+        node_artifacts[node_id] = result
+        return result
 
     async def _check_node_assertions(
         self,
@@ -1110,6 +1140,13 @@ class Orchestrator:
         """Reuse a cached result: no execution, $0 cost, distinct trace event."""
         entry, artifacts = hit
         node_artifacts[node_id] = artifacts
+        last_round = is_last_round(
+            node_spec, scheduler.get_execution_count(node_id), artifacts,
+        )
+        if last_round:
+            artifacts = await self._take_pattern_result(
+                node_id, node_spec, artifacts, node_artifacts,
+            )
         scheduler.mark_completed(node_id)
 
         await self.execution_store.record_cost(CostRecord(
@@ -1120,6 +1157,7 @@ class Orchestrator:
             spec, scheduler, dag, node_id, node_artifacts,
             node_artifacts_history, self._pending_feedback,
             interactive=self._interactive,
+            pattern_done=last_round and pattern_loop(node_spec) is not None,
         )
 
         latency_ms = now_ms() - start_ms

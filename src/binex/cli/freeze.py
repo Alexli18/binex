@@ -27,7 +27,11 @@ Examples:
               help="Report drift against the lockfile instead of writing it")
 def freeze_cmd(workflow_file: str, output: str, check: bool) -> None:
     """Write a lockfile for a workflow, or check it for drift."""
-    spec = load_workflow(workflow_file)
+    try:
+        spec = load_workflow(workflow_file)
+    except ValueError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        sys.exit(1)
 
     if check:
         lock_path = Path(output)

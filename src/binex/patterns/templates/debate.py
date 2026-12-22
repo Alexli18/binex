@@ -92,6 +92,7 @@ def expand_debate(
         back_edges.append({
             "node_id": f"{spec.id}.judge",
             "target": agent_ids[0],
+            "targets": agent_ids,
             "max_iterations": rounds,
             "when": "true",
         })

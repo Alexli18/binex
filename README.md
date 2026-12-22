@@ -384,26 +384,27 @@ MCP-compatible agent — see [docs/mcp-server.md](docs/mcp-server.md).
 
 | Pattern | Description |
 |---------|-------------|
-| `critic` | draft → critique → refine (self-improvement loop) |
-| `debate` | pro → con → judge (adversarial reasoning) |
-| `best_of_n` | N parallel candidates → selector |
-| `reflexion` | act → evaluate → reflect (iterative self-reflection) |
+| `critic` | draft → critique → refine, `rounds` times |
+| `debate` | N parallel agents → collector → judge |
+| `best_of_n` | N parallel variants → judge |
+| `reflexion` | actor → reflector, until the reflector is satisfied |
 | `scatter` | mapper → N parallel workers → reducer (fan-out/fan-in) |
-| `fsm` | finite state machine with configurable states and terminal |
-| `constitutional` | draft → critique-per-principle → revise |
-| `chain_of_verification` | draft → verify claims → synthesize |
-| `plan_execute` | planner → N executors → aggregator |
+| `fsm` | one step per state, in the listed order |
+| `constitutional` | generate → critique against principles → revise |
+| `chain_of_verification` | generate → extract claims → verify → revise |
+| `plan_execute` | planner → executor → verifier, until the verifier is satisfied |
 
 ```yaml
 nodes:
   review:
     pattern: critic
-    model: gpt-4o
+    agent: llm://gpt-4o-mini
+    outputs: [result]
     config:
       rounds: 2
-    steps:
-      critique:
-        model: gpt-4o          # override per step
+      steps:
+        critique:
+          model: llm://gpt-4o    # override per step
 ```
 
 ### LLM Providers

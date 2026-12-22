@@ -68,7 +68,7 @@ const PATTERN_CONFIG: Record<string, PatternDef> = {
   },
   fsm: {
     label: 'State Machine',
-    fields: [{ key: 'max_iterations', label: 'Max Iterations', type: 'number', default: 10 }],
+    fields: [],
     staticSteps: [],
     dynamicSteps: { source: 'states', prefix: '', labelPrefix: '' },
   },

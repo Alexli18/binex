@@ -63,7 +63,9 @@ def declares_assertions(rec: Any, specs: dict[str, dict[str, Any]]) -> bool:
     if rec.assertions is not None:
         return True
     spec = specs.get(rec.task_id)
-    return isinstance(spec, dict) and bool(spec.get("assertions"))
+    if not isinstance(spec, dict) or "_pattern_loop" in (spec.get("config") or {}):
+        return False  # a pattern's assertions wait for its last round (#204)
+    return bool(spec.get("assertions"))
 
 
 def _build_node_reports(

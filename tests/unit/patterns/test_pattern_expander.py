@@ -286,20 +286,14 @@ class TestFSMExpansion:
         assert ("f.a", "f.b") in edges
         assert ("f.b", "f.c") in edges
 
-    def test_back_edges(self):
-        spec = PatternSpec(
-            id="f",
-            pattern="fsm",
-            model="llm://m",
-            config={"states": ["a", "b", "c"], "max_iterations": 5},
-        )
-        nodes, edges, back_edges = expand_fsm(spec)
-        assert len(back_edges) == 2  # b->a and c->a
-        targets = {be["node_id"] for be in back_edges}
-        assert targets == {"f.b", "f.c"}
-        for be in back_edges:
-            assert be["target"] == "f.a"
-            assert be["max_iterations"] == 5
+    def test_states_run_once(self):
+        """There are no transition conditions, so nothing can ask for a repeat."""
+        spec = PatternSpec(id="f", pattern="fsm", model="llm://m")
+        assert expand_fsm(spec)[2] == []
+
+    def test_states_from_the_visual_editor(self):
+        spec = PatternSpec(id="f", pattern="fsm", model="llm://m", config={"states": "a, b,"})
+        assert [n.id for n in expand_fsm(spec)[0]] == ["f.a", "f.b"]
 
     def test_model_override(self):
         spec = PatternSpec(
