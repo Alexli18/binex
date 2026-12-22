@@ -25,6 +25,7 @@
 - **Debug shows the prompt the run was given**, with variables and prompt files filled in, not the current text of the workflow file. (#183)
 - **Re-run keeps the run's variables.** It used to start the workflow without them. If the workflow uses variables, Re-run now shows the values of that run, to change or confirm; values that cannot be determined must be filled in. (#190)
 - **`max_retries: 0` means one attempt.** The node used to fail without being called, with `exceptions must derive from BaseException`. A negative number is refused when the workflow is loaded. (#191)
+- **Run in the editor and New Run ask for the workflow's variables.** The editor used to start the workflow without them, so its nodes got the literal `${user.topic}`. Both now show the same dialog as Re-run, which replaces the free-text field of New Run. A workflow without variables still starts at once. Also as `GET /api/v1/runs/variables?workflow_path=…`. (#193)
 
 ## v0.10.0
 

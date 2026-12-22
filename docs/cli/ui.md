@@ -57,6 +57,9 @@ its old result would be reused. Choose **Replay anyway**, or replay from that no
 uses `${user.*}` variables, it first shows the values this run was given, so you
 can change or confirm them. A value that cannot be determined must be filled in.
 
+**Run** in the editor and **New Run** on the Dashboard ask for the same variables
+before the workflow starts. A workflow without variables starts at once.
+
 A resumed or replayed run links to its original on the Overview tab.
 
 ### First-run guided tour
