@@ -229,6 +229,35 @@ async def create_run(body: CreateRunRequest) -> JSONResponse:
     return JSONResponse({"run_id": run_id, "status": "running"}, status_code=201)
 
 
+def _file_variables(workflow: Path) -> list[str]:
+    """Names of the variables in a workflow file, as it is now.
+
+    From the file itself: variables inside prompt files are not substituted.
+    """
+    import yaml as _yaml
+
+    from binex.runtime.user_vars import used_variables
+
+    return used_variables(_yaml.safe_load(workflow.read_text()))
+
+
+@router.get("/variables")
+async def get_workflow_variables(workflow_path: str) -> JSONResponse:
+    """Variables to ask for before ``POST /runs`` with this workflow (#193).
+
+    Same shape as ``GET /runs/{id}/variables``; there is no earlier run, so every
+    ``value`` is null.
+    """
+    workflow = _resolve_workflow(workflow_path)
+    try:
+        names = _file_variables(workflow)
+    except Exception as exc:
+        raise APIError(
+            422, "invalid_workflow", f"Workflow file cannot be loaded: {exc}",
+        ) from exc
+    return JSONResponse({"variables": [{"name": name, "value": None} for name in names]})
+
+
 class ReplayRequest(BaseModel):
     run_id: str
     from_step: str
@@ -355,10 +384,7 @@ async def get_run_variables(run_id: str) -> JSONResponse:
 
     ``value`` is what this run was given, or null if that cannot be determined.
     """
-    import yaml as _yaml
-
     from binex.runtime.replay import ReplayEngine
-    from binex.runtime.user_vars import used_variables
 
     run = await _stored_run(run_id)
     if not run.workflow_path:
@@ -366,8 +392,7 @@ async def get_run_variables(run_id: str) -> JSONResponse:
     workflow = _resolve_workflow(run.workflow_path)
     exec_store, artifact_store = _get_stores()
     try:
-        # From the file itself: variables inside prompt files are not substituted.
-        names = used_variables(_yaml.safe_load(workflow.read_text()))
+        names = _file_variables(workflow)
         values: dict[str, str] = {}
         if names:
             engine = ReplayEngine(execution_store=exec_store, artifact_store=artifact_store)

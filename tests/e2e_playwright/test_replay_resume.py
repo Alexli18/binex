@@ -113,3 +113,34 @@ def test_rerun_offers_the_variables_of_the_run(page: Page, tmp_path: Path) -> No
         assert _get(f"{url}/api/v1/runs/{rerun}/variables") == {
             "variables": [{"name": "topic", "value": "dogs"}],
         }
+
+
+def test_editor_and_new_run_ask_for_the_variables(page: Page, tmp_path: Path) -> None:
+    (tmp_path / "vars.yaml").write_text(VARS_FLOW)
+    page.add_init_script("localStorage.setItem('binex.tour.v1.done', '1')")
+
+    def give(topic: str) -> None:
+        run = page.get_by_role("dialog").get_by_role("button", name="Run", exact=True)
+        expect(run).to_be_disabled()  # never starts with the placeholder
+        page.get_by_label("topic").fill(topic)
+        run.click()
+        page.wait_for_url(re.compile(r"/runs/run_[^/]+"))
+        assert _get(f"{url}/api/v1/runs/{_run_id(page)}/variables") == {
+            "variables": [{"name": "topic", "value": topic}],
+        }
+
+    with private_server(tmp_path) as url:
+        page.goto(f"{url}/editor?file=vars.yaml")
+        page.get_by_test_id("editor-run-btn").click()
+        expect(page.get_by_label("topic")).to_be_visible()
+        page.keyboard.press("Escape")  # changed my mind: nothing starts
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        assert _get(f"{url}/api/v1/runs")["runs"] == []
+        page.get_by_test_id("editor-run-btn").click()
+        give("cats")
+
+        page.goto(url)
+        page.get_by_role("button", name="New Run").first.click()
+        page.get_by_label("Workflow", exact=True).select_option("vars.yaml")
+        page.get_by_role("button", name="Start Run").click()
+        give("dogs")

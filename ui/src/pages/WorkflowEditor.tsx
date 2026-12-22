@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { useNodesState, useEdgesState } from 'reactflow';
 import { EditorToolbar, type EditorMode } from '@/components/editor/EditorToolbar';
 import { EditorCanvas } from '@/components/editor/EditorCanvas';
@@ -8,7 +8,7 @@ import { EditorSidebar } from '@/components/editor/EditorSidebar';
 import { WorkflowEditorProvider } from '@/components/editor/WorkflowEditorContext';
 import { WorkflowSettingsPanel, type McpServerConfig } from '@/components/editor/WorkflowSettingsPanel';
 import { useWorkflows, useWorkflow, useSaveWorkflow } from '../hooks/useWorkflows';
-import { useCreateRun } from '../hooks/useRuns';
+import { useStartRun } from '../hooks/useStartRun';
 import { shouldAutoSelectFirstWorkflow } from '@/lib/editor-autoselect';
 import { parseWorkflowYaml, type WorkflowNode, type WorkflowEdge } from '../lib/yaml-to-graph';
 import { applyGraphToYaml, yamlToRfGraph, type WorkflowGraph } from '../lib/workflow-graph';
@@ -22,7 +22,6 @@ import { Input } from '@/components/ui/input';
 // ---------------------------------------------------------------------------
 
 export default function WorkflowEditor() {
-  const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const initialContent = (location.state as { initialContent?: string } | null)?.initialContent;
@@ -31,7 +30,9 @@ export default function WorkflowEditor() {
   const [selectedPath, setSelectedPath] = useState<string | null>(fileParam);
   const { data: workflowData } = useWorkflow(selectedPath);
   const saveMutation = useSaveWorkflow();
-  const createRun = useCreateRun();
+  const { begin: beginRun, isPending: isStarting, dialog: variablesDialog } = useStartRun({
+    onError: (message) => toast.error(`Run failed: ${message}`),
+  });
 
   // Seeded on the first render, not in an effect: the workflow list can
   // arrive before effects run, and the auto-select guard below reads this.
@@ -288,16 +289,8 @@ export default function WorkflowEditor() {
         setOriginalContent(content);
       } catch { return; }
     }
-    createRun.mutate(
-      { workflow_path: pathToRun },
-      {
-        onSuccess: (data) => {
-          navigate(data.status === 'running' ? `/runs/${data.run_id}/live` : `/runs/${data.run_id}`);
-        },
-        onError: (err) => { toast.error(`Run failed: ${(err as Error).message}`); },
-      },
-    );
-  }, [selectedPath, flushVisual, originalContent, createRun, navigate]);
+    beginRun({ workflowPath: pathToRun, title: `Run ${pathToRun}` });
+  }, [selectedPath, flushVisual, originalContent, beginRun]);
 
   // Keyboard shortcuts: Cmd+S to save, Cmd+Enter to run, Cmd+O to open files
   useKeyboardShortcuts(useMemo(() => [
@@ -356,7 +349,7 @@ export default function WorkflowEditor() {
         isDirty={isDirty}
         mode={mode}
         isSaving={saveMutation.isPending}
-        isRunning={createRun.isPending}
+        isRunning={isStarting}
         hasContent={!!content.trim()}
         onOpenFiles={() => setFilesOpen(true)}
         onSwitchToVisual={switchToVisual}
@@ -502,6 +495,7 @@ export default function WorkflowEditor() {
         onSaveAs={handleSaveAs}
         onCloseSaveAs={() => setShowSaveAs(false)}
       />
+      {variablesDialog}
     </div>
   );
 }

@@ -149,6 +149,20 @@ async def test_variables_of_a_run_to_start_it_again(client, llm, flow, tmp_path)
     assert (await client.get("/runs/nope/variables")).status_code == 404
 
 
+async def test_variables_of_a_workflow_before_its_first_run(client, flow):
+    async def ask(path: Path) -> httpx.Response:
+        return await client.get("/runs/variables", params={"workflow_path": str(path)})
+
+    assert (await ask(flow)).json() == {"variables": [{"name": "topic", "value": None}]}
+    flow.write_text(FLOW.replace("${user.topic}", "cats"))
+    assert (await ask(flow)).json() == {"variables": []}
+    flow.write_text("nodes: [")
+    resp = await ask(flow)
+    assert (resp.status_code, resp.json()["error_code"]) == (422, "invalid_workflow")
+    flow.unlink()
+    assert (await ask(flow)).status_code == 404
+
+
 @pytest.mark.parametrize("node", ["first", "nowhere"])
 async def test_a_prompt_that_would_not_be_used_is_refused(client, llm, flow, node):
     original = await _run(client, flow)
