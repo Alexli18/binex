@@ -36,6 +36,10 @@ Examples:
 )
 @click.option("--agent", multiple=True, help="Swap agent: node=agent")
 @click.option(
+    "--var", multiple=True,
+    help="Workflow variable key=value; by default the original run's values are used",
+)
+@click.option(
     "--allow-drift", "allow_drift", is_flag=True,
     help="Reuse cached upstream output even if those nodes changed since the run",
 )
@@ -43,7 +47,8 @@ Examples:
 def replay_cmd(
     run_id: str, from_step: str | None, call_id: str | None,
     model: str | None, prompt_file: str | None, mock_response: str | None,
-    workflow: str | None, agent: tuple[str, ...], allow_drift: bool,
+    workflow: str | None, agent: tuple[str, ...], var: tuple[str, ...],
+    allow_drift: bool,
     json_out: bool,
 ) -> None:
     """Replay a run from a step, or a single captured call from an observed run."""
@@ -65,11 +70,15 @@ def replay_cmd(
             )
             sys.exit(1)
 
+    from binex.cli.run import _parse_vars
+
     agent_swaps = _parse_agent_swaps(agent)
+    user_vars = _parse_vars(var)
 
     try:
         summary = asyncio.run(_run_replay(
             run_id, from_step, workflow, agent_swaps, allow_drift=allow_drift,
+            user_vars=user_vars,
         ))
     except (ImportedRunError, WorkflowDriftError) as e:
         click.echo(f"Error: {e}", err=True)
@@ -172,6 +181,7 @@ async def _run_replay(
     agent_swaps: dict[str, str],
     *,
     allow_drift: bool = False,
+    user_vars: dict[str, str] | None = None,
 ) -> RunSummary:
     from binex.cli.adapter_registry import register_workflow_adapters
     from binex.runtime.replay import ReplayEngine
@@ -179,7 +189,7 @@ async def _run_replay(
 
     execution_store, artifact_store = get_stores()
 
-    spec = load_workflow(workflow_path)
+    spec = load_workflow(workflow_path, user_vars=user_vars)
 
     engine = ReplayEngine(
         execution_store=execution_store,
@@ -191,12 +201,12 @@ async def _run_replay(
     plugin_registry = PluginRegistry()
     plugin_registry.discover()
 
-    register_workflow_adapters(
-        engine.dispatcher, spec, agent_swaps=agent_swaps,
-        plugin_registry=plugin_registry,
-    )
-
     try:
+        spec = await engine.restore_variables(run_id, spec, user_vars)
+        register_workflow_adapters(
+            engine.dispatcher, spec, agent_swaps=agent_swaps,
+            plugin_registry=plugin_registry,
+        )
         return await engine.replay(
             original_run_id=run_id,
             workflow=spec,

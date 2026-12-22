@@ -31,6 +31,7 @@ Exits `0` on success, `1` on failure.
 | `RUN_ID` | `string` | The run to resume |
 | `--from` | `string` | Force re-execution from this node and everything downstream, overriding the status-based partition |
 | `--force` | flag | Override topology-drift and `running`-status refusals |
+| `--var` | `key=value` (repeatable) | Workflow variable; by default the original run's values are used |
 | `--json-output` / `--json` | flag | Output as JSON |
 
 ## Basic Example
@@ -84,10 +85,22 @@ detects it **per node**:
 - A **topology change** (a depended-on node removed) → resume is **refused**
   unless you pass `--force`.
 
-`${user.*}` inputs are excluded from this comparison. They are substituted at
-load time, so the parent's stored snapshot holds the resolved value while the
-workflow file still holds the template — that difference is a run parameter,
-not a definition change, and must not force a re-run.
+A re-run node whose definition changed is reported in a warning: it runs as
+defined in the file now.
+
+## Workflow variables
+
+Re-executed nodes get the same `${user.*}` values as in the original run. Binex
+reads them back from the workflow stored with that run, by comparing it with the
+file. If a value cannot be determined (the text around the variable was edited,
+or the run has no stored workflow), the command stops and names the variable.
+Pass it with `--var`:
+
+```bash
+binex resume run_a1b2c3d4 --var topic="AI safety"
+```
+
+`--var` also overrides a value of the original run.
 
 ## `--from` — force re-execution
 

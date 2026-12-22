@@ -5,6 +5,9 @@
 ### Features
 
 - **Case details on the Eval page.** A case expands to show each assert with its status and reason (including the judge's), every trial with a link to its run, and the judge cost. The execution header shows the pass rate with its 95% interval, assert counts by status, and pass@k / pass^k for repeated trials. The pass rate now matches the CLI: a case without a baseline is not a failure. (#179)
+- **Resume in the web UI.** An unfinished run has a **Resume** button: it continues in a new run and does not execute, or pay for, finished nodes again. A run left `running` by a dead process can be resumed after a confirmation. Also as `POST /api/v1/runs/{id}/resume`. Resumed and replayed runs link to the run they came from. (#183)
+- **Replay with another prompt.** The prompt edited in the replay dialog is now used; it used to be ignored silently. The API takes it as `prompt_swaps`. If a node before the replayed one has changed since the run, the dialog names it and offers "Replay anyway". (#183)
+- **`--var` for `binex replay` and `binex resume`.** Overrides a workflow variable of the original run. (#183)
 
 ### Fixes
 
@@ -16,6 +19,9 @@
 - **Cancel Run stops the run.** It used to change only the stored status: the workflow kept running and spending, and ended as `completed`. Now running nodes are cancelled, no new node starts, a pending question to the user is closed, and the run stays `cancelled` with the cost recorded so far. For a run of another process the UI says it cannot stop it, instead of reporting success. (#182)
 - **Every run started in the UI has a live page.** `POST /api/v1/runs` now starts the run in the background and returns `status: "running"` at once for every workflow, not only for those with `human://` nodes. **Scripts that read the final status from this response must poll `GET /api/v1/runs/{id}` instead.** An invalid workflow is still refused with 422. (#182)
 - **Interrupted runs are no longer stuck as `running`.** Ctrl-C in `binex run`, stopping the `binex ui` server, or a crash of the engine now leaves a final status. MCP servers and adapters are released in these cases too. (#182)
+- **Replay and resume keep the run's variables.** Re-executed nodes used to get the literal `${user.topic}` instead of the value given with `--var`. The values are now read back from the stored workflow; if one cannot be determined, the command stops and asks for it instead of sending the placeholder to the model. Resume also no longer re-runs finished nodes only because their prompt contains a variable. (#183)
+- **`POST /api/v1/runs/replay` answers at once**, with `status: "running"`, like `POST /runs`. **Scripts that read the final status from this response must poll `GET /api/v1/runs/{id}` instead.** Replays have a live page, can be cancelled, and can ask the user questions in the browser. (#183)
+- **Debug shows the prompt the run was given**, with variables and prompt files filled in, not the current text of the workflow file. (#183)
 
 ## v0.10.0
 

@@ -19,7 +19,14 @@ from binex.models.artifact import Artifact
 from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 from binex.models.workflow import WorkflowSpec
-from binex.runtime.replay import ReplayEngine, node_definition_changed
+from binex.runtime.replay import (
+    ImportedRunError,
+    PreparedRun,
+    ReplayEngine,
+    ensure_replayable,
+    node_definition_changed,
+)
+from binex.runtime.user_vars import MissingVariablesError, check_no_missing_vars
 
 # Node statuses whose output can be reused (cached) on resume. Skipped nodes
 # leave no execution record, so they fall through to re-run and are re-evaluated
@@ -30,7 +37,18 @@ _INTENTIONAL_STOP = {"cancelled", "stopped"}
 
 
 class ResumeError(Exception):
-    """Raised when a run cannot be resumed."""
+    """Raised when a run cannot be resumed.
+
+    ``code`` tells the refusals apart; ``running`` and ``topology_changed`` can be
+    overridden with ``force``.
+    """
+
+    def __init__(
+        self, message: str, code: str = "refused", removed: list[str] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.removed = removed or []
 
 
 @dataclass
@@ -90,25 +108,55 @@ class ResumeEngine(ReplayEngine):
         *,
         from_node: str | None = None,
         force: bool = False,
+        spec: WorkflowSpec | None = None,
     ) -> ResumeResult:
-        """Resume a run into a new child run.
+        """Resume a run into a new child run; see :meth:`prepare_resume`."""
+        prepared = await self.prepare_resume(
+            run_id, from_node=from_node, force=force, spec=spec,
+        )
+        return ResumeResult(
+            summary=await self._execute(prepared),
+            resumed_nodes=prepared.resumed_nodes,
+            cached_nodes=prepared.cached_nodes,
+            warnings=prepared.warnings,
+        )
+
+    async def prepare_resume(
+        self,
+        run_id: str,
+        *,
+        from_node: str | None = None,
+        force: bool = False,
+        accept_running: bool = False,
+        spec: WorkflowSpec | None = None,
+        child_id: str | None = None,
+    ) -> PreparedRun:
+        """Validate the resume and store the child run without executing it.
 
         Args:
             run_id: The parent run to resume.
             from_node: Force re-execution starting at this node and everything
                 downstream (overrides the status/drift-based partition).
             force: Override topology-drift and running-status refusals.
+            accept_running: Override only the running-status refusal.
+            spec: The workflow, if the caller has loaded it already; otherwise it
+                is loaded from the parent's recorded path.
+            child_id: Id for the new run; generated if omitted.
 
         Raises:
             ResumeError: If the run cannot be resumed.
         """
         parent = await self.execution_store.get_run(run_id)
         if parent is None:
-            raise ResumeError(f"Run '{run_id}' not found")
+            raise ResumeError(f"Run '{run_id}' not found", code="not_found")
 
-        warnings = self._check_resumable(parent, force=force)
+        warnings = self._check_resumable(
+            parent, force=force or accept_running,
+        )
 
-        spec = self._load_parent_spec(parent)
+        spec = await self.restore_variables(
+            run_id, spec if spec is not None else self._load_parent_spec(parent),
+        )
         dag = DAG.from_workflow(spec)
         topo = dag.topological_order()
 
@@ -126,8 +174,22 @@ class ResumeEngine(ReplayEngine):
                 f"Run '{run_id}' has no failed or pending nodes to resume."
             )
 
-        return await self._execute_resume(
-            parent, spec, dag, topo, cached, re_run, warnings,
+        parent_spec = await self.snapshot_spec(parent)
+        try:
+            check_no_missing_vars(spec, parent_spec, re_run)
+        except MissingVariablesError as exc:
+            raise ResumeError(str(exc)) from exc
+        if parent_spec is not None:
+            warnings += [
+                f"Node '{nid}' differs from the one in run '{run_id}'; it runs as "
+                "defined in the workflow file."
+                for nid in topo
+                if nid in re_run and nid in parent_spec.nodes
+                and node_definition_changed(spec.nodes[nid], parent_spec.nodes[nid])
+            ]
+
+        return await self._store_child(
+            parent, spec, topo, cached, re_run, warnings, child_id,
         )
 
     # ------------------------------------------------------------------
@@ -136,6 +198,10 @@ class ResumeEngine(ReplayEngine):
 
     def _check_resumable(self, parent: RunSummary, *, force: bool) -> list[str]:
         """Validate the parent status; return warnings (raises if unresumable)."""
+        try:
+            ensure_replayable(parent, "resume")
+        except ImportedRunError as exc:
+            raise ResumeError(str(exc)) from exc
         status = parent.status
         if status == "completed":
             raise ResumeError(
@@ -145,7 +211,8 @@ class ResumeEngine(ReplayEngine):
             raise ResumeError(
                 f"Run '{parent.run_id}' is still marked 'running'; it may be "
                 "active in another process. Re-run with --force only if the "
-                "process is confirmed dead."
+                "process is confirmed dead.",
+                code="running",
             )
         if status in _INTENTIONAL_STOP:
             return [
@@ -183,7 +250,8 @@ class ResumeEngine(ReplayEngine):
             raise ResumeError(
                 "Workflow topology changed since the run "
                 f"(missing nodes: {', '.join(removed)}). "
-                "Re-run with --force to override."
+                "Re-run with --force to override.",
+                code="topology_changed", removed=removed,
             )
 
     # ------------------------------------------------------------------
@@ -223,21 +291,21 @@ class ResumeEngine(ReplayEngine):
         return cached
 
     # ------------------------------------------------------------------
-    # Execution
+    # Child run
     # ------------------------------------------------------------------
 
-    async def _execute_resume(
+    async def _store_child(
         self,
         parent: RunSummary,
         spec: WorkflowSpec,
-        dag: DAG,
         topo: list[str],
         cached: set[str],
         re_run: set[str],
         warnings: list[str],
-    ) -> ResumeResult:
-        """Create the child run, replay cached steps, and run the rest."""
-        child_id = f"run_{uuid.uuid4().hex[:12]}"
+        child_id: str | None,
+    ) -> PreparedRun:
+        """Create the child run and copy the cached steps into it."""
+        child_id = child_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
 
         # Cumulative budget: parent.total_cost is already cumulative-to-parent.
@@ -267,14 +335,12 @@ class ResumeEngine(ReplayEngine):
             foreach_nodes={n for n, ns in spec.nodes.items() if ns.foreach},
         )
 
-        # The rest runs on the normal engine (foreach, schema/repair, budgets,
-        # assertions, ...). Budget is cumulative across the resume lineage.
-        summary = await self._orchestrator().run_workflow(
-            spec, run_id=child_id, seeded=node_artifacts, prior_cost=prior_cost,
-        )
-
-        return ResumeResult(
-            summary=summary,
+        # Budget is cumulative across the resume lineage.
+        return PreparedRun(
+            run_id=child_id,
+            spec=spec,
+            seeded=node_artifacts,
+            prior_cost=prior_cost,
             resumed_nodes=len(re_run),
             cached_nodes=len(cached),
             warnings=warnings,

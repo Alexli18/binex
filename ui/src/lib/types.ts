@@ -11,6 +11,11 @@ export interface RunSummary {
   started_at: string;
   completed_at: string | null;
   source?: string | null;
+  forked_from?: string | null;
+  forked_at_step?: string | null;
+  resumed_from?: string | null;
+  /** Executing in this server right now, so it can be cancelled from here. */
+  owned?: boolean;
 }
 
 export interface ExecutionRecord {

@@ -130,4 +130,4 @@ def test_resume_forwards_from_and_force_flags():
     with patch("binex.cli.resume._run_resume", mock):
         CliRunner().invoke(resume_cmd, ["run-parent", "--from", "step3", "--force"])
 
-    mock.assert_awaited_once_with("run-parent", "step3", True)
+    mock.assert_awaited_once_with("run-parent", "step3", True, {})

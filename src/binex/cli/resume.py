@@ -27,13 +27,21 @@ Examples:
     "--force", is_flag=True,
     help="Override topology-drift and running-status refusals",
 )
+@click.option(
+    "--var", multiple=True,
+    help="Workflow variable key=value; by default the original run's values are used",
+)
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
 def resume_cmd(
-    run_id: str, from_node: str | None, force: bool, json_out: bool,
+    run_id: str, from_node: str | None, force: bool, var: tuple[str, ...],
+    json_out: bool,
 ) -> None:
     """Resume a failed or interrupted run into a new child run."""
+    from binex.cli.run import _parse_vars
+
+    user_vars = _parse_vars(var)
     try:
-        result = asyncio.run(_run_resume(run_id, from_node, force))
+        result = asyncio.run(_run_resume(run_id, from_node, force, user_vars))
     except ResumeError as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
@@ -66,6 +74,7 @@ def resume_cmd(
 
 async def _run_resume(
     run_id: str, from_node: str | None, force: bool,
+    user_vars: dict[str, str] | None = None,
 ) -> ResumeResult:
     from binex.cli.adapter_registry import register_workflow_adapters
     from binex.plugins import PluginRegistry
@@ -82,19 +91,20 @@ async def _run_resume(
                 f"Run '{run_id}' has no recorded workflow_path; cannot resume."
             )
 
-        spec = load_workflow(parent.workflow_path)
+        spec = load_workflow(parent.workflow_path, user_vars=user_vars)
 
         engine = ResumeEngine(
             execution_store=execution_store,
             artifact_store=artifact_store,
         )
 
+        spec = await engine.restore_variables(run_id, spec, user_vars)
         plugin_registry = PluginRegistry()
         plugin_registry.discover()
         register_workflow_adapters(
             engine.dispatcher, spec, plugin_registry=plugin_registry,
         )
 
-        return await engine.resume(run_id, from_node=from_node, force=force)
+        return await engine.resume(run_id, from_node=from_node, force=force, spec=spec)
     finally:
         await execution_store.close()

@@ -10,6 +10,7 @@ import pytest
 from binex.models.artifact import Artifact, Lineage
 from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
+from tests.unit.ui_api.conftest import wait_for_run
 
 WORKFLOW_YAML = """\
 name: replay-test
@@ -86,8 +87,9 @@ async def test_replay_happy_path_caches_upstream_and_reexecutes(
 
     assert resp.status_code == 201
     body = resp.json()
-    assert body["status"] == "completed"
+    assert body["status"] == "running"
     new_run_id = body["run_id"]
+    await wait_for_run(new_run_id)
     assert new_run_id != "run-orig"
 
     new_run = await exec_store.get_run(new_run_id)
