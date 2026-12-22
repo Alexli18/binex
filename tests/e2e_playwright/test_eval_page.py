@@ -32,3 +32,12 @@ def test_stored_execution_is_shown(eval_server: str, page: Page) -> None:
     for case_id in ("quantum-computing", "climate-science", "ai-safety"):
         expect(page.get_by_role("row").filter(has_text=case_id)).to_contain_text("NO BASELINE")
     expect(page.get_by_role("alert")).to_have_count(0)
+
+    # The case opens into its asserts and a link to its run (#179)
+    summary = page.get_by_role("region", name="Execution summary")
+    expect(summary).to_contain_text("100% (3/3 cases)")
+    expect(summary).to_contain_text("1 passed")
+    page.get_by_role("button", name="ai-safety").click()
+    expect(page.get_by_role("listitem").filter(has_text="not_contains")).to_contain_text("passed")
+    page.get_by_role("link", name="Open run").click()
+    page.wait_for_url(f"{eval_server}/runs/run_*")
