@@ -61,6 +61,11 @@ describe('AssertionsForm', () => {
     expect(current[0].spec).toMatchObject({ cost_max: 1, judge_options: { rpm: 10 } });
   });
 
+  it('says what is checked on a pattern', () => {
+    render(<AssertionsForm items={[]} onChange={vi.fn()} onLastStep />);
+    expect(screen.getByText(/The output of the last step is checked/)).toBeInTheDocument();
+  });
+
   it('removes the right one', () => {
     show([{ from: 0, spec: { contains: 'a' } }, { from: 1, spec: { contains: 'b' } }]);
     const first = screen.getByRole('group', { name: 'Assertion 1' });

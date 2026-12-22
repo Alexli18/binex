@@ -133,6 +133,7 @@ leaves the text untouched.
 **Assertions** in the node form sets up a judge (rubric, model, where the verdict is, limits) and the checks
 `contains`, `lacks`, `matches`, `min_length` and `max_length`. Other fields, such as `cost_max` or `rpm`, are
 set in the YAML; the form names them and keeps them. An assertion without a rubric or a value is not written
-to the file. See [Node assertions](../eval.md#node-assertions). Assertions of a pattern node are not checked.
+to the file. See [Node assertions](../eval.md#node-assertions). On a pattern node they check
+the output of its last step.
 
 If two nodes get the same name, the status bar says so and the YAML is not updated until you fix it.

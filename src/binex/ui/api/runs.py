@@ -20,6 +20,7 @@ from binex.stores.backends.sqlite import SqliteExecutionStore
 from binex.ui.api.errors import APIError
 from binex.ui.api.events import event_bus
 from binex.ui.run_tasks import RUN_STOP_TIMEOUT_SECONDS, run_tasks
+from binex.workflow_spec.discovery import resolve_workflow_path
 
 if TYPE_CHECKING:
     from binex.models.artifact import Artifact
@@ -79,11 +80,14 @@ def _resolve_workflow(path: str) -> Path:
     workflow = Path(path)
     if not workflow.is_absolute():
         workflow = Path.cwd() / workflow
-    if not workflow.exists():
-        raise APIError(
-            404, "workflow_not_found", f"Workflow file '{path}' not found",
-        )
-    return workflow
+    if workflow.exists():
+        return workflow
+    # The list offers the built-in examples when the folder has no workflows (#195)
+    if example := resolve_workflow_path(path):
+        return example
+    raise APIError(
+        404, "workflow_not_found", f"Workflow file '{path}' not found",
+    )
 
 
 def _load_spec(workflow: Path, variables: dict[str, str] | None = None) -> WorkflowSpec:

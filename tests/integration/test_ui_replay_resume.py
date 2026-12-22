@@ -163,6 +163,23 @@ async def test_variables_of_a_workflow_before_its_first_run(client, flow):
     assert (await ask(flow)).status_code == 404
 
 
+async def test_a_listed_example_can_be_started(client, llm, tmp_path, monkeypatch):
+    """#195: in a folder without workflows the list offers the built-in examples."""
+    (tmp_path / "empty").mkdir()
+    monkeypatch.chdir(tmp_path / "empty")
+    monkeypatch.setenv("BINEX_STORE_PATH", str(tmp_path / ".binex"))
+    listed = (await client.get("/workflows")).json()["workflows"]
+    assert "examples/simple.yaml" in listed
+    asked = await client.get("/runs/variables", params={"workflow_path": "examples/simple.yaml"})
+    given = {v["name"]: "x" for v in asked.json()["variables"]}
+    run = await _finished(client, await client.post(
+        "/runs", json={"workflow_path": "examples/simple.yaml", "variables": given},
+    ))
+    assert run["status"] == "completed"
+    resp = await client.post("/runs", json={"workflow_path": "examples/../pyproject.toml"})
+    assert resp.status_code == 404
+
+
 @pytest.mark.parametrize("node", ["first", "nowhere"])
 async def test_a_prompt_that_would_not_be_used_is_refused(client, llm, flow, node):
     original = await _run(client, flow)

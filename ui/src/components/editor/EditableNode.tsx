@@ -360,13 +360,12 @@ function EditableNodeInner({ data, id, selected }: NodeProps<EditableNodeData>) 
           />
         )}
 
-        {!agent.startsWith('pattern://') && data.nodeType !== 'human-output' && (
-          <AssertionsForm items={assertions} onChange={updateAssertions} />
-        )}
-        {agent.startsWith('pattern://') && assertions.length > 0 && (
-          <p className="px-2.5 py-1.5 text-amber-400">
-            The assertions in the file are not checked: they have no effect on a pattern.
-          </p>
+        {data.nodeType !== 'human-output' && (
+          <AssertionsForm
+            items={assertions}
+            onChange={updateAssertions}
+            onLastStep={agent.startsWith('pattern://')}
+          />
         )}
       </div>
 
