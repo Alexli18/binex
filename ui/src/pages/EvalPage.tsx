@@ -1,10 +1,12 @@
 import { Fragment, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { PageShell } from '@/components/layout/PageShell';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Button } from '@/components/ui/button';
+import { CalibrationReports } from '@/components/eval/CalibrationReports';
 import { CaseDetails } from '@/components/eval/CaseDetails';
+import { LoadError } from '@/components/eval/LoadError';
 import { ExecutionSummary } from '@/components/eval/ExecutionSummary';
 import { issuesOf, percent, percentRange } from '@/components/eval/format';
 import type { CaseResult, EvalExecutionDetail } from '@/components/eval/types';
@@ -46,29 +48,6 @@ const BORDER = '#252528';
 const MUTED = '#80808a';
 const TEXT = '#f0f0f0';
 const RED = '#f87171';
-
-function LoadError({ title, error, onRetry, retrying }: {
-  title: string; error: Error; onRetry: () => void; retrying: boolean;
-}) {
-  return (
-    <div
-      role="alert"
-      style={{
-        display: 'flex', alignItems: 'center', gap: 12, padding: 16,
-        background: CARD, border: `1px solid ${RED}`, borderRadius: 8,
-      }}
-    >
-      <XCircle size={18} style={{ color: RED, flexShrink: 0 }} />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ color: TEXT, fontSize: 13, fontWeight: 600 }}>{title}</div>
-        <div style={{ color: RED, fontSize: 12, marginTop: 2, overflowWrap: 'anywhere' }}>{error.message}</div>
-      </div>
-      <Button variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
-        {retrying ? 'Retrying…' : 'Retry'}
-      </Button>
-    </div>
-  );
-}
 
 function VerdictBadge({ verdict }: { verdict: string }) {
   if (verdict === 'pass') {
@@ -233,75 +212,103 @@ function ExecutionRow({ exec, selected, onSelect }: { exec: EvalExecution; selec
   );
 }
 
-export function EvalPage() {
+function Executions() {
   const { data: executions = [], isLoading, error, refetch, isFetching } = useEvalExecutions();
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const displayId = activeId ?? executions[0]?.id ?? null;
 
   return (
+    <>
+        {isLoading && (
+        <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
+          <Loader2 size={24} style={{ color: AMBER }} />
+        </div>
+      )}
+
+      {error && executions.length === 0 && (
+        <LoadError
+          title="Could not load eval executions"
+          error={error}
+          onRetry={() => void refetch()}
+          retrying={isFetching}
+        />
+      )}
+
+      {error && executions.length > 0 && (
+        <div
+          role="status"
+          style={{
+            display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', marginBottom: 16,
+            color: AMBER, fontSize: 12, border: `1px solid ${AMBER}`, borderRadius: 8,
+          }}
+        >
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          Could not refresh, the list may be out of date: {error.message}
+        </div>
+      )}
+
+      {!isLoading && !error && executions.length === 0 && (
+        <div style={{ textAlign: 'center', padding: 64, color: MUTED }}>
+          <FlaskConical size={32} style={{ margin: '0 auto 12px', opacity: 0.4 }} />
+          <div style={{ fontSize: 14 }}>No eval executions yet.</div>
+          <div style={{ fontSize: 12, marginTop: 6 }}>
+            Run <code style={{ color: AMBER }}>binex eval run your-suite.yaml</code> to get started.
+          </div>
+        </div>
+      )}
+
+      {executions.length > 0 && (
+        <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 24 }}>
+          <div>
+            {executions.map((exec) => (
+              <ExecutionRow
+                key={exec.id}
+                exec={exec}
+                selected={displayId === exec.id}
+                onSelect={() => setActiveId(exec.id)}
+              />
+            ))}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            {displayId && <ExecutionDetail key={displayId} id={displayId} />}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+const TABS = [['executions', 'Executions'], ['calibration', 'Calibration']] as const;
+
+export function EvalPage() {
+  const [params, setParams] = useSearchParams();
+  const active = params.get('tab') === 'calibration' ? 'calibration' : 'executions';
+
+  return (
     <PageShell>
       <div style={{ padding: '24px 32px', maxWidth: 1200, margin: '0 auto' }}>
         <PageHeader
           title="Eval"
-          description="Regression test suite executions"
+          description={active === 'calibration'
+            ? 'How far an LLM judge agrees with people'
+            : 'Regression test suite executions'}
         />
-
-        {isLoading && (
-          <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
-            <Loader2 size={24} style={{ color: AMBER }} />
-          </div>
-        )}
-
-        {error && executions.length === 0 && (
-          <LoadError
-            title="Could not load eval executions"
-            error={error}
-            onRetry={() => void refetch()}
-            retrying={isFetching}
-          />
-        )}
-
-        {error && executions.length > 0 && (
-          <div
-            role="status"
-            style={{
-              display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', marginBottom: 16,
-              color: AMBER, fontSize: 12, border: `1px solid ${AMBER}`, borderRadius: 8,
-            }}
-          >
-            <AlertTriangle size={14} style={{ flexShrink: 0 }} />
-            Could not refresh, the list may be out of date: {error.message}
-          </div>
-        )}
-
-        {!isLoading && !error && executions.length === 0 && (
-          <div style={{ textAlign: 'center', padding: 64, color: MUTED }}>
-            <FlaskConical size={32} style={{ margin: '0 auto 12px', opacity: 0.4 }} />
-            <div style={{ fontSize: 14 }}>No eval executions yet.</div>
-            <div style={{ fontSize: 12, marginTop: 6 }}>
-              Run <code style={{ color: AMBER }}>binex eval run your-suite.yaml</code> to get started.
-            </div>
-          </div>
-        )}
-
-        {executions.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 24 }}>
-            <div>
-              {executions.map((exec) => (
-                <ExecutionRow
-                  key={exec.id}
-                  exec={exec}
-                  selected={displayId === exec.id}
-                  onSelect={() => setActiveId(exec.id)}
-                />
-              ))}
-            </div>
-            <div style={{ minWidth: 0 }}>
-              {displayId && <ExecutionDetail key={displayId} id={displayId} />}
-            </div>
-          </div>
-        )}
+        <div role="tablist" className="flex gap-6 my-4 border-b border-[#252528] text-sm">
+          {TABS.map(([key, label]) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={active === key}
+              onClick={() => setParams(key === 'executions' ? {} : { tab: key })}
+              className={`pb-2 border-b-2 ${active === key
+                ? 'border-amber-500 text-[#f0f0f0]' : 'border-transparent text-[#80808a]'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {active === 'calibration' ? <CalibrationReports /> : <Executions />}
       </div>
     </PageShell>
   );

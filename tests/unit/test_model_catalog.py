@@ -27,6 +27,12 @@ CATALOG = {"data": [
 ]}
 
 
+@pytest.fixture(autouse=True)
+def _own_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Calibration reports are stored: not in the store of whoever runs the tests."""
+    monkeypatch.setenv("BINEX_STORE_PATH", str(tmp_path / "store"))
+
+
 @pytest.fixture
 def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "openrouter-models.json"

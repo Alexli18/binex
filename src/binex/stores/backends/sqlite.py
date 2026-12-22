@@ -44,6 +44,9 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("runs", "eval_case_id", "TEXT"),
     ("runs", "source", "TEXT"),
     ("execution_records", "assertions", "TEXT"),       # #181
+    # The table itself is created in initialize(); the entry makes its arrival a
+    # version of the schema, so that an existing database is backed up first.
+    ("calibration_reports", "items", "TEXT"),          # #180
 ]
 
 
@@ -233,6 +236,13 @@ class SqliteExecutionStore:
             );
             CREATE INDEX IF NOT EXISTS idx_eval_results_suite
                 ON eval_results (suite_name);
+            CREATE TABLE IF NOT EXISTS calibration_reports (
+                id          TEXT PRIMARY KEY,
+                name        TEXT NOT NULL,
+                executed_at TEXT NOT NULL,
+                report      TEXT NOT NULL,
+                items       TEXT
+            );
         """)
         await self._apply_migrations()
         await self._db.commit()
@@ -909,7 +919,7 @@ class SqliteExecutionStore:
                 "suite_name": row[1],
                 "suite_path": row[2],
                 "executed_at": row[3],
-                "payload": _parse_eval_payload(row[0], row[4]),
+                "payload": _parse_stored(row[0], row[4], dict),
             }
             for row in rows
         ]
@@ -930,24 +940,69 @@ class SqliteExecutionStore:
             "suite_name": row[1],
             "suite_path": row[2],
             "executed_at": row[3],
-            "payload": _parse_eval_payload(row[0], row[4]),
+            "payload": _parse_stored(row[0], row[4], dict),
+        }
+
+    async def save_calibration_report(
+        self, report: dict[str, Any], items: list[dict[str, Any]],
+    ) -> str:
+        """Persist a judge calibration report and the outputs it judged (#180)."""
+        db = await self._ensure_initialized()
+        import uuid
+        report_id = "cal_" + uuid.uuid4().hex[:12]
+        await db.execute(
+            "INSERT INTO calibration_reports (id, name, executed_at, report, items) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (report_id, report["name"], datetime.now(UTC).isoformat(),
+             json.dumps(report), json.dumps(items)),
+        )
+        await db.commit()
+        return report_id
+
+    async def list_calibration_reports(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Recent reports without the judged outputs, newest first."""
+        db = await self._ensure_initialized()
+        cursor = await db.execute(
+            "SELECT id, name, executed_at, report FROM calibration_reports "
+            "ORDER BY executed_at DESC LIMIT ?", (limit,),
+        )
+        return [
+            {"id": row[0], "name": row[1], "executed_at": row[2],
+             "report": _parse_stored(row[0], row[3], dict)}
+            for row in await cursor.fetchall()
+        ]
+
+    async def get_calibration_report(self, report_id: str) -> dict[str, Any] | None:
+        """One report with the outputs it judged."""
+        db = await self._ensure_initialized()
+        cursor = await db.execute(
+            "SELECT id, name, executed_at, report, items FROM calibration_reports "
+            "WHERE id = ?", (report_id,),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0], "name": row[1], "executed_at": row[2],
+            "report": _parse_stored(row[0], row[3], dict),
+            "items": _parse_stored(row[0], row[4], list),
         }
 
 
-def _parse_eval_payload(result_id: str, raw: Any) -> dict[str, Any] | None:
-    """Stored EvalResult as a dict; None when the row is damaged (#177).
+def _parse_stored(row_id: str, raw: Any, kind: type) -> Any:
+    """A stored JSON document of the type *kind*; None when the row is damaged (#177).
 
     One bad row must not hide the others, so it is reported, not raised.
     """
     try:
-        payload = json.loads(raw)
+        value = json.loads(raw)
     except (ValueError, TypeError) as exc:
-        logger.warning("Eval result %s cannot be read: %s", result_id, exc)
+        logger.warning("Stored result %s cannot be read: %s", row_id, exc)
         return None
-    if not isinstance(payload, dict):
-        logger.warning("Eval result %s cannot be read: not a JSON object", result_id)
+    if not isinstance(value, kind):
+        logger.warning("Stored result %s cannot be read: not a JSON %s", row_id, kind.__name__)
         return None
-    return payload
+    return value
 
 
 __all__ = ["SqliteExecutionStore"]

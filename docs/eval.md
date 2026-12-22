@@ -293,6 +293,7 @@ Options:
   --split dev|test|all   Which labelled items to judge (default: dev)
   --parallel N           Concurrent judge calls (default: 4)
   --yes                  Skip the cost confirmation
+  --no-save              Do not store the report
   --json                 Output as JSON
 ```
 
@@ -352,6 +353,11 @@ Disagreements:
 - **Rate limits.** The judge's [options](#judge-options) apply here too. For a
   free-tier model set `rpm`: the command then prints the minimum duration, and
   the number of retried requests is in `spend.retries`.
+- **Saved reports.** Each report is stored in the local database (`.binex/binex.db`) and shown in the web UI:
+  **Eval**, tab **Calibration**. There you can read the output next to the human label and the judge's reason for
+  every disagreement, and see whether the calibration file has changed since. For this the **judged outputs are
+  stored too**. With sensitive data use `--no-save`. Also as `GET /api/v1/eval/calibrations` and
+  `GET /api/v1/eval/calibrations/{id}`.
 
 ### `binex eval bless <suite.yaml>`
 

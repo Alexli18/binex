@@ -21,6 +21,7 @@ item would look perfect.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -124,6 +125,11 @@ def load_calibration_set(path: Path) -> CalibrationSet:
         raise ValueError(str(exc)) from exc
 
 
+def file_hash(path: Path) -> str:
+    """Tells whether a calibration file changed since a report was made."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 @dataclass(frozen=True)
 class CalibrationVerdict:
     id: str
@@ -206,6 +212,38 @@ async def run_calibration(
     return verdicts, spend
 
 
+def stored_report(
+    cal: CalibrationSet, report: dict[str, Any], *, path: Path, digest: str,
+) -> dict[str, Any]:
+    """*report* with what is needed to understand it later (#180)."""
+    if isinstance(cal.judge, EvalAssert):
+        max_chars = cal.judge.max_chars
+    else:
+        max_chars = cal.judge.judge_max_chars
+    return {
+        **report,
+        "rubric": cal.rubric,
+        "options": cal.options.model_dump(exclude_defaults=True) if cal.options else {},
+        "max_chars": max_chars,
+        "file": str(path.resolve()),
+        "file_hash": digest,
+    }
+
+
+def judged_items(
+    items: list[CalibrationItem], verdicts: list[CalibrationVerdict],
+) -> list[dict[str, Any]]:
+    """The outputs next to both verdicts, to read disagreements later (#180)."""
+    outputs = {i.id: i for i in items}
+    return [
+        {
+            "id": v.id, "split": outputs[v.id].split, "output": outputs[v.id].text,
+            "label": v.label, "judge": v.status, "reason": v.reason,
+        }
+        for v in verdicts
+    ]
+
+
 def _rate(hits: int, n: int) -> tuple[float | None, list[float] | None]:
     if n == 0:
         return None, None
@@ -252,6 +290,9 @@ __all__ = [
     "CalibrationVerdict",
     "compute_metrics",
     "estimate",
+    "file_hash",
+    "judged_items",
     "load_calibration_set",
     "run_calibration",
+    "stored_report",
 ]

@@ -109,6 +109,7 @@ async def test_released_database_upgrades_and_keeps_runs(tmp_path, release):
     try:
         run = await store.get_run(run_id)
         records = await store.list_records(run_id)
+        reports = await store.list_calibration_reports()
     finally:
         await store.close()
 
@@ -116,6 +117,8 @@ async def test_released_database_upgrades_and_keeps_runs(tmp_path, release):
     assert (run.workflow_name, run.status) == ("hello-world", "completed")
     assert len(records) == 2
     assert [r.assertions for r in records] == [None, None]
+    assert reports == []
+    assert len(_backups(db)) == 1
     assert _user_version(db) == len(sqlite_mod.MIGRATIONS)
 
 

@@ -236,25 +236,33 @@ def _print_github_annotations(result: EvalResult, suite_path: Path) -> None:
               show_default=True, help="Which labelled items to judge")
 @click.option("--parallel", default=4, show_default=True, help="Concurrent judge calls")
 @click.option("--yes", "assume_yes", is_flag=True, help="Skip the cost confirmation")
+@click.option("--no-save", is_flag=True,
+              help="Do not store the report (it includes the judged outputs)")
 @click.option("--json", "json_out", is_flag=True, help="Output as JSON")
 def eval_calibrate(
-    calibration_file: str, split: str, parallel: int, assume_yes: bool, json_out: bool,
+    calibration_file: str, split: str, parallel: int, assume_yes: bool, no_save: bool,
+    json_out: bool,
 ) -> None:
     """Measure an LLM judge against human labels (TPR, TNR, agreement).
 
     CALIBRATION_FILE holds the judge, written as it is used (a node
     `judge:` block or a suite `type: llm_judge` assert), and items labelled
     pass/fail by a human in a dev or test split. Spends tokens: the cost is
-    estimated and confirmed first.
+    estimated and confirmed first. The report is stored with the judged outputs
+    in the local database and shown in the web UI (Eval, Calibration).
     """
     from binex.eval.calibration import (
         compute_metrics,
         estimate,
+        file_hash,
+        judged_items,
         load_calibration_set,
         run_calibration,
+        stored_report,
     )
 
     try:
+        digest = file_hash(Path(calibration_file))
         cal = load_calibration_set(Path(calibration_file))
     except FileNotFoundError:
         click.echo(f"Error: Calibration file not found: {calibration_file}", err=True)
@@ -298,10 +306,28 @@ def eval_calibrate(
         "name": cal.name, "judge_kind": cal.kind, "model": cal.model, "split": split,
         **compute_metrics(verdicts), "spend": spend,
     }
+    if not no_save:
+        asyncio.run(_save_calibration(
+            stored_report(cal, report, path=Path(calibration_file), digest=digest),
+            judged_items(items, verdicts),
+        ))
     if json_out:
         click.echo(json.dumps(report, indent=2))
         return
     _print_calibration(report)
+
+
+async def _save_calibration(report: dict[str, Any], items: list[dict[str, Any]]) -> None:
+    """Store the report. The judge is already paid, so a failure only warns."""
+    exec_store, _ = _get_stores()
+    try:
+        report_id = await exec_store.save_calibration_report(report, items)
+    except Exception as exc:  # noqa: BLE001 — the report must still be printed
+        click.echo(f"Warning: the report was not saved: {exc}", err=True)
+    else:
+        click.echo(f"Saved report {report_id} with the judged outputs.", err=True)
+    finally:
+        await exec_store.close()
 
 
 def _print_calibration(r: dict[str, Any]) -> None:
