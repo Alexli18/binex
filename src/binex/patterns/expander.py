@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import logging
+
 from binex.models.task import RetryPolicy
 from binex.models.workflow import BackEdge, WorkflowSpec
 from binex.patterns.models import PatternSpec, StepConfig
 from binex.patterns.templates import expand_pattern
+
+logger = logging.getLogger(__name__)
+
+# Fields of a pattern node that reach its steps. Any other one has no effect.
+_USED_FIELDS = {
+    "id", "agent", "pattern", "system_prompt", "inputs", "outputs", "depends_on",
+    "config", "budget", "assertions",
+}
 
 
 def expand_patterns(spec: WorkflowSpec) -> WorkflowSpec:
@@ -19,6 +29,10 @@ def expand_patterns(spec: WorkflowSpec) -> WorkflowSpec:
     regular_nodes: dict[str, NodeSpec] = {}
     for node_id, node in spec.nodes.items():
         if node.pattern:
+            if ignored := sorted(node.model_fields_set - _USED_FIELDS):
+                logger.warning(
+                    "Node '%s': a pattern node ignores: %s", node_id, ", ".join(ignored),
+                )
             # Build steps dict from config if present
             steps_raw = (node.config or {}).get("steps", {})
             steps: dict[str, StepConfig] = {}
@@ -56,6 +70,9 @@ def expand_patterns(spec: WorkflowSpec) -> WorkflowSpec:
             for n in nodes:
                 expanded_nodes[n.id] = n
 
+            # The last step produces the pattern's output, so it is the one to check (#197)
+            nodes[-1].assertions = list(node.assertions)
+
             # Track exit node for dependency rewiring
             pattern_exits[node_id] = nodes[-1].id
 
@@ -86,15 +103,4 @@ def expand_patterns(spec: WorkflowSpec) -> WorkflowSpec:
     # Merge all nodes
     all_nodes = {**regular_nodes, **expanded_nodes}
 
-    return WorkflowSpec(
-        version=spec.version,
-        name=spec.name,
-        description=spec.description,
-        nodes=all_nodes,
-        defaults=spec.defaults,
-        budget=spec.budget,
-        webhook=spec.webhook,
-        mcp_servers=spec.mcp_servers,
-        schedule=spec.schedule,
-        source_path=spec.source_path,
-    )
+    return spec.model_copy(update={"nodes": all_nodes})

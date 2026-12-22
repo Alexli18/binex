@@ -1,3 +1,6 @@
+import pytest
+
+from binex.patterns.models import VALID_PATTERNS
 from binex.workflow_spec.loader import load_workflow_from_string
 
 CRITIC_YAML = """
@@ -54,3 +57,31 @@ nodes:
         assert "a" in spec.nodes
         assert "b" in spec.nodes
         assert len(spec.nodes) == 2
+
+
+@pytest.mark.parametrize("pattern", sorted(VALID_PATTERNS))
+def test_assertions_go_to_the_step_with_the_output(pattern: str) -> None:
+    spec = load_workflow_from_string(f"""
+name: x
+nodes:
+  a: {{pattern: {pattern}, agent: "llm://m", outputs: [final], assertions: [{{contains: ok}}]}}
+""")
+    [checked] = [n for n in spec.nodes.values() if n.assertions]
+    assert checked.outputs == ["final"] and checked.assertions[0].contains == "ok"
+
+
+def test_workflow_settings_survive_the_expansion() -> None:
+    settings = "concurrency: {openai: 1}\nworkspace: {source: copy, path: .}\n"
+    no_pattern = CRITIC_YAML.replace("pattern: critic", "cache: true")
+    plain = load_workflow_from_string(settings + no_pattern)
+    expanded = load_workflow_from_string(settings + CRITIC_YAML)
+    assert expanded.concurrency is not None and expanded.workspace is not None
+    assert expanded.model_dump(exclude={"nodes"}) == plain.model_dump(exclude={"nodes"})
+
+
+def test_ignored_fields_are_named(caplog: pytest.LogCaptureFixture) -> None:
+    load_workflow_from_string(CRITIC_YAML)
+    assert "ignores" not in caplog.text
+    load_workflow_from_string(CRITIC_YAML.replace(
+        "    pattern: critic\n", "    pattern: critic\n    when: 'true'\n    cache: true\n"))
+    assert "Node 'researcher': a pattern node ignores: cache, when" in caplog.text

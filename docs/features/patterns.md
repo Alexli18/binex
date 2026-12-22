@@ -235,6 +235,16 @@ Exit node: `<id>.aggregator`
 
 ---
 
+## Assertions
+
+`assertions` on a pattern node check the output of its last step, which is the pattern's result. They are the
+same as on any other node, see [Node assertions](../eval.md#node-assertions). If the pattern repeats its steps
+(`rounds`, `max_iterations`), the last step is checked, and a judge is paid, each time it runs. `cost_max` and
+`latency_max_ms` measure the last step, not the whole pattern.
+
+Other node fields, such as `when`, `cache`, `tools` or `retry_policy`, have no effect on a pattern node; a
+warning names them when the workflow is loaded.
+
 ## Chaining patterns
 
 Pattern nodes can depend on each other. Dependency rewiring is automatic:

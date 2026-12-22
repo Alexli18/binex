@@ -20,10 +20,12 @@ const FIELD = 'bg-slate-700 border border-slate-600 text-slate-200 text-xs';
 interface Props {
   items: AssertionItem[];
   onChange: (items: AssertionItem[]) => void;
+  /** A pattern: what is checked is the output of its last step (#197). */
+  onLastStep?: boolean;
 }
 
 /** Checks the node's output must pass, a judge model included (#181). */
-export function AssertionsForm({ items, onChange }: Props) {
+export function AssertionsForm({ items, onChange, onLastStep = false }: Props) {
   const update = (index: number, spec: Dict) =>
     onChange(items.map((item, i) => (i === index ? { ...item, spec } : item)));
   const add = (spec: Dict) => onChange([...items, { spec }]);
@@ -38,7 +40,10 @@ export function AssertionsForm({ items, onChange }: Props) {
       ) : undefined}
     >
       <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
-        <p className="text-slate-400">Every one must pass, otherwise the node fails.</p>
+        <p className="text-slate-400">
+          Every one must pass, otherwise the node fails.
+          {onLastStep && ' The output of the last step is checked.'}
+        </p>
         {items.map((item, i) => (
           <AssertionCard
             key={i}

@@ -173,3 +173,20 @@ def test_reused_nodes_keep_the_results_of_the_run_that_checked_them(
     for run_id in (cached, replayed):
         [result] = _debug(run_id)["answer"]["assertions"]
         assert result == {**first, "reused_from": original}
+
+
+def test_a_pattern_is_checked_on_its_last_step(tmp_path: Path, model: Model) -> None:
+    """#197: these assertions used to be dropped, and the run passed."""
+    model.verdict = "FAIL: rude"
+    path = tmp_path / "p.yaml"
+    path.write_text(
+        "name: p\nnodes:\n  review:\n    pattern: critic\n    agent: llm://gpt-4o-mini\n"
+        f"    outputs: [out]\n    assertions:\n{JUDGE}\n",
+    )
+    result = _binex("run", str(path), "--json")
+    assert result.exit_code != 0
+    nodes = _debug(json.loads(result.stdout)["run_id"])
+    assert model.judge_calls == 1
+    assert nodes["review.draft"]["assertions_declared"] is False
+    last = nodes["review.refine"]
+    assert (last["status"], last["assertions"][0]["status"]) == ("failed", "failed")

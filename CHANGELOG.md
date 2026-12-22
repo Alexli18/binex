@@ -27,6 +27,9 @@
 - **Re-run keeps the run's variables.** It used to start the workflow without them. If the workflow uses variables, Re-run now shows the values of that run, to change or confirm; values that cannot be determined must be filled in. (#190)
 - **`max_retries: 0` means one attempt.** The node used to fail without being called, with `exceptions must derive from BaseException`. A negative number is refused when the workflow is loaded. (#191)
 - **Run in the editor and New Run ask for the workflow's variables.** The editor used to start the workflow without them, so its nodes got the literal `${user.topic}`. Both now show the same dialog as Re-run, which replaces the free-text field of New Run. A workflow without variables still starts at once. Also as `GET /api/v1/runs/variables?workflow_path=…`. (#193)
+- **Assertions on a pattern node are checked.** They were silently dropped, so nothing was checked. Now they apply to the pattern's last step, whose output is the result. **A workflow with such assertions can start to fail, and its judges are now called and paid for.** Other fields that a pattern node ignores (`when`, `cache`, `tools`, ...) are named in a warning. (#197)
+- **`concurrency` and `workspace` work in workflows with patterns.** One pattern node was enough to drop both settings for the whole workflow. (#197)
+- **Built-in examples can be started from the web UI.** They were listed in a folder without workflows, but starting one answered 404. (#195)
 
 ## v0.10.0
 
