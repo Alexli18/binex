@@ -80,7 +80,9 @@ def test_resume_then_replay(server: str, page: Page, tmp_path: Path) -> None:
     page.get_by_text("question", exact=True).first.click()
     page.get_by_role("button", name="Replay").first.click()
     page.get_by_role("button", name="Replay from this node").click()
-    expect(page.get_by_role("alert")).to_contain_text("since this run: first.")
+    # The editor opened above leaves Monaco's own empty alerts on the page.
+    drift = page.get_by_role("alert").filter(has_text="since this run: first.")
+    expect(drift).to_be_visible()
     page.get_by_role("button", name="Replay anyway").click()
     page.wait_for_url(re.compile(rf"/runs/(?!{resumed})[^/]+/live"))
     replayed = _answer_and_wait(page)

@@ -126,6 +126,30 @@ def no_sdk_retry(model: str, api_base: str | None) -> dict[str, Any]:
     return kwargs
 
 
+async def judge_completion(**kwargs: Any) -> Any:
+    """``litellm.acompletion``, without ``temperature=0`` where it is refused (#176).
+
+    Judges ask for 0 to answer as steadily as they can. Some models do not take
+    it (gpt-5, the o-series, gemini-3.5-flash-lite), and LiteLLM refuses the call
+    before sending anything. Any other temperature was chosen by the user, so
+    its refusal is an error, not something to drop.
+    """
+    import litellm
+    from litellm.exceptions import UnsupportedParamsError
+
+    from binex.llm_runtime import quiet_litellm
+    quiet_litellm()
+
+    try:
+        return await litellm.acompletion(**kwargs)
+    except UnsupportedParamsError as exc:
+        if kwargs.get("temperature") != 0:
+            raise
+        logger.info("Judge '%s' is called without temperature: %s", kwargs.get("model"), exc)
+        kwargs.pop("temperature")
+        return await litellm.acompletion(**kwargs)
+
+
 async def call_with_retry(
     call: Callable[[], Awaitable[Any]],
     *,
@@ -164,6 +188,7 @@ __all__ = [
     "call_with_retry",
     "fallback_reason",
     "is_transient",
+    "judge_completion",
     "no_sdk_retry",
     "retry_after_seconds",
 ]

@@ -22,6 +22,8 @@ class JudgeOptions(BaseModel):
     extra_body: dict[str, Any] | None = None
     timeout: float | None = Field(default=None, gt=0)  # seconds, per attempt
     api_base: str | None = None
+    # None: not sent. A 0 is also left out for a model that does not accept it (#176)
+    temperature: float | None = Field(default=0, ge=0)
 
     # Where the judge writes its verdict: before or after its reasoning
     verdict: Literal["first", "last"] = "first"
@@ -34,7 +36,10 @@ class JudgeOptions(BaseModel):
     def call_kwargs(self) -> dict[str, Any]:
         """The options that go to ``litellm.acompletion``."""
         return self.model_dump(
-            include={"max_tokens", "reasoning_effort", "extra_body", "timeout", "api_base"},
+            include={
+                "max_tokens", "reasoning_effort", "extra_body", "timeout", "api_base",
+                "temperature",
+            },
             exclude_none=True,
         )
 

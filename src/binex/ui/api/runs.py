@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from binex.cli import get_stores
+from binex.llm_runtime import load_litellm
 from binex.stores.backends.filesystem import FilesystemArtifactStore
 from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
 from binex.stores.backends.sqlite import SqliteExecutionStore
@@ -194,6 +195,7 @@ async def create_run(body: CreateRunRequest) -> JSONResponse:
     from binex.workflow_spec.validator import validate_workflow
 
     workflow = _resolve_workflow(body.workflow_path)
+    await load_litellm()
     run_id = f"run_{uuid4().hex[:12]}"
     try:
         spec = _load_spec(workflow, body.variables)
@@ -284,6 +286,7 @@ async def replay_run(body: ReplayRequest) -> JSONResponse:
 
     workflow = _resolve_workflow(body.workflow_path)
     run_id = f"run_{uuid4().hex[:12]}"
+    await load_litellm()
     exec_store, artifact_store = _get_stores()
     try:
         engine = ReplayEngine(execution_store=exec_store, artifact_store=artifact_store)
@@ -347,6 +350,7 @@ async def resume_run(run_id: str, body: ResumeRequest | None = None) -> JSONResp
             f"Run '{run_id}' is marked as running; it may be active in another process.",
         )
     child_id = f"run_{uuid4().hex[:12]}"
+    await load_litellm()
     exec_store, artifact_store = _get_stores()
     try:
         engine = ResumeEngine(execution_store=exec_store, artifact_store=artifact_store)
@@ -483,6 +487,7 @@ async def replay_call_endpoint(
     from binex.replay_call import ReplayError, replay_call
 
     body = body or ReplayCallBody()
+    await load_litellm()
     try:
         result = await replay_call(
             run_id, call_id,

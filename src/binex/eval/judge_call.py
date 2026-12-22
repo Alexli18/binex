@@ -11,7 +11,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from binex.llm_retry import call_with_retry, no_sdk_retry
+from binex.llm_retry import call_with_retry, judge_completion, no_sdk_retry
 from binex.models.judge_options import JudgeOptions
 
 if TYPE_CHECKING:
@@ -88,11 +88,6 @@ async def call_judge(
     Raises :class:`JudgeSkippedError` (over budget), :class:`JudgeReplyError`
     (empty or truncated reply) or the provider's error once retries are spent.
     """
-    import litellm
-
-    from binex.llm_runtime import quiet_litellm
-    quiet_litellm()
-
     opts = options or JudgeOptions()
     kwargs: dict[str, Any] = {
         "model": model,
@@ -100,7 +95,6 @@ async def call_judge(
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
-        "temperature": 0,
         **opts.call_kwargs(),
         **no_sdk_retry(model, opts.api_base),
     }
@@ -108,7 +102,7 @@ async def call_judge(
     async def attempt() -> Any:
         if opts.rpm is not None:
             await _throttle.wait((model, opts.api_base), opts.rpm)
-        return await litellm.acompletion(**kwargs)
+        return await judge_completion(**kwargs)
 
     reservation = await ledger.reserve(model, system + user, opts) if ledger else None
     if reservation is not None and not reservation.allowed:

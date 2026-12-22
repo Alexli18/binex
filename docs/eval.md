@@ -539,12 +539,19 @@ Both judges take the same options: `judge_options:` on a node assertion and
 | `extra_body` | not sent | Extra provider-specific fields of the request |
 | `timeout` | LiteLLM's | Seconds per attempt |
 | `api_base` | provider's | Endpoint URL |
+| `temperature` | `0` | `null` does not send it. See below |
 | `verdict` | `first` | `last` asks the judge to reason first and give the verdict at the end |
 | `max_attempts` | `3` | Total attempts on a transient failure |
 | `rpm` | no limit | Requests per minute |
 
 An unknown option is a load error. API keys are not an option: set them in the
 environment, as for `llm://` nodes.
+
+**Temperature.** Judges ask for 0. Some models do not accept it, such as GPT-5, the
+o-series and `gemini-3.5-flash-lite`: when LiteLLM refuses the 0, the judge is called
+without a temperature, and its verdicts can vary more between runs. Any other value that
+the model does not accept is an `error`. `diff --semantic` and `bisect --semantic` leave
+out an unsupported 0 in the same way.
 
 **Verdict position.** With `verdict: last` a node judge must put `PASS`, `FAIL`
 or `UNKNOWN` on the last line, and only that line is read. "This is not a PASS"

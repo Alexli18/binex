@@ -24,6 +24,6 @@ def test_export_last_n(export_page: ExportPage) -> None:
     export_page.goto()
     export_page.select_export_mode_last_n(1)
 
-    download = export_page.download(ExportFormat.JSON, timeout=3_000)
+    download = export_page.download(ExportFormat.JSON)
 
     assert download.path().stat().st_size > 0

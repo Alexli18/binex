@@ -24,7 +24,9 @@ const isUnset = (v: unknown) => v === undefined || v === null || v === '';
 export function assertionToYaml(spec: Dict): Dict | null {
   const out = Object.fromEntries(Object.entries(spec).filter(([, v]) => !isUnset(v)));
   if (out.judge_options) {
-    const options = Object.entries(out.judge_options as Dict).filter(([, v]) => !isUnset(v));
+    // Elsewhere null is a value: `temperature: null` means "do not send it" (#176).
+    const options = Object.entries(out.judge_options as Dict)
+      .filter(([key, v]) => !(FORM_OPTIONS.includes(key) && isUnset(v)));
     if (options.length) out.judge_options = Object.fromEntries(options);
     else delete out.judge_options;
   }

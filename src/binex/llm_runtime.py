@@ -13,6 +13,8 @@ module must not import it at the top either.
 
 from __future__ import annotations
 
+import asyncio
+import importlib
 import sys
 
 
@@ -23,4 +25,16 @@ def quiet_litellm() -> None:
         setattr(module, "suppress_debug_info", True)  # noqa: B010 — ModuleType has no typed attr
 
 
-__all__ = ["quiet_litellm"]
+async def load_litellm() -> None:
+    """Import litellm without freezing the event loop.
+
+    The first import takes seconds. Done inside a coroutine of the web server, it
+    stops every other request and live page meanwhile. Await this in a handler
+    before anything that may import litellm; later calls cost nothing.
+    """
+    if "litellm" not in sys.modules:
+        await asyncio.to_thread(importlib.import_module, "litellm")
+    quiet_litellm()
+
+
+__all__ = ["load_litellm", "quiet_litellm"]

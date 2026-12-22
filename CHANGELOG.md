@@ -31,6 +31,9 @@
 - **Assertions on a pattern node are checked.** They were silently dropped, so nothing was checked. Now they apply to the pattern's last step, whose output is the result. **A workflow with such assertions can start to fail, and its judges are now called and paid for.** Other fields that a pattern node ignores (`when`, `cache`, `tools`, ...) are named in a warning. (#197)
 - **`concurrency` and `workspace` work in workflows with patterns.** One pattern node was enough to drop both settings for the whole workflow. (#197)
 - **Built-in examples can be started from the web UI.** They were listed in a folder without workflows, but starting one answered 404. (#195)
+- **Judges work with models that do not accept `temperature: 0`**, such as GPT-5, the o-series and `gemini-3.5-flash-lite`. Every verdict was an `error`; `diff --semantic` and `bisect --semantic` treated every text difference as unjudged. The parameter is now left out for them. New judge option `temperature` (`null`: never send it). (#176)
+- **MCP servers are closed properly.** Every run with MCP tools logged `Attempted to exit cancel scope in a different task` and left the closing to chance. Two nodes that needed the same server at the same moment also started it twice. (#186)
+- **The web UI no longer freezes on the first run or on opening Doctor.** Loading LiteLLM stopped every request and live page for a few seconds.
 
 ## v0.10.0
 
