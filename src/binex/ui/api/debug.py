@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,8 @@ from binex.cli import get_stores
 from binex.stores.backends.filesystem import FilesystemArtifactStore
 from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
 from binex.stores.backends.sqlite import SqliteExecutionStore
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/runs", tags=["debug"])
 
@@ -51,20 +54,31 @@ def _resolve_workflow_path(run: Any) -> Path | None:
     return None
 
 
-def _load_workflow_node_specs(run: Any) -> dict[str, dict[str, Any]]:
-    """Load workflow node specs from YAML for system_prompt fallback."""
-    try:
-        import yaml as _yaml
+async def _load_workflow_node_specs(
+    run: Any, exec_store: InMemoryExecutionStore | SqliteExecutionStore,
+) -> dict[str, dict[str, Any]]:
+    """Node specs of the run, for the system prompt.
 
-        wf_path = _resolve_workflow_path(run)
-        if not wf_path:
-            return {}
-        wf_data = _yaml.safe_load(wf_path.read_text())
+    The snapshot holds what the run was really given: variables and prompt files
+    resolved, and unaffected by later edits. The workflow file is the fallback
+    for runs without one.
+    """
+    import yaml as _yaml
+
+    try:
+        content: str | None = None
+        if run.workflow_hash:
+            snapshot = await exec_store.get_workflow_snapshot(run.workflow_hash)
+            content = (snapshot or {}).get("content")
+        if content is None:
+            wf_path = _resolve_workflow_path(run)
+            content = wf_path.read_text() if wf_path else ""
+        wf_data = _yaml.safe_load(content)
         if isinstance(wf_data, dict) and "nodes" in wf_data:
             nodes: dict[str, dict[str, Any]] = wf_data["nodes"]
             return nodes
     except Exception:
-        pass
+        logger.debug("No node specs for run %s", run.run_id, exc_info=True)
     return {}
 
 
@@ -158,7 +172,7 @@ async def get_debug(
         records = await exec_store.list_records(run_id)
         artifacts = await art_store.list_by_run(run_id)
 
-        workflow_specs = _load_workflow_node_specs(run)
+        workflow_specs = await _load_workflow_node_specs(run, exec_store)
         arts_by_node, arts_by_id = _index_artifacts(artifacts)
 
         nodes = [

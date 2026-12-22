@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { HumanPromptModal } from '../components/HumanPromptModal';
 import { CaoInputModal } from '../components/cao/CaoInputModal';
+import { ResumeButton } from '../components/ResumeButton';
+import { isResumable } from '../lib/resumable';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { LoadingState } from '@/components/layout/LoadingState';
 import { useRun, useCancelRun } from '../hooks/useRuns';
@@ -55,6 +58,7 @@ export default function RunLive() {
   const { data: run, isLoading } = useRun(runId);
   const { events, connected, pendingPrompt, clearPrompt, pendingCaoPrompt, clearCaoPrompt, outputResult, clearOutput } = useSSE(runId);
   const cancelRun = useCancelRun();
+  const queryClient = useQueryClient();
   const logRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll event log to bottom
@@ -75,13 +79,15 @@ export default function RunLive() {
 
   useEffect(() => {
     if (!finalStatus) return;
+    // The run page sends a run that is "running" in the cache back here.
+    queryClient.invalidateQueries({ queryKey: ['run', runId] });
     // Nobody is waiting for an answer any more.
     clearPrompt();
     clearCaoPrompt();
     if (finalStatus === 'cancelled') toast.warning('Run cancelled');
     else if (finalStatus === 'completed') toast.success('Run completed');
     else toast.error(finalStatus === 'over_budget' ? 'Run stopped: over budget' : 'Run failed');
-  }, [finalStatus, clearPrompt, clearCaoPrompt]);
+  }, [finalStatus, clearPrompt, clearCaoPrompt, queryClient, runId]);
 
   // Go to the results, but not while the user is reading the output modal
   useEffect(() => {
@@ -169,13 +175,17 @@ export default function RunLive() {
             {connected ? 'Connected' : 'Disconnected'}
           </span>
         </div>
-        <button
-          onClick={handleCancel}
-          disabled={finalStatus !== null || cancelRun.isPending}
-          className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {cancelRun.isPending ? 'Cancelling...' : 'Cancel Run'}
-        </button>
+        <div className="flex items-center gap-2">
+          {/* Left "running" by a process that may be dead: this page is all there is to see of it */}
+          {finalStatus === null && isResumable(run) && <ResumeButton run={run} />}
+          <button
+            onClick={handleCancel}
+            disabled={finalStatus !== null || cancelRun.isPending}
+            className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {cancelRun.isPending ? 'Cancelling...' : 'Cancel Run'}
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

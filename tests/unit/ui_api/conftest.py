@@ -8,6 +8,8 @@ name to override locally.
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 
@@ -32,3 +34,12 @@ async def client(app):
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
+
+
+async def wait_for_run(run_id: str) -> None:
+    """Wait for a run that the API started in the background."""
+    from binex.ui.run_tasks import run_tasks
+
+    async with asyncio.timeout(10):
+        while run_tasks.owns(run_id):
+            await asyncio.sleep(0.01)

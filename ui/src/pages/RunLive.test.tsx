@@ -76,6 +76,14 @@ describe('RunLive (#182)', () => {
     expect(screen.getByRole('button', { name: 'Cancel Run' })).toBeEnabled();
   });
 
+  it('refetches the run when it ends, so that the run page does not send the user back', async () => {
+    await renderLive();
+    const before = requests.length;
+    runStatus = 'failed';
+    FakeEventSource.last.emit('run:completed', { status: 'failed' }, '1');
+    await waitFor(() => expect(requests.slice(before)).toContain('GET /api/v1/runs/r1'), { timeout: 1000 });
+  });
+
   it('does not reopen an answered question when events are replayed', async () => {
     await renderLive();
     FakeEventSource.last.emit('human:prompt_needed', PROMPT, '1');

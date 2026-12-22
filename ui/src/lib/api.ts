@@ -1,9 +1,20 @@
 const API_BASE = '/api/v1';
 
 class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    /** Stable identifier of the error, e.g. "workflow_drift". */
+    public code?: string,
+    public details?: Record<string, unknown> | null,
+  ) {
     super(message);
     this.name = 'ApiError';
+  }
+
+  /** Nodes the error is about, if it names any. */
+  get nodes(): string[] {
+    return Array.isArray(this.details?.nodes) ? (this.details.nodes as string[]) : [];
   }
 }
 
@@ -14,7 +25,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
   if (!resp.ok) {
     const body = await resp.json().catch(() => ({ error: resp.statusText }));
-    throw new ApiError(resp.status, body.error || resp.statusText);
+    throw new ApiError(resp.status, body.error || resp.statusText, body.error_code, body.details);
   }
   return resp.json();
 }

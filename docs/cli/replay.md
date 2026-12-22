@@ -41,8 +41,22 @@ Two ways forward:
 Notes:
 
 - Changes to the node named in `--from`, or to anything downstream of it, are never drift — those nodes are re-executed, which is the point of replaying.
-- `${user.*}` inputs are excluded from the comparison. They are resolved at load time, so the snapshot holds the substituted value while the file still holds the template; that difference is a run parameter, not a definition change.
+- Workflow variables are not drift: they get the values of the original run first (see [Workflow variables](#workflow-variables)). A cached node that used another `--var` value is.
 - Runs recorded before workflow snapshots existed have nothing to compare against. Replay proceeds without a drift check rather than failing.
+
+## Workflow variables
+
+Re-executed nodes get the same `${user.*}` values as in the original run. Binex
+reads them back from the workflow stored with that run, by comparing it with the
+file. If a value cannot be determined (the text around the variable was edited,
+or the run has no stored workflow), the command stops and names the variable.
+Pass it with `--var`:
+
+```bash
+binex replay run_a1b2c3d4 --from summarize --var topic="AI safety"
+```
+
+`--var` also overrides a value of the original run.
 
 ## Options
 
@@ -52,6 +66,7 @@ Notes:
 | `--from` | `string` (required) | Step/node ID to re-execute from. All nodes from this step onward are replayed. |
 | `--workflow` | `Path` (required, must exist) | Workflow YAML file |
 | `--agent` | `node=agent` (repeatable) | Swap the agent for a specific node. Can be specified multiple times. |
+| `--var` | `key=value` (repeatable) | Workflow variable; by default the original run's values are used |
 | `--allow-drift` | flag | Reuse cached upstream output even if those nodes changed since the original run |
 | `--json-output` / `--json` | flag | Output as JSON |
 

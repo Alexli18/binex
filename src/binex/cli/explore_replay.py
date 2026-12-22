@@ -197,6 +197,7 @@ async def _replay_execute(
 
         spec = load_workflow(workflow_path)
         engine = ReplayEngine(execution_store=exec_store, artifact_store=art_store)
+        spec = await engine.restore_variables(run_id, spec)
         register_workflow_adapters(engine.dispatcher, spec, agent_swaps=agent_swaps)
         summary = await engine.replay(
             original_run_id=run_id, workflow=spec,

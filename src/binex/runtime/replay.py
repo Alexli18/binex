@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -14,6 +15,11 @@ from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 from binex.models.workflow import NodeSpec, WorkflowSpec
 from binex.runtime.dispatcher import Dispatcher
+from binex.runtime.user_vars import (
+    check_no_missing_vars,
+    restore_user_vars,
+    substitute_text,
+)
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
 
@@ -61,8 +67,9 @@ def _comparable_inputs(
 
     Those keys hold a template in the workflow file and the substituted value in
     a stored snapshot — comparing them would report drift for every run that
-    used ``--var``. The binding is a run parameter, not a node definition, and
-    replay does not re-supply variables, so it is excluded from the comparison.
+    used ``--var``. Replay and resume put the original values back first
+    (``restore_variables``); this covers the values that could not be recovered.
+    The binding is a run parameter, not a node definition.
     Every other key (literals, ``${node.*}`` references) is compared normally.
     """
     unbound = {
@@ -114,6 +121,23 @@ def ensure_replayable(run: RunSummary, operation: str = "replay") -> None:
         )
 
 
+@dataclass
+class PreparedRun:
+    """A child run that is stored and ready to execute.
+
+    Preparing is separate from executing so that a server can answer with the
+    new run id, or a refusal, before the work starts.
+    """
+
+    run_id: str
+    spec: WorkflowSpec
+    seeded: dict[str, list[Artifact]]
+    prior_cost: float = 0.0
+    resumed_nodes: int = 0
+    cached_nodes: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+
 class ReplayEngine:
     """Replays a run from a specific step, reusing cached upstream artifacts."""
 
@@ -126,6 +150,23 @@ class ReplayEngine:
         self.execution_store = execution_store
         self.artifact_store = artifact_store
         self.dispatcher = dispatcher or Dispatcher()
+        self._variables: dict[str, str] = {}
+
+    async def restore_variables(
+        self, run_id: str, spec: WorkflowSpec,
+        variables: dict[str, str] | None = None,
+    ) -> WorkflowSpec:
+        """*spec* with the ``${user.*}`` values the run *run_id* was given.
+
+        Call it before registering adapters: an agent or its config may contain
+        variables too. Explicit *variables* win over the recovered ones.
+        """
+        run = await self.execution_store.get_run(run_id)
+        stored = await self.snapshot_spec(run) if run is not None else None
+        spec, self._variables = restore_user_vars(
+            spec, stored, {**self._variables, **(variables or {})},
+        )
+        return spec
 
     async def _cache_upstream_steps(
         self,
@@ -248,6 +289,7 @@ class ReplayEngine:
             spec = WorkflowSpec(**workflow)
         else:
             spec = workflow
+        spec = await self.restore_variables(original_run_id, spec)
 
         if from_step not in spec.nodes:
             raise ValueError(f"Step '{from_step}' not found in workflow")
@@ -271,16 +313,44 @@ class ReplayEngine:
         from_step: str,
         agent_swaps: dict[str, str] | None = None,
         allow_drift: bool = False,
+        prompt_swaps: dict[str, str] | None = None,
     ) -> RunSummary:
         """Create a new immutable run, caching steps before from_step."""
+        prepared = await self.prepare_replay(
+            original_run_id, workflow, from_step, agent_swaps=agent_swaps,
+            allow_drift=allow_drift, prompt_swaps=prompt_swaps,
+        )
+        return await self._execute(prepared)
+
+    async def prepare_replay(
+        self,
+        original_run_id: str,
+        workflow: dict[str, Any] | WorkflowSpec,
+        from_step: str,
+        agent_swaps: dict[str, str] | None = None,
+        allow_drift: bool = False,
+        prompt_swaps: dict[str, str] | None = None,
+        run_id: str | None = None,
+    ) -> PreparedRun:
+        """Validate the replay and store the new run without executing it.
+
+        ``prompt_swaps`` replaces the system prompt of re-executed nodes.
+        """
         spec, dag, topo_order, cached_steps, re_execute_steps = (
             await self._validate_replay_params(
                 original_run_id, workflow, from_step, allow_drift=allow_drift,
             )
         )
-        agent_swaps = agent_swaps or {}
+        original_run = await self.execution_store.get_run(original_run_id)
+        assert original_run is not None  # checked by _validate_replay_params
+        run_spec = self._with_swaps(
+            spec, re_execute_steps, agent_swaps or {}, prompt_swaps or {},
+        )
+        check_no_missing_vars(
+            run_spec, await self.snapshot_spec(original_run), re_execute_steps,
+        )
 
-        run_id = f"run_{uuid.uuid4().hex[:12]}"
+        run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
 
         # Snapshot the workflow so this replay is itself drift-checkable later.
@@ -307,18 +377,39 @@ class ReplayEngine:
             topo_order, cached_steps, node_artifacts,
             foreach_nodes={n for n, ns in spec.nodes.items() if ns.foreach},
         )
+        return PreparedRun(run_id=run_id, spec=run_spec, seeded=node_artifacts)
 
-        if agent_swaps:
-            spec = spec.model_copy(deep=True)
-            for node_id, agent in agent_swaps.items():
-                if node_id in spec.nodes:
-                    spec.nodes[node_id].agent = agent
+    def _with_swaps(
+        self, spec: WorkflowSpec, re_execute_steps: set[str],
+        agent_swaps: dict[str, str], prompt_swaps: dict[str, str],
+    ) -> WorkflowSpec:
+        """A copy of *spec* with replaced agents and system prompts."""
+        for node_id in prompt_swaps:
+            if node_id not in spec.nodes:
+                raise ValueError(f"Prompt swap: node '{node_id}' not found in workflow")
+            if node_id not in re_execute_steps:
+                raise ValueError(
+                    f"Prompt swap: node '{node_id}' runs before the replayed step, so "
+                    "its earlier output is reused. Replay from that node instead."
+                )
+        spec = spec.model_copy(deep=True)
+        for node_id, agent in agent_swaps.items():
+            if node_id in spec.nodes:
+                spec.nodes[node_id].agent = agent
+        for node_id, prompt in prompt_swaps.items():
+            spec.nodes[node_id].system_prompt = substitute_text(prompt, self._variables)
+        return spec
 
-        # Re-execute from from_step onward with the normal engine, so replay
-        # honours everything a run does: when-conditions, output_schema /
-        # repair / fallbacks, foreach, budgets, assertions, workspace, cache.
+    async def _execute(self, prepared: PreparedRun) -> RunSummary:
+        """Run the nodes that are not seeded, on the normal engine.
+
+        So replay and resume honour everything a run does: when-conditions,
+        output_schema / repair / fallbacks, foreach, budgets, assertions,
+        workspace, cache.
+        """
         return await self._orchestrator().run_workflow(
-            spec, run_id=run_id, seeded=node_artifacts,
+            prepared.spec, run_id=prepared.run_id, seeded=prepared.seeded,
+            prior_cost=prepared.prior_cost,
         )
 
     def _orchestrator(self) -> Orchestrator:

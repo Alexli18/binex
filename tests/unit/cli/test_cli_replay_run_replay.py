@@ -50,6 +50,7 @@ class TestRunReplayLocalAgents:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.restore_variables = AsyncMock(return_value=spec)
             engine.replay = AsyncMock(return_value=summary)
 
             result = await _run_replay("run_orig", "step1", "fake.yaml", {})
@@ -89,6 +90,7 @@ class TestRunReplayLLMAgent:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.restore_variables = AsyncMock(return_value=spec)
             engine.replay = AsyncMock(return_value=summary)
 
             await _run_replay("run_orig", "planner", "fake.yaml", {})
@@ -118,6 +120,7 @@ class TestRunReplayA2AAgent:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.restore_variables = AsyncMock(return_value=spec)
             engine.replay = AsyncMock(return_value=summary)
 
             await _run_replay("run_orig", "remote", "fake.yaml", {})
@@ -146,6 +149,7 @@ class TestRunReplayAgentSwap:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.restore_variables = AsyncMock(return_value=spec)
             engine.replay = AsyncMock(return_value=summary)
 
             # Swap step1 from local:// to llm://
@@ -173,6 +177,7 @@ class TestRunReplayStoreClose:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.restore_variables = AsyncMock(return_value=spec)
             engine.replay = AsyncMock(return_value=summary)
 
             await _run_replay("run_orig", "step1", "fake.yaml", {})
@@ -194,6 +199,7 @@ class TestRunReplayStoreClose:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.restore_variables = AsyncMock(return_value=spec)
             engine.replay = AsyncMock(side_effect=ValueError("step not found"))
 
             with pytest.raises(ValueError, match="step not found"):

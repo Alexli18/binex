@@ -22,11 +22,14 @@ from binex.ui.api.events import event_bus
 from binex.ui.run_tasks import RUN_STOP_TIMEOUT_SECONDS, run_tasks
 
 if TYPE_CHECKING:
+    from binex.models.artifact import Artifact
     from binex.models.execution import RunSummary
     from binex.models.workflow import WorkflowSpec
     from binex.runtime.orchestrator import Orchestrator
+    from binex.runtime.replay import PreparedRun
 
 _ExecStore = InMemoryExecutionStore | SqliteExecutionStore
+_ArtifactStore = InMemoryArtifactStore | FilesystemArtifactStore
 
 logger = logging.getLogger(__name__)
 
@@ -104,13 +107,13 @@ def _load_spec(workflow: Path, variables: dict[str, str] | None = None) -> Workf
 
 def _make_orchestrator(
     spec: WorkflowSpec, run_id: str,
-) -> tuple[Orchestrator, _ExecStore]:
-    """Orchestrator on its own stores, publishing its events to the live page."""
+    exec_store: _ExecStore, artifact_store: _ArtifactStore,
+    *, agent_swaps: dict[str, str] | None = None,
+) -> Orchestrator:
+    """Orchestrator that publishes its events to the live page."""
     from binex.cli.adapter_registry import register_workflow_adapters
     from binex.plugins import PluginRegistry
     from binex.runtime.orchestrator import Orchestrator
-
-    exec_store, artifact_store = _get_stores()
 
     async def _on_event(evt: dict[str, Any]) -> None:
         await event_bus.publish(evt.get("run_id", run_id), evt)
@@ -125,11 +128,11 @@ def _make_orchestrator(
     plugin_registry = PluginRegistry()
     plugin_registry.discover()
     register_workflow_adapters(
-        orch.dispatcher, spec, plugin_registry=plugin_registry,
+        orch.dispatcher, spec, agent_swaps=agent_swaps, plugin_registry=plugin_registry,
         web_mode=True,
         event_callback=orch._event_callback,
     )
-    return orch, exec_store
+    return orch
 
 
 async def _finish_if_running(store: _ExecStore, run_id: str, status: str) -> None:
@@ -143,13 +146,16 @@ async def _finish_if_running(store: _ExecStore, run_id: str, status: str) -> Non
 
 async def _execute_in_background(
     orch: Orchestrator, store: _ExecStore, spec: WorkflowSpec, run_id: str,
+    *, seeded: dict[str, list[Artifact]] | None = None, prior_cost: float = 0.0,
 ) -> None:
     """Run the workflow; whatever happens, end with a stored final status and
     exactly one terminal event."""
     event: dict[str, Any] = {"type": "run:completed"}
     try:
         try:
-            summary = await orch.run_workflow(spec, run_id=run_id)
+            summary = await orch.run_workflow(
+                spec, run_id=run_id, seeded=seeded, prior_cost=prior_cost,
+            )
             event["status"] = summary.status
             if summary.status == "cancelled":  # `binex cancel` marked it meanwhile
                 event["type"] = "run:cancelled"
@@ -190,7 +196,12 @@ async def create_run(body: CreateRunRequest) -> JSONResponse:
         errors = validate_workflow(spec)
         if errors:
             raise APIError(422, "validation_error", "; ".join(errors))
-        orch, exec_store = _make_orchestrator(spec, run_id)
+        exec_store, artifact_store = _get_stores()
+        try:
+            orch = _make_orchestrator(spec, run_id, exec_store, artifact_store)
+        except BaseException:
+            await exec_store.close()
+            raise
     except APIError:
         raise
     except Exception as exc:
@@ -223,54 +234,142 @@ class ReplayRequest(BaseModel):
     from_step: str
     workflow_path: str
     agent_swaps: dict[str, str] = {}
+    prompt_swaps: dict[str, str] = {}
+    variables: dict[str, str] = {}
     allow_drift: bool = False
 
 
 @router.post("/replay")
 async def replay_run(body: ReplayRequest) -> JSONResponse:
-    """Replay a run from a specific step with optional agent swaps."""
-    from binex.cli.adapter_registry import register_workflow_adapters
-    from binex.plugins import PluginRegistry
+    """Replay a run from a step, optionally with other agents or system prompts.
+
+    Answers with the new run's id as soon as it has started, like ``POST /runs``.
+    409 ``workflow_drift`` names the changed nodes in ``details.nodes``; the same
+    request with ``allow_drift`` reuses their earlier output.
+    """
     from binex.runtime.replay import ReplayEngine, WorkflowDriftError
 
     workflow = _resolve_workflow(body.workflow_path)
+    run_id = f"run_{uuid4().hex[:12]}"
     exec_store, artifact_store = _get_stores()
     try:
-        spec = _load_spec(workflow)
-
-        engine = ReplayEngine(
-            execution_store=exec_store, artifact_store=artifact_store,
+        engine = ReplayEngine(execution_store=exec_store, artifact_store=artifact_store)
+        spec = await engine.restore_variables(
+            body.run_id, _load_spec(workflow, body.variables), body.variables,
         )
-        plugin_registry = PluginRegistry()
-        plugin_registry.discover()
-        register_workflow_adapters(
-            engine.dispatcher, spec,
-            agent_swaps=body.agent_swaps,
-            plugin_registry=plugin_registry,
+        orch = _make_orchestrator(
+            spec, run_id, exec_store, artifact_store, agent_swaps=body.agent_swaps,
         )
-        summary = await engine.replay(
+        prepared = await engine.prepare_replay(
             original_run_id=body.run_id,
             workflow=spec,
             from_step=body.from_step,
             agent_swaps=body.agent_swaps,
+            prompt_swaps=body.prompt_swaps,
             allow_drift=body.allow_drift,
+            run_id=run_id,
         )
-        return JSONResponse(
-            {"run_id": summary.run_id, "status": summary.status},
-            status_code=201,
-        )
-    except APIError:
-        raise
     except WorkflowDriftError as exc:
-        # A conflict, not a failure: the caller can retry with allow_drift.
-        raise APIError(409, "workflow_drift", str(exc)) from exc
-    except Exception as exc:
-        logger.exception("Replay failed")
-        raise APIError(
-            422, "replay_failed", f"Replay failed: {exc}",
-        ) from exc
-    finally:
         await exec_store.close()
+        # A conflict, not a failure: the caller can retry with allow_drift.
+        raise APIError(
+            409, "workflow_drift", str(exc), details={"nodes": exc.drifted},
+        ) from exc
+    except Exception as exc:
+        await _abandon(exec_store, run_id)
+        logger.exception("Replay failed")
+        raise APIError(422, "replay_failed", f"Replay failed: {exc}") from exc
+    except BaseException:
+        await _abandon(exec_store, run_id)
+        raise
+    return _start_prepared(orch, exec_store, prepared)
+
+
+class ResumeRequest(BaseModel):
+    from_node: str | None = None
+    accept_running: bool = False  # the run is marked running, but its process is dead
+    force: bool = False  # nodes of the run were removed from the workflow since
+    variables: dict[str, str] = {}
+
+
+@router.post("/{run_id}/resume")
+async def resume_run(run_id: str, body: ResumeRequest | None = None) -> JSONResponse:
+    """Continue an unfinished run in a new one, reusing the finished nodes (#183).
+
+    Two refusals can be overridden: 409 ``run_still_running`` with
+    ``accept_running`` (never for a run this server is executing) and 409
+    ``topology_changed`` with ``force``.
+    """
+    from binex.runtime.resume import ResumeEngine, ResumeError
+
+    body = body or ResumeRequest()
+    parent = await _stored_run(run_id)
+    if run_tasks.owns(run_id):
+        raise APIError(
+            409, "run_active", f"Run '{run_id}' is still running. Cancel it first.",
+        )
+    if parent.status == "running" and not body.accept_running:
+        raise APIError(
+            409, "run_still_running",
+            f"Run '{run_id}' is marked as running; it may be active in another process.",
+        )
+    child_id = f"run_{uuid4().hex[:12]}"
+    exec_store, artifact_store = _get_stores()
+    try:
+        engine = ResumeEngine(execution_store=exec_store, artifact_store=artifact_store)
+        if not parent.workflow_path:
+            raise ResumeError(f"Run '{run_id}' has no recorded workflow file.")
+        spec = await engine.restore_variables(
+            run_id,
+            _load_spec(_resolve_workflow(parent.workflow_path), body.variables),
+            body.variables,
+        )
+        orch = _make_orchestrator(spec, child_id, exec_store, artifact_store)
+        prepared = await engine.prepare_resume(
+            run_id, from_node=body.from_node, force=body.force,
+            accept_running=body.accept_running, spec=spec, child_id=child_id,
+        )
+    except ResumeError as exc:
+        await exec_store.close()
+        if exc.code == "topology_changed":
+            raise APIError(
+                409, exc.code, str(exc), details={"nodes": exc.removed},
+            ) from exc
+        raise APIError(422, "resume_refused", str(exc)) from exc
+    except APIError:
+        await exec_store.close()
+        raise
+    except Exception as exc:
+        await _abandon(exec_store, child_id)
+        logger.exception("Resume failed")
+        raise APIError(422, "resume_failed", f"Resume failed: {exc}") from exc
+    except BaseException:
+        await _abandon(exec_store, child_id)
+        raise
+    return _start_prepared(orch, exec_store, prepared)
+
+
+async def _abandon(store: _ExecStore, run_id: str) -> None:
+    """Preparing a child run failed: do not leave it "running", close the store."""
+    try:
+        await _finish_if_running(store, run_id, "failed")
+    finally:
+        await store.close()
+
+
+def _start_prepared(
+    orch: Orchestrator, store: _ExecStore, prepared: PreparedRun,
+) -> JSONResponse:
+    run_tasks.start(prepared.run_id, _execute_in_background(
+        orch, store, prepared.spec, prepared.run_id,
+        seeded=prepared.seeded, prior_cost=prepared.prior_cost,
+    ))
+    return JSONResponse({
+        "run_id": prepared.run_id,
+        "status": "running",
+        "cached_nodes": len(prepared.seeded),
+        "warnings": prepared.warnings,
+    }, status_code=201)
 
 
 @router.get("")
@@ -292,7 +391,11 @@ async def get_run(run_id: str) -> JSONResponse:
         run = await exec_store.get_run(run_id)
         if run is None:
             raise APIError(404, "run_not_found", f"Run '{run_id}' not found")
-        return JSONResponse(run.model_dump(mode="json"))
+        return JSONResponse({
+            **run.model_dump(mode="json"),
+            # Executing in this server, so it can be cancelled here (#182, #183).
+            "owned": run_tasks.owns(run_id),
+        })
     finally:
         await exec_store.close()
 

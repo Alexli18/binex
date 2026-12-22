@@ -428,6 +428,7 @@ async def replay_node(
             execution_store=exec_store,
             artifact_store=art_store,
         )
+        spec = await engine.restore_variables(run_id, spec)
         register_workflow_adapters(
             engine.dispatcher, spec, agent_swaps=agent_swaps,
             plugin_registry=plugin_registry,

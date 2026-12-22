@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, Fragment } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate } from 'react-router-dom';
 import { useRun, useRecords, useCreateRun } from '../hooks/useRuns';
 import { useArtifacts, useCosts } from '../hooks/useArtifacts';
 import { useWorkflow } from '../hooks/useWorkflows';
@@ -19,6 +19,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ReplayModal } from '../components/ReplayModal';
+import { ResumeButton } from '../components/ResumeButton';
+import { isResumable } from '../lib/resumable';
 import { Pencil, RotateCcw, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -195,6 +197,7 @@ export default function RunDetail() {
         <span className="text-xs text-[#80808a]">·</span>
         <span className="text-xs font-mono text-[#80808a]">${(run.total_cost ?? 0).toFixed(4)}</span>
         <div className="flex gap-1.5 ml-2">
+          {isResumable(run) && <ResumeButton run={run} />}
           <Button variant="outline" size="sm" onClick={handleRerun} disabled={!run.workflow_path || createRun.isPending}>
             <RotateCcw className="w-3.5 h-3.5 mr-1" />
             Re-run
@@ -281,6 +284,20 @@ export default function RunDetail() {
                   <p className="mt-0.5 font-mono">${(run.total_cost ?? 0).toFixed(4)}</p>
                 </div>
               </div>
+              {(run.resumed_from || run.forked_from) && (
+                <p className="mt-4 pt-3 border-t border-[#252528] text-xs text-[#80808a]">
+                  {run.resumed_from ? 'Resumed from ' : 'Replayed from '}
+                  <Link
+                    className="font-mono text-amber-400 hover:underline"
+                    to={`/runs/${run.resumed_from ?? run.forked_from}`}
+                  >
+                    {run.resumed_from ?? run.forked_from}
+                  </Link>
+                  {!run.resumed_from && run.forked_at_step && (
+                    <> at <span className="font-mono">{run.forked_at_step}</span></>
+                  )}
+                </p>
+              )}
             </div>
 
             {/* Artifacts table */}

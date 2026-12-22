@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { RotateCcw, Loader2 } from 'lucide-react';
 import { ModelSelect } from './editor/ModelSelect';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import type { DebugArtifact } from '../hooks/useAnalysis';
 
 interface ReplayModalProps {
@@ -26,14 +26,17 @@ export function ReplayModal({
   const [newPrompt, setNewPrompt] = useState(currentPrompt || '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Nodes before this one that were edited since the run
+  const [drifted, setDrifted] = useState<string[] | null>(null);
 
-  const handleReplay = async () => {
+  const handleReplay = async (allowDrift = false) => {
     if (!workflowPath) {
       setError('Workflow path not available');
       return;
     }
     setSubmitting(true);
     setError(null);
+    setDrifted(null);
 
     const agentSwaps: Record<string, string> = {};
     if (newModel !== currentModel) {
@@ -41,18 +44,21 @@ export function ReplayModal({
       agentSwaps[nodeId] = `${prefix}://${newModel}`;
     }
 
-    // TODO: prompt swaps require backend support — for now just swap model
     try {
       const result = await api.post<{ run_id: string; status: string }>('/runs/replay', {
         run_id: runId,
         from_step: nodeId,
         workflow_path: workflowPath,
         agent_swaps: agentSwaps,
+        // What the field shows is what runs, even if the file has changed since.
+        prompt_swaps: isLLM && (currentPrompt || newPrompt) ? { [nodeId]: newPrompt } : {},
+        allow_drift: allowDrift,
       });
       onClose();
-      navigate(`/runs/${result.run_id}`);
+      navigate(`/runs/${result.run_id}/live`);
     } catch (err) {
-      setError((err as Error).message);
+      if (err instanceof ApiError && err.code === 'workflow_drift') setDrifted(err.nodes);
+      else setError((err as Error).message);
     } finally {
       setSubmitting(false);
     }
@@ -68,8 +74,7 @@ export function ReplayModal({
         {submitting && (
           <div className="absolute inset-0 bg-[#131315]/80 rounded-lg flex flex-col items-center justify-center z-10 gap-3">
             <Loader2 size={32} className="text-amber-400 animate-spin" />
-            <p className="text-sm text-[#80808a]">Replaying node...</p>
-            <p className="text-xs text-[#4a4a52]">This may take a few seconds</p>
+            <p className="text-sm text-[#80808a]">Starting replay...</p>
           </div>
         )}
 
@@ -123,8 +128,11 @@ export function ReplayModal({
           {/* System prompt (for LLM nodes) */}
           {isLLM && (
             <div>
-              <label className="block text-sm text-[#80808a] mb-1">System Prompt</label>
+              <label htmlFor="replay-prompt" className="block text-sm text-[#80808a] mb-1">
+                System Prompt <span className="text-xs">(as used in this run)</span>
+              </label>
               <textarea
+                id="replay-prompt"
                 value={newPrompt}
                 onChange={(e) => setNewPrompt(e.target.value)}
                 placeholder="Enter new system prompt..."
@@ -142,6 +150,19 @@ export function ReplayModal({
             </div>
           )}
 
+          {drifted && (
+            <div role="alert" className="text-sm bg-amber-900/20 border border-amber-700/50 rounded p-3 text-amber-200">
+              <p>
+                Changed in the workflow file since this run:{' '}
+                <span className="font-mono">{drifted.join(', ')}</span>.
+              </p>
+              <p className="mt-1 text-xs text-[#b0b0b8]">
+                Nodes before {nodeId} are not executed again, so the replay would use the old result of the
+                changed ones. To get a new result, replay from the changed node instead.
+              </p>
+            </div>
+          )}
+
           {error && (
             <p className="text-red-400 text-sm bg-red-900/30 rounded p-2">{error}</p>
           )}
@@ -152,12 +173,12 @@ export function ReplayModal({
             Cancel
           </button>
           <button
-            onClick={handleReplay}
+            onClick={() => handleReplay(drifted !== null)}
             disabled={submitting}
             className="px-4 py-1.5 text-sm bg-amber-500 text-white rounded hover:bg-amber-400 disabled:opacity-50 flex items-center gap-1.5"
           >
             <RotateCcw size={14} />
-            {submitting ? 'Replaying...' : 'Replay from this node'}
+            {submitting ? 'Starting...' : drifted ? 'Replay anyway' : 'Replay from this node'}
           </button>
         </div>
       </div>

@@ -40,6 +40,21 @@ with the cost recorded so far, and `binex resume <run_id>` can continue it.
   status alone; `binex cancel <run_id>` marks such a run as cancelled.
 - Stopping the server cancels the runs it is executing.
 
+### Resume and replay
+
+A run that did not complete has a **Resume** button. It continues in a new run:
+finished nodes are not executed again, like with [`binex resume`](resume.md). A
+run that is marked `running` but does not belong to this server can be resumed
+from its live page after a confirmation. Do that only if its process is gone.
+
+**Replay** (in the Debug tab) starts again from one node, with another model or
+system prompt if you change them. The prompt field shows what the run was given,
+and what it shows is what will run, even if the workflow file has changed. If a
+node *before* the replayed one has changed since the run, the dialog names it:
+its old result would be reused. Choose **Replay anyway**, or replay from that node.
+
+A resumed or replayed run links to its original on the Overview tab.
+
 ### First-run guided tour
 
 The first time you open the dashboard with an empty store (no runs yet), a short

@@ -12,6 +12,7 @@ from binex.models.artifact import Artifact, Lineage
 from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 from binex.models.workflow import WorkflowSpec
+from tests.unit.ui_api.conftest import wait_for_run
 
 WORKFLOW_YAML = """\
 name: replay-test
@@ -90,7 +91,7 @@ async def test_drifted_upstream_returns_409(client, stores, workflow_file):
     assert resp.status_code == 409
     body = resp.json()
     assert body["error_code"] == "workflow_drift"
-    assert "builder" in body["error"]
+    assert body["details"] == {"nodes": ["builder"]}
 
 
 @pytest.mark.asyncio
@@ -110,4 +111,6 @@ async def test_allow_drift_replays_anyway(client, stores, workflow_file):
         )
 
     assert resp.status_code == 201
-    assert resp.json()["status"] == "completed"
+    await wait_for_run(resp.json()["run_id"])
+    run = await stores[0].get_run(resp.json()["run_id"])
+    assert run is not None and run.status == "completed"
