@@ -126,8 +126,10 @@ async def bisect_runs(body: BisectRequest) -> JSONResponse:
         judge = None
         if body.semantic:
             from binex.eval.judge import resolve_judge_model
+            from binex.llm_runtime import load_litellm
             from binex.trace.semantic_judge import make_semantic_judge
 
+            await load_litellm()
             judge = make_semantic_judge(resolve_judge_model(body.semantic_model))
 
         try:

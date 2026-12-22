@@ -156,11 +156,8 @@ class SemanticJudge:
         self.spend = SemanticSpend(model=model)
 
     async def __call__(self, content_a: str, content_b: str) -> dict[str, dict[str, Any]]:
-        import litellm
-
-        from binex.llm_runtime import quiet_litellm
+        from binex.llm_retry import judge_completion
         from binex.runtime.json_repair import repair_json_text
-        quiet_litellm()
 
         model = self.model
         messages = [
@@ -168,7 +165,7 @@ class SemanticJudge:
             {"role": "user", "content": _build_user_prompt(content_a, content_b, self.max_chars)},
         ]
         try:
-            resp = await litellm.acompletion(
+            resp = await judge_completion(
                 model=model, messages=messages, temperature=0,
             )
         except Exception as exc:  # noqa: BLE001 — never crash the diff

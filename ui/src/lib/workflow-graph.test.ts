@@ -269,6 +269,10 @@ describe('assertions (#181)', () => {
     const options = edit(ALL_FIELDS, (_g, node) =>
       patch(node('list'), 0, { judge_options: { verdict: undefined, rpm: 10, max_tokens: 900 } }));
     expect(load(options).nodes.list.assertions[0].judge_options).toEqual({ rpm: 10, max_tokens: 900 });
+    const withNull = ALL_FIELDS.replace('rpm: 10}', 'temperature: null}');
+    const noTemperature = edit(withNull, (_g, node) => patch(node('list'), 0,
+      { judge_options: { verdict: undefined, temperature: null } }));
+    expect(load(noTemperature).nodes.list.assertions[0].judge_options).toEqual({ temperature: null });
     expect(options).toContain('# free tier');
   });
 

@@ -82,10 +82,8 @@ async def doctor() -> JSONResponse:
 
     # LiteLLM
     try:
-        import litellm  # noqa: F401
-
-        from binex.llm_runtime import quiet_litellm
-        quiet_litellm()
+        from binex.llm_runtime import load_litellm
+        await load_litellm()
         checks.append({
             "name": "LiteLLM",
             "status": "ok",

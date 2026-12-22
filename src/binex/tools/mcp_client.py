@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from binex.models.workflow import McpServerConfig
@@ -18,6 +19,16 @@ StdioServerParameters: Any = None
 logger = logging.getLogger(__name__)
 
 CONNECT_TIMEOUT = 30  # seconds — max wait for session.initialize()
+CLOSE_TIMEOUT = 10  # seconds — the SDK itself gives a stdio server 2 s, then kills it
+
+
+@dataclass
+class _Server:
+    """One server and the task that owns its connection."""
+
+    ready: asyncio.Future[Any]  # the session, or why there is none
+    stop: asyncio.Event
+    task: asyncio.Task[None]
 
 
 class McpClientManager:
@@ -26,6 +37,7 @@ class McpClientManager:
     def __init__(self, servers: dict[str, McpServerConfig]) -> None:
         self._configs = dict(servers)
         self._clients: dict[str, Any] = {}
+        self._servers: dict[str, _Server] = {}
         self._tools_cache: dict[str, list[ToolDefinition]] = {}
 
     @property
@@ -60,46 +72,73 @@ class McpClientManager:
         if name in self._clients:
             return  # already connected
 
+        server = self._servers.get(name)
+        if server is None:
+            server = self._start(name)
+        # Not awaited directly: cancelling one node must not cancel the future
+        # that other nodes wait for.
+        await asyncio.wait({server.ready})
+        session = server.ready.result()
+        # Unless close_all() ran in the meantime
+        if self._servers.get(name) is server:
+            self._clients[name] = {"session": session}
+
+    def _start(self, name: str) -> _Server:
+        """Start the task that opens, holds and closes the connection."""
+        ready: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            self._hold_connection(name, ready, stop), name=f"mcp-{name}",
+        )
+        server = _Server(ready, stop, task)
+        self._servers[name] = server
+        return server
+
+    async def _hold_connection(
+        self, name: str, ready: asyncio.Future[Any], stop: asyncio.Event,
+    ) -> None:
+        """Open the connection, keep it until *stop*, close it.
+
+        The SDK's contexts must be entered and exited by the same task (#186),
+        while nodes connect from their own tasks and the run closes from its.
+        """
+        try:
+            async with self._open_transport(name) as (read_stream, write_stream):
+                try:
+                    async with ClientSession(read_stream, write_stream) as session:
+                        await asyncio.wait_for(session.initialize(), timeout=CONNECT_TIMEOUT)
+                        logger.info("Connected to MCP server '%s'", name)
+                        ready.set_result(session)
+                        await stop.wait()
+                except Exception as exc:
+                    # Here, as the transport's task group would wrap it in a group.
+                    if ready.done():
+                        raise
+                    ready.set_exception(exc)
+            logger.info("Closed MCP server '%s'", name)
+        except Exception as exc:
+            if ready.done():
+                logger.warning("Error closing MCP server '%s': %s", name, exc)
+            else:
+                ready.set_exception(exc)
+        finally:
+            if not ready.done():  # cancelled while connecting
+                ready.set_exception(ConnectionError(f"MCP server '{name}' was closed"))
+            ready.exception()  # retrieved: the waiting node may be gone
+            if not stop.is_set():  # failed, or the connection broke: allow a new one
+                self._servers.pop(name, None)
+                self._clients.pop(name, None)
+
+    def _open_transport(self, name: str) -> Any:
         cfg = self._configs[name]
         transport = self._detect_transport(cfg)
         logger.info("Connecting to MCP server '%s' via %s", name, transport)
-
         self._ensure_mcp_imports()
-
-        if transport == "stdio":
-            params = StdioServerParameters(
-                command=cfg.command,
-                args=cfg.args,
-                env=cfg.env or None,
-            )
-            client_ctx = stdio_client(params)
-        else:
-            client_ctx = sse_client(cfg.url)
-
-        # CRIT-1 fix: ensure client_ctx is closed if session setup fails
-        try:
-            transport_ctx = await client_ctx.__aenter__()
-            read_stream, write_stream = transport_ctx
-            session = ClientSession(read_stream, write_stream)
-            await session.__aenter__()
-            await asyncio.wait_for(
-                session.initialize(), timeout=CONNECT_TIMEOUT,
-            )
-        except Exception:
-            try:
-                await client_ctx.__aexit__(None, None, None)
-            except Exception as cleanup_exc:
-                logger.warning(
-                    "Error cleaning up transport for '%s': %s",
-                    name, cleanup_exc,
-                )
-            raise
-
-        self._clients[name] = {
-            "session": session,
-            "client_ctx": client_ctx,
-        }
-        logger.info("Connected to MCP server '%s'", name)
+        if transport == "sse":
+            return sse_client(cfg.url)
+        return stdio_client(StdioServerParameters(
+            command=cfg.command, args=cfg.args, env=cfg.env or None,
+        ))
 
     async def get_tools(self, name: str) -> list[ToolDefinition]:
         """Get all tools from an MCP server as ToolDefinitions.
@@ -161,15 +200,20 @@ class McpClientManager:
         return call_tool
 
     async def close_all(self) -> None:
-        """Close all MCP server connections."""
-        for name, client_info in list(self._clients.items()):
-            try:
-                session = client_info["session"]
-                client_ctx = client_info["client_ctx"]
-                await session.__aexit__(None, None, None)
-                await client_ctx.__aexit__(None, None, None)
-                logger.info("Closed MCP server '%s'", name)
-            except Exception as exc:
-                logger.warning("Error closing MCP server '%s': %s", name, exc)
+        """Close all MCP server connections and wait until they are closed."""
+        servers, self._servers = self._servers, {}
         self._clients.clear()
         self._tools_cache.clear()
+        for server in servers.values():
+            server.stop.set()
+            if not server.ready.done():  # still connecting: nothing to wait for
+                server.task.cancel()
+        tasks = {server.task for server in servers.values()}
+        if not tasks:
+            return
+        _, late = await asyncio.wait(tasks, timeout=CLOSE_TIMEOUT)
+        for task in late:
+            logger.warning("%s did not close in %ds, cancelling", task.get_name(), CLOSE_TIMEOUT)
+            task.cancel()
+        if late:
+            await asyncio.wait(late, timeout=CLOSE_TIMEOUT)

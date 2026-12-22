@@ -149,3 +149,71 @@ def test_mistyped_option_is_a_load_error(tmp_path: Path) -> None:
                     "items:\n  - {id: a, output: x, label: pass}\n")
     result = CliRunner().invoke(cli, ["eval", "calibrate", str(path), "--yes"])
     assert result.exit_code == 2 and "max_token" in result.output
+
+
+# -- temperature (#176) ------------------------------------------------------
+
+@pytest.fixture
+def openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.delenv("LITELLM_DROP_PARAMS", raising=False)
+
+
+def _with_model(judge: str, model: str) -> str:
+    return judge.replace("nvidia_nim/judge", model)
+
+
+@pytest.mark.usefixtures("openai_key")
+@pytest.mark.parametrize("judge, reply", [
+    (_node, "PASS: ok"), (_suite, '{"reason": "ok", "verdict": "pass"}'),
+])
+@pytest.mark.parametrize("model, sent", [
+    ("openai/gpt-4o-mini", True), ("openai/gpt-5-mini", False), ("openai/o3-mini", False),
+])
+def test_temperature_is_left_out_where_the_model_refuses_it(
+    server: OpenAIServer, tmp_path: Path, judge, reply: str, model: str, sent: bool,
+) -> None:
+    server.reply = lambda n, body: (reply, "stop")
+    data, _ = _calibrate(tmp_path, _with_model(judge(server.url), model))
+    assert data["confusion"]["tp"] == 1, data["undecided"]
+    [body] = server.bodies
+    assert body.get("temperature", "absent") == (0 if sent else "absent")
+
+
+def test_temperature_can_be_set_or_left_out(server: OpenAIServer, tmp_path: Path) -> None:
+    _calibrate(tmp_path, _node(server.url, ", temperature: null"))
+    _calibrate(tmp_path, _node(server.url, ", temperature: 0.7"))
+    assert [b.get("temperature", "absent") for b in server.bodies] == ["absent", 0.7]
+
+
+@pytest.mark.usefixtures("openai_key")
+def test_a_chosen_temperature_is_not_dropped_silently(
+    server: OpenAIServer, tmp_path: Path,
+) -> None:
+    judge = _with_model(_node(server.url, ", temperature: 0.7"), "openai/gpt-5-mini")
+    data, _ = _calibrate(tmp_path, judge)
+    assert data["error"]["pass"] == 1 and server.bodies == []
+    assert "temperature" in data["undecided"][0]["reason"]
+
+
+async def test_gemini_flash_lite_and_the_semantic_judge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model of the report; its parameters are checked before any request."""
+    import litellm
+
+    from binex.llm_retry import judge_completion
+    from binex.trace.semantic_judge import make_semantic_judge
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.delenv("LITELLM_DROP_PARAMS", raising=False)
+    model = "gemini/gemini-3.5-flash-lite"
+    real, sent = litellm.acompletion, []
+
+    async def recording(**kwargs):
+        sent.append("temperature" in kwargs)
+        # The mocked reply is used only once LiteLLM has accepted the parameters.
+        return await real(**kwargs, mock_response='{"meaning": {"changed": false}}')
+
+    monkeypatch.setattr(litellm, "acompletion", recording)
+    await judge_completion(model=model, messages=[{"role": "user", "content": "x"}], temperature=0)
+    assert await make_semantic_judge(model)("a", "b") != {}
+    assert sent == [True, False, True, False]
