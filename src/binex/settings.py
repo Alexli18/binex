@@ -3,7 +3,22 @@
 from __future__ import annotations
 
 import os
-from typing import Literal
+
+# Read by earlier versions, but never applied to anything (#217).
+_NEVER_APPLIED = {
+    "BINEX_DEFAULT_DEADLINE_MS": "set 'deadline_ms' under 'defaults' in the workflow",
+    "BINEX_DEFAULT_MAX_RETRIES": "set 'retry_policy' under 'defaults' in the workflow",
+    "BINEX_DEFAULT_BACKOFF": "set 'retry_policy' under 'defaults' in the workflow",
+    "BINEX_REGISTRY_URL": "runs do not use a registry",
+}
+
+
+def ineffective_variables() -> list[str]:
+    """One warning per variable that is set but has no effect."""
+    return [
+        f"{name} has no effect: {hint}."
+        for name, hint in _NEVER_APPLIED.items() if name in os.environ
+    ]
 
 
 class Settings:
@@ -11,20 +26,8 @@ class Settings:
 
     def __init__(self) -> None:
         self.store_path: str = os.environ.get("BINEX_STORE_PATH", ".binex")
-        self.default_deadline_ms: int = int(
-            os.environ.get("BINEX_DEFAULT_DEADLINE_MS", "120000")
-        )
-        self.registry_url: str = os.environ.get(
-            "BINEX_REGISTRY_URL", "http://localhost:8000"
-        )
-        self.default_max_retries: int = int(
-            os.environ.get("BINEX_DEFAULT_MAX_RETRIES", "1")
-        )
         self.max_concurrency: int = int(
             os.environ.get("BINEX_MAX_CONCURRENCY", "8")
-        )
-        self.default_backoff: Literal["fixed", "exponential"] = os.environ.get(  # type: ignore[assignment]
-            "BINEX_DEFAULT_BACKOFF", "exponential"
         )
         self.cao_server_url: str = os.environ.get(
             "BINEX_CAO_SERVER_URL", "http://localhost:9889"
@@ -57,4 +60,4 @@ class Settings:
         return f"{self.store_path}/binex.db"
 
 
-__all__ = ["Settings"]
+__all__ = ["Settings", "ineffective_variables"]

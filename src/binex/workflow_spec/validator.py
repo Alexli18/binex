@@ -409,6 +409,20 @@ def _cao_server_reachable(server_url: str) -> bool:
         return False
 
 
+def check_implicit_deadline(spec: WorkflowSpec) -> list[str]:
+    """Advisory: a 'defaults' block without deadline_ms brings a deadline with it."""
+    if spec.defaults is None or "deadline_ms" in spec.defaults.model_fields_set:
+        return []
+    nodes = [nid for nid, node in spec.nodes.items() if not node.deadline_ms]
+    if not nodes:
+        return []
+    return [
+        f"'defaults' has no deadline_ms, so nodes without their own are stopped after "
+        f"{(spec.defaults.deadline_ms or 0) / 1000:g} s ({len(nodes)} of {len(spec.nodes)}). "
+        "Set defaults.deadline_ms to choose the limit, or to null for none."
+    ]
+
+
 def check_fallback_chains(spec: WorkflowSpec) -> list[str]:
     """Advisory warnings for model fallback chains (issue #66).
 

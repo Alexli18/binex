@@ -104,8 +104,18 @@ The `when` field is commonly used with `human://approve` nodes but works with an
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `deadline_ms` | `int` | `120000` | Default deadline in milliseconds |
+| `deadline_ms` | `int` or `null` | `120000` | Deadline in milliseconds for nodes that set none; `null` = no deadline |
 | `retry_policy` | `RetryPolicy` | see below | Default retry policy for all nodes |
+
+The 120 s apply only when the workflow **has** a `defaults` block. Without the block nodes have no deadline. So
+adding `defaults` for the retries alone also brings the 120 s; `binex run` and `binex validate` warn about it.
+Write the limit down to choose it yourself:
+
+```yaml
+defaults:
+  deadline_ms: 600000   # 10 minutes, or null for no deadline
+  retry_policy: {max_retries: 3}
+```
 
 ## Retry — `RetryPolicy`
 

@@ -152,7 +152,9 @@ class NodeSpec(BaseModel):
 class DefaultsSpec(BaseModel):
     """Default settings for all nodes in a workflow."""
 
-    deadline_ms: int = 120000
+    # null = no deadline. Left out, 120 s apply; a workflow without a
+    # ``defaults`` block has no deadline at all (#217).
+    deadline_ms: int | None = 120000
     retry_policy: RetryPolicy = Field(default_factory=RetryPolicy)
 
 
