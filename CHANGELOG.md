@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- `binex eval run --parallel` no longer fails cases with `duplicate column name` or `Safety level may not be changed inside a transaction`, and no longer hangs. The cases opened the same database at the same time; it is now opened once, and migrations are safe between processes. The results table also prints why a case failed, and an agent without an adapter fails its case instead of stopping the whole suite with a traceback. (#213)
+
 ## v0.11.0
 
 *2026-12-22 — The web UI can cancel, resume and replay runs, shows judge verdicts, and no longer drops fields when you edit visually. Patterns repeat as documented, and concurrent nodes stay within the budget. Read the upgrade notes: some workflows cost more, run longer or need a small change.*

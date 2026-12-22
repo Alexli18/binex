@@ -186,20 +186,20 @@ async def _execute_case(
 
     orch = Orchestrator(art_store, exec_store, interactive=False, no_cache=no_cache)
 
-    # Register non-human adapters first
-    register_workflow_adapters(
-        orch.dispatcher,
-        spec,
-        workflow_dir=str(Path(suite.workflow).parent),
-    )
-
-    # Override human:// nodes with ScriptedInputAdapter
-    scripted = ScriptedInputAdapter(case.inputs)
-    for node in spec.nodes.values():
-        if node.agent.startswith("human://"):
-            orch.dispatcher.register_adapter(node.agent, scripted)
-
     try:
+        # Register non-human adapters first
+        register_workflow_adapters(
+            orch.dispatcher,
+            spec,
+            workflow_dir=str(Path(suite.workflow).parent),
+        )
+
+        # Override human:// nodes with ScriptedInputAdapter
+        scripted = ScriptedInputAdapter(case.inputs)
+        for node in spec.nodes.values():
+            if node.agent.startswith("human://"):
+                orch.dispatcher.register_adapter(node.agent, scripted)
+
         summary = await orch.run_workflow(spec)
     except Exception as exc:
         return EvalCaseResult(

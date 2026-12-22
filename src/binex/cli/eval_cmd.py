@@ -185,6 +185,10 @@ def _print_table(result: EvalResult) -> None:
             row = f"{row:<{width}}  {counts:<16} {rate:<6.2f}{ci_text}"
         click.echo(row)
     click.echo()
+    for case_result in result.cases:
+        errors = [t.error for t in case_result.trials] or [case_result.error]
+        for error in dict.fromkeys(e for e in errors if e):  # each reason once
+            click.echo(f"  {case_result.case_id}: {error}")
     if many:
         _print_reliability(result)
 
