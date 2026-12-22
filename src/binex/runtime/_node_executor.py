@@ -25,9 +25,9 @@ def collect_input_artifacts(
     node_artifacts: dict[str, list[Artifact]],
     extra: list[Artifact] | None = None,
 ) -> list[Artifact]:
-    """Collect input artifacts from upstream dependencies."""
+    """Collect input artifacts from upstream dependencies, in ``depends_on`` order."""
     inputs: list[Artifact] = []
-    for dep_id in dag.dependencies(node_id):
+    for dep_id in dag.ordered_dependencies(node_id):
         inputs.extend(node_artifacts.get(dep_id, []))
     if extra:
         inputs.extend(extra)

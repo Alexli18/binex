@@ -40,6 +40,8 @@ def expand_plan_execute(
             deps = list(spec.depends_on)
         else:
             deps = [f"{spec.id}.{STEP_ORDER[i - 1]}"]
+        if step_name == "verifier":
+            deps.insert(0, f"{spec.id}.planner")
 
         nodes.append(NodeSpec(
             id=f"{spec.id}.{step_name}",
@@ -55,6 +57,7 @@ def expand_plan_execute(
     edges: list[tuple[str, str]] = []
     for i in range(len(STEP_ORDER) - 1):
         edges.append((f"{spec.id}.{STEP_ORDER[i]}", f"{spec.id}.{STEP_ORDER[i + 1]}"))
+    edges.append((f"{spec.id}.planner", f"{spec.id}.verifier"))
 
     back_edges: list[dict[str, Any]] = [{
         "node_id": f"{spec.id}.verifier",

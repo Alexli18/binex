@@ -70,6 +70,14 @@ Any other field, such as `foreach`, `back_edge` or `workspace`, is an error when
 `back_edge` of another node can return to a step: `target: review.draft`. The pattern then runs all its rounds
 again.
 
+### What a step receives
+
+- The outputs of the steps it works on, labelled with the step name. `refine` and both `revise` steps get the
+  first version together with the remarks on it; `verifier` gets the plan and the result.
+- The node's `inputs` and the outputs of its `depends_on` go to the first step; in `debate` and `best_of_n`, to
+  every agent or variant.
+- What every step must know, such as the task, belongs in the node's `system_prompt`.
+
 ## Repeating patterns
 
 `critic` and `debate` run `rounds` times: always exactly that many, 1 by default.
@@ -155,6 +163,10 @@ config:
 ### `scatter`
 
 **mapper → worker_1..N (parallel) → reducer**
+
+Binex adds to the prompts, also to your own, that the mapper numbers the sub-tasks, up to `max_workers`, and that
+each worker does the one with its number. All workers are always called: a worker without a sub-task answers
+`NO SUB-TASK`, so set `max_workers` close to the number of sub-tasks you expect.
 
 ```yaml
 pattern: scatter

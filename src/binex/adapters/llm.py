@@ -82,6 +82,16 @@ def _is_binary(artifact: Any) -> bool:
     return isinstance(c, dict) and c.get("kind") == "binary"
 
 
+def _input_label(task: TaskNode, art: Artifact) -> str:
+    """The name of the step for an input from the same pattern: `refine` must
+    tell the draft from the critique (#207). Otherwise the artifact's type."""
+    group = task.config.get("_pattern_group")
+    produced_by = art.lineage.produced_by
+    if group and art.type != "previous_round" and produced_by.startswith(f"{group}."):
+        return produced_by.removeprefix(f"{group}.")
+    return art.type
+
+
 class LLMAdapter:
     """Adapter for direct LLM calls without an agent server."""
 
@@ -640,7 +650,7 @@ class LLMAdapter:
                     f"Please revise based on this feedback:\n{art.content}"
                 )
             else:
-                parts.append(f"\nInput ({art.type}):\n{art.content}")
+                parts.append(f"\nInput ({_input_label(task, art)}):\n{art.content}")
         return "\n".join(parts) if parts else "No input provided."
 
     def _build_user_content(

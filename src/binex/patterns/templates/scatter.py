@@ -7,6 +7,17 @@ from typing import Any
 from binex.models.workflow import NodeSpec
 from binex.patterns.models import PatternSpec
 
+# Added to custom prompts too: without a number, all workers do the same work
+NO_SUB_TASK = "NO SUB-TASK"
+SPLIT_RULES = {
+    "mapper": "Number the sub-tasks, starting from 1. There can be at most {n}.",
+    "worker": (
+        "You are worker {i} of {n}. Do only sub-task number {i} of the list you receive. "
+        "If the list has no such number, reply " + NO_SUB_TASK + "."
+    ),
+    "reducer": "Ignore the results that say " + NO_SUB_TASK + ".",
+}
+
 DEFAULT_PROMPTS = {
     "mapper": "Split the input into sub-tasks",
     "worker": "Process the assigned sub-task",
@@ -22,7 +33,7 @@ def expand_scatter(
     group_meta = {"_pattern_group": spec.id, "_pattern_type": "scatter"}
     nodes: list[NodeSpec] = []
 
-    def _prompt(step_name: str) -> str:
+    def _prompt(step_name: str, i: int = 0) -> str:
         step_cfg = spec.steps.get(step_name)
         parts: list[str] = []
         if spec.system_prompt:
@@ -32,6 +43,8 @@ def expand_scatter(
             step_cfg.prompt if step_cfg and step_cfg.prompt else default
         )
         parts.append(step_prompt)
+        rule = SPLIT_RULES["worker" if i else step_name]
+        parts.append(rule.format(i=i, n=n_workers))
         return "\n\n".join(parts)
 
     def _model(step_name: str) -> str:
@@ -59,7 +72,7 @@ def expand_scatter(
         nodes.append(NodeSpec(
             id=nid,
             agent=_model(step_name),
-            system_prompt=_prompt(step_name),
+            system_prompt=_prompt(step_name, i),
             depends_on=[f"{spec.id}.mapper"],
             inputs={},
             outputs=["result"],

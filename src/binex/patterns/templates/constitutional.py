@@ -38,7 +38,7 @@ def expand_constitutional(
         elif i == 1:
             deps = [f"{spec.id}.generate"]
         else:
-            deps = [f"{spec.id}.critique_principles"]
+            deps = [f"{spec.id}.generate", f"{spec.id}.critique_principles"]
 
         nodes.append(NodeSpec(
             id=f"{spec.id}.{step_name}",
@@ -53,6 +53,7 @@ def expand_constitutional(
 
     edges: list[tuple[str, str]] = [
         (f"{spec.id}.generate", f"{spec.id}.critique_principles"),
+        (f"{spec.id}.generate", f"{spec.id}.revise"),
         (f"{spec.id}.critique_principles", f"{spec.id}.revise"),
     ]
 

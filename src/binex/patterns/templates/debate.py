@@ -50,7 +50,7 @@ def expand_debate(
             agent=_model(step_name),
             system_prompt=_prompt(step_name),
             depends_on=list(spec.depends_on),
-            inputs=spec.inputs if i == 1 else {},
+            inputs=dict(spec.inputs),
             outputs=["result"],
             config={**group_meta},
             budget=spec.budget,

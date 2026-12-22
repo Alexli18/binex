@@ -23,6 +23,7 @@ class DAG:
         self._nodes = nodes
         self._forward = forward  # node -> set of dependents
         self._backward = backward  # node -> set of dependencies
+        self._declared: dict[str, list[str]] = {}  # node -> its depends_on, in order
 
     @classmethod
     def from_workflow(cls, spec: WorkflowSpec) -> DAG:
@@ -38,6 +39,7 @@ class DAG:
                 backward[node_id].add(dep)
 
         dag = cls(nodes=node_ids, forward=forward, backward=backward)
+        dag._declared = {nid: list(node.depends_on) for nid, node in spec.nodes.items()}
         dag.topological_order()  # validates acyclicity
         return dag
 
@@ -68,11 +70,24 @@ class DAG:
         for dependent in list(self._forward.get(old_dep, set())):
             self._backward[dependent].discard(old_dep)
             self._backward[dependent].add(new_dep)
+            self._declared[dependent] = [
+                new_dep if dep == old_dep else dep for dep in self._declared.get(dependent, [])
+            ]
             self._forward.setdefault(new_dep, set()).add(dependent)
         self._forward[old_dep] = set()
 
     def dependencies(self, node_id: str) -> set[str]:
         return self._backward.get(node_id, set())
+
+    def ordered_dependencies(self, node_id: str) -> list[str]:
+        """Dependencies in the order of ``depends_on``.
+
+        A set of strings has another order in every process; inputs in that order
+        change the prompt and the cache key from run to run (#209).
+        """
+        deps = self.dependencies(node_id)
+        declared = [d for d in dict.fromkeys(self._declared.get(node_id, [])) if d in deps]
+        return declared + sorted(deps.difference(declared))
 
     def dependents(self, node_id: str) -> set[str]:
         return self._forward.get(node_id, set())
