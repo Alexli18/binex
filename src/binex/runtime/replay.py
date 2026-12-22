@@ -168,6 +168,11 @@ class ReplayEngine:
         )
         return spec
 
+    async def original_variables(self, run_id: str, spec: WorkflowSpec) -> dict[str, str]:
+        """The ``${user.*}`` values of *run_id*, as far as they can be recovered."""
+        await self.restore_variables(run_id, spec)
+        return dict(self._variables)
+
     async def _cache_upstream_steps(
         self,
         original_run_id: str,

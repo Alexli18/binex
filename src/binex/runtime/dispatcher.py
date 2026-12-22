@@ -121,7 +121,8 @@ class Dispatcher:
         on_cost: OnCost | None = None,
     ) -> ExecutionResult:
         adapter = self.get_adapter(task.agent)
-        max_retries = task.retry_policy.max_retries if task.retry_policy else 1
+        # 0 retries is still one attempt (#191)
+        max_retries = max(1, task.retry_policy.max_retries) if task.retry_policy else 1
         backoff = task.retry_policy.backoff if task.retry_policy else "exponential"
         last_error: Exception | None = None
         output_schema = task.config.get("output_schema")

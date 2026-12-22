@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, Fragment } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
-import { useRun, useRecords, useCreateRun } from '../hooks/useRuns';
+import { useRun, useRecords } from '../hooks/useRuns';
 import { useArtifacts, useCosts } from '../hooks/useArtifacts';
 import { useWorkflow } from '../hooks/useWorkflows';
 import { useDebug } from '../hooks/useAnalysis';
@@ -19,11 +19,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ReplayModal } from '../components/ReplayModal';
+import { RerunButton } from '../components/RerunButton';
 import { ResumeButton } from '../components/ResumeButton';
 import { isResumable } from '../lib/resumable';
-import { Pencil, RotateCcw, X } from 'lucide-react';
+import { Pencil, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { toast } from 'sonner';
 import type { WorkflowNode, WorkflowEdge } from '../lib/yaml-to-graph';
 import { LoadingState } from '@/components/layout/LoadingState';
 import yaml from 'js-yaml';
@@ -46,7 +46,6 @@ export default function RunDetail() {
   const { data: artifacts } = useArtifacts(runId);
   const { data: costSummary } = useCosts(runId);
   const { data: workflowData } = useWorkflow(run?.workflow_path ?? null);
-  const createRun = useCreateRun();
 
   const { data: previousRun } = usePreviousRun(runId);
 
@@ -152,21 +151,6 @@ export default function RunDetail() {
         )
       : null;
 
-  const handleRerun = () => {
-    if (run.workflow_path) {
-      createRun.mutate(
-        { workflow_path: run.workflow_path },
-        {
-          onSuccess: (data) => {
-            toast.success('Run started');
-            navigate(data.status === 'running' ? `/runs/${data.run_id}/live` : `/runs/${data.run_id}`);
-          },
-          onError: (err) => toast.error(`Re-run failed: ${err.message}`),
-        },
-      );
-    }
-  };
-
   return (
     <div className="flex flex-col h-screen">
       {/* Header bar */}
@@ -198,10 +182,7 @@ export default function RunDetail() {
         <span className="text-xs font-mono text-[#80808a]">${(run.total_cost ?? 0).toFixed(4)}</span>
         <div className="flex gap-1.5 ml-2">
           {isResumable(run) && <ResumeButton run={run} />}
-          <Button variant="outline" size="sm" onClick={handleRerun} disabled={!run.workflow_path || createRun.isPending}>
-            <RotateCcw className="w-3.5 h-3.5 mr-1" />
-            Re-run
-          </Button>
+          <RerunButton run={run} />
           <Button variant="outline" size="sm" onClick={() => navigate(`/editor?file=${encodeURIComponent(run.workflow_path ?? '')}`)}>
             <Pencil className="w-3.5 h-3.5 mr-1" />
             Edit

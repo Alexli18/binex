@@ -33,9 +33,13 @@ class TaskStatus(enum.StrEnum):
 
 
 class RetryPolicy(BaseModel):
-    """Retry configuration for a task node."""
+    """Retry configuration for a task node.
 
-    max_retries: int = 1
+    ``max_retries`` is the total number of attempts, despite its name: 1 means
+    no retries. 0 is read as "no retries" too (#191).
+    """
+
+    max_retries: int = Field(default=1, ge=0)
     backoff: Literal["fixed", "exponential"] = "exponential"
 
 

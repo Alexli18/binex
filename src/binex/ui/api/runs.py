@@ -349,6 +349,40 @@ async def resume_run(run_id: str, body: ResumeRequest | None = None) -> JSONResp
     return _start_prepared(orch, exec_store, prepared)
 
 
+@router.get("/{run_id}/variables")
+async def get_run_variables(run_id: str) -> JSONResponse:
+    """Variables that the run's workflow file uses now, to run it again (#190).
+
+    ``value`` is what this run was given, or null if that cannot be determined.
+    """
+    import yaml as _yaml
+
+    from binex.runtime.replay import ReplayEngine
+    from binex.runtime.user_vars import used_variables
+
+    run = await _stored_run(run_id)
+    if not run.workflow_path:
+        raise APIError(422, "no_workflow", f"Run '{run_id}' has no recorded workflow file.")
+    workflow = _resolve_workflow(run.workflow_path)
+    exec_store, artifact_store = _get_stores()
+    try:
+        # From the file itself: variables inside prompt files are not substituted.
+        names = used_variables(_yaml.safe_load(workflow.read_text()))
+        values: dict[str, str] = {}
+        if names:
+            engine = ReplayEngine(execution_store=exec_store, artifact_store=artifact_store)
+            values = await engine.original_variables(run_id, _load_spec(workflow))
+    except Exception as exc:
+        raise APIError(
+            422, "invalid_workflow", f"Workflow file cannot be loaded: {exc}",
+        ) from exc
+    finally:
+        await exec_store.close()
+    return JSONResponse({
+        "variables": [{"name": name, "value": values.get(name)} for name in names],
+    })
+
+
 async def _abandon(store: _ExecStore, run_id: str) -> None:
     """Preparing a child run failed: do not leave it "running", close the store."""
     try:

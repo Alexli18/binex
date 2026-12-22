@@ -40,7 +40,7 @@ defaults:                             # (16)
 10-12. **consumer** — second node, same agent, different system prompt.
 13. **`${producer.result}`** — runtime reference to producer's output artifact.
 14-15. **depends\_on** — consumer waits for producer before executing.
-16-20. **defaults** — fallback `deadline_ms` (30s) and `retry_policy` (1 retry, exponential backoff) for all nodes.
+16-20. **defaults** — fallback `deadline_ms` (30s) and `retry_policy` (1 attempt, i.e. no retries; exponential backoff) for all nodes.
 
 **Run it:**
 

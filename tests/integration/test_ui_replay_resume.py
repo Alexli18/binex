@@ -128,6 +128,27 @@ async def test_replay_uses_the_edited_prompt_and_the_original_variables(client, 
     assert prompts == {"first": "Collect facts about CATS", "second": "Criticize CATS"}
 
 
+async def test_variables_of_a_run_to_start_it_again(client, llm, flow, tmp_path):
+    run_id = (await _run(client, flow))["run_id"]
+    # Edited since: a new variable, and one in a prompt file, which is never filled in
+    (tmp_path / "p.md").write_text("Use ${user.in_file}")
+    flow.write_text(
+        FLOW.replace("Summarize", "In ${user.lang}, summarize") + "  third:\n"
+        '    agent: llm://stub/third\n    system_prompt: "file://p.md"\n    outputs: [out]\n',
+    )
+    resp = await client.get(f"/runs/{run_id}/variables")
+    assert resp.json() == {"variables": [
+        {"name": "topic", "value": "CATS"}, {"name": "lang", "value": None},
+    ]}
+
+    flow.write_text("nodes: [")
+    resp = await client.get(f"/runs/{run_id}/variables")
+    assert (resp.status_code, resp.json()["error_code"]) == (422, "invalid_workflow")
+    flow.unlink()
+    assert (await client.get(f"/runs/{run_id}/variables")).status_code == 404
+    assert (await client.get("/runs/nope/variables")).status_code == 404
+
+
 @pytest.mark.parametrize("node", ["first", "nowhere"])
 async def test_a_prompt_that_would_not_be_used_is_refused(client, llm, flow, node):
     original = await _run(client, flow)

@@ -30,6 +30,19 @@ class MissingVariablesError(ValueError):
         )
 
 
+def used_variables(data: Any) -> list[str]:
+    """Names of the ``${user.*}`` variables in parsed workflow data, in order."""
+    if isinstance(data, str):
+        found = _VAR.findall(data)
+    elif isinstance(data, dict):
+        found = [name for value in data.values() for name in used_variables(value)]
+    elif isinstance(data, list):
+        found = [name for value in data for name in used_variables(value)]
+    else:
+        found = []
+    return list(dict.fromkeys(found))
+
+
 def substitute_text(text: str, variables: dict[str, str]) -> str:
     """Replace the known ``${user.*}`` in *text*; unknown ones stay."""
     return _VAR.sub(lambda m: variables.get(m.group(1), m.group(0)), text)
