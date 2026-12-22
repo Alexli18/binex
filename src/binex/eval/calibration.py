@@ -33,10 +33,11 @@ from binex.eval import checks
 from binex.eval.models import EvalAssert
 from binex.eval.stats import wilson_interval
 from binex.models.assertion import Assertion
+from binex.models.judge_options import JudgeOptions
 
 Label = Literal["pass", "fail"]
 Split = Literal["dev", "test"]
-_JUDGE_ONLY = {"name", "judge", "judge_model", "judge_max_chars"}
+_JUDGE_ONLY = {"name", "judge", "judge_model", "judge_max_chars", "judge_options"}
 
 
 class CalibrationItem(BaseModel):
@@ -69,7 +70,7 @@ class CalibrationSet(BaseModel):
         if extra or "judge" not in raw:
             raise ValueError(
                 "a node judge takes only a judge block "
-                f"(judge, judge_model, judge_max_chars, name); got {sorted(raw)}"
+                f"(judge, judge_model, judge_max_chars, judge_options, name); got {sorted(raw)}"
             )
         return Assertion(**raw)
 
@@ -102,6 +103,12 @@ class CalibrationSet(BaseModel):
             return self.judge.prompt or ""
         return self.judge.judge or ""
 
+    @property
+    def options(self) -> JudgeOptions | None:
+        if isinstance(self.judge, EvalAssert):
+            return self.judge.options
+        return self.judge.judge_options
+
     def select(self, split: str) -> list[CalibrationItem]:
         return [i for i in self.items if split == "all" or i.split == split]
 
@@ -128,8 +135,8 @@ class CalibrationVerdict:
 def estimate(cal: CalibrationSet, items: list[CalibrationItem]) -> dict[str, Any]:
     """Pre-flight estimate of the judge calls (cost None when unpriced)."""
     from binex.eval.judge import clip_for_judge, resolve_judge_max_chars
-    from binex.eval.judge_ledger import JUDGE_COMPLETION_TOKENS, estimate_judge_cost
-    from binex.model_catalog import expected_completion_tokens, is_reasoning_model
+    from binex.eval.judge_ledger import estimate_judge_cost, judge_completion_tokens
+    from binex.model_catalog import is_reasoning_model
     from binex.trace.semantic_judge import count_tokens
 
     limit_field = (
@@ -141,9 +148,9 @@ def estimate(cal: CalibrationSet, items: list[CalibrationItem]) -> dict[str, Any
     for item in items:
         prompt = cal.rubric + "\n" + clip_for_judge(item.text, limit).text
         prompt_tokens += count_tokens(cal.model, prompt)
-        each = estimate_judge_cost(cal.model, prompt)
+        each = estimate_judge_cost(cal.model, prompt, cal.options)
         cost = None if each is None or cost is None else cost + each
-    completion = expected_completion_tokens(cal.model, JUDGE_COMPLETION_TOKENS) * len(items)
+    completion = judge_completion_tokens(cal.model, cal.options) * len(items)
     return {
         "calls": len(items),
         "prompt_tokens": prompt_tokens,
@@ -151,6 +158,7 @@ def estimate(cal: CalibrationSet, items: list[CalibrationItem]) -> dict[str, Any
         "total_tokens": prompt_tokens + completion,
         "cost": cost,
         "model": cal.model,
+        "rpm": cal.options.rpm if cal.options else None,
         "reasoning": is_reasoning_model(cal.model),  # completion budgeted for reasoning (#158)
     }
 
@@ -189,6 +197,7 @@ async def run_calibration(
     unpriced = any(r.provenance == "unpriced" for r in records)
     spend = {
         "calls": len(records),
+        "retries": ledger.retries,
         "prompt_tokens": sum(r.prompt_tokens or 0 for r in records),
         "completion_tokens": sum(r.completion_tokens or 0 for r in records),
         "cost": None if unpriced else sum(r.cost for r in records),

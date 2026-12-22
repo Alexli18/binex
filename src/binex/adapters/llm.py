@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import uuid
@@ -12,6 +11,8 @@ from typing import Any
 import litellm
 
 from binex.adapters.base import ChargedAdapterError
+from binex.llm_retry import call_with_retry
+from binex.llm_retry import fallback_reason as _fallback_reason
 from binex.llm_runtime import quiet_litellm
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
@@ -70,6 +71,7 @@ def _check_not_empty(content: Any, response: Any, cost: CostRecord | None) -> No
         detail = f"finish_reason: {reason or 'unknown'}"
     raise EmptyModelOutputError(f"model returned no content ({detail})", cost=cost)
 
+
 MAX_RETRIES = 3
 RETRY_BACKOFF = 2  # seconds, doubles each attempt
 
@@ -78,52 +80,6 @@ def _is_binary(artifact: Any) -> bool:
     """True if an artifact carries a binary envelope (#76)."""
     c = getattr(artifact, "content", None)
     return isinstance(c, dict) and c.get("kind") == "binary"
-
-
-def _fallback_reason(exc: Exception) -> str | None:
-    """Classify an exception as a fallback trigger, or None if not retriable.
-
-    Fallback fires on infrastructure/availability failures only — never on a
-    successful-but-bad response (that's repair territory, #65).
-    """
-    reasons = [
-        ("RateLimitError", "rate_limited"),
-        ("Timeout", "timeout"),
-        ("APIConnectionError", "connection_error"),
-        ("InternalServerError", "server_error"),
-        ("ServiceUnavailableError", "server_error"),
-        ("NotFoundError", "model_not_found"),
-        ("AuthenticationError", "auth_error"),
-    ]
-    for cls_name, reason in reasons:
-        exc_type = getattr(litellm, cls_name, None)
-        if exc_type is not None and isinstance(exc, exc_type):
-            return reason
-    status = getattr(exc, "status_code", None)
-    if status == 429:
-        return "rate_limited"
-    if status == 401:
-        return "auth_error"
-    if isinstance(status, int) and 500 <= status < 600:
-        return "server_error"
-    return None
-
-
-_TRANSIENT_REASONS = frozenset({
-    "rate_limited", "timeout", "connection_error", "server_error",
-})
-
-
-def _is_transient(exc: Exception) -> bool:
-    """True for failures worth retrying against the *same* model.
-
-    Rate limits, timeouts, dropped connections and 5xx can succeed on a retry.
-    A bad request, bad credentials or an unknown model fail identically every
-    time — retrying them only burns seconds (and, for some providers, money).
-    """
-    if isinstance(exc, (ConnectionError, TimeoutError)):
-        return True
-    return _fallback_reason(exc) in _TRANSIENT_REASONS
 
 
 class LLMAdapter:
@@ -639,22 +595,10 @@ class LLMAdapter:
     @staticmethod
     async def _completion_with_retry(**kwargs: Any) -> Any:
         """Call litellm.acompletion, retrying transient failures with backoff."""
-        for attempt in range(MAX_RETRIES):
-            try:
-                return await litellm.acompletion(**kwargs)
-            except Exception as exc:
-                is_last = attempt == MAX_RETRIES - 1
-                if is_last or not _is_transient(exc):
-                    raise
-                wait = RETRY_BACKOFF * (2 ** attempt)
-                msg = (
-                    f"LLM call failed (attempt {attempt + 1}/{MAX_RETRIES}): "
-                    f"{exc}. Retrying in {wait}s..."
-                )
-                logger.warning(msg)
-                await asyncio.sleep(wait)
-        # unreachable, but satisfies type checker
-        raise RuntimeError("Retry loop exited unexpectedly")
+        return await call_with_retry(
+            lambda: litellm.acompletion(**kwargs),
+            attempts=MAX_RETRIES, backoff=RETRY_BACKOFF,
+        )
 
     def _build_prompt(self, task: TaskNode, input_artifacts: list[Artifact]) -> str:
         if self._prompt_template:

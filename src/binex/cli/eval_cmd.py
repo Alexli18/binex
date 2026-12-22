@@ -276,15 +276,22 @@ def eval_calibrate(
         f"~{est['total_tokens']} tokens, estimated cost {cost}.",
         err=True,
     )
+    if est["rpm"] is not None:
+        minutes = (est["calls"] - 1) / est["rpm"]
+        click.echo(
+            f"Rate limit: {est['rpm']:g} requests/min, so at least {minutes:.1f} min.", err=True,
+        )
     if not assume_yes and not click.confirm("Proceed?", default=False, err=True):
         click.echo("Skipped calibration.", err=True)
         return
 
     verdicts, spend = asyncio.run(run_calibration(cal, items, parallel=parallel))
+    retried = f", {spend['retries']} retried request(s)" if spend["retries"] else ""
     actual = f"${spend['cost']:.6f}" if spend["cost"] is not None else "unknown (unpriced model)"
     click.echo(
         f"Judge spend: {spend['calls']} calls, "
-        f"{spend['prompt_tokens'] + spend['completion_tokens']} tokens, actual cost {actual}",
+        f"{spend['prompt_tokens'] + spend['completion_tokens']} tokens, actual cost {actual}"
+        f"{retried}",
         err=True,
     )
     report = {

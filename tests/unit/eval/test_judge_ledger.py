@@ -109,7 +109,7 @@ async def test_failed_call_records_nothing_and_releases_the_reservation() -> Non
 @pytest.mark.asyncio
 async def test_stop_policy_refuses_a_call_that_would_exceed(monkeypatch) -> None:
     store = await _store_with_spend(0.0495)
-    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda m, p: 0.0008)
+    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda *_: 0.0008)
     ledger = JudgeLedger(store, "r", budget=BudgetConfig(max_cost=0.05, policy="stop"))
 
     res = await ledger.reserve(MODEL, "prompt")
@@ -125,7 +125,7 @@ async def test_stop_policy_refuses_a_call_that_would_exceed(monkeypatch) -> None
 @pytest.mark.asyncio
 async def test_stop_policy_allows_a_call_that_fits(monkeypatch) -> None:
     store = await _store_with_spend(0.0465)
-    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda m, p: 0.0008)
+    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda *_: 0.0008)
     ledger = JudgeLedger(store, "r", budget=BudgetConfig(max_cost=0.05, policy="stop"))
     res = await ledger.reserve(MODEL, "prompt")
     assert res.allowed is True and ledger.exceeded is False
@@ -134,7 +134,7 @@ async def test_stop_policy_allows_a_call_that_fits(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_prior_cost_counts(monkeypatch) -> None:
     store = await _store_with_spend(0.0)
-    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda m, p: 0.01)
+    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda *_: 0.01)
     ledger = JudgeLedger(store, "r", budget=BudgetConfig(max_cost=0.05, policy="stop"),
                          prior_cost=0.045)
     assert (await ledger.reserve(MODEL, "p")).allowed is False
@@ -143,7 +143,7 @@ async def test_prior_cost_counts(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_warn_policy_calls_anyway_and_logs(monkeypatch, caplog) -> None:
     store = await _store_with_spend(0.0495)
-    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda m, p: 0.0008)
+    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda *_: 0.0008)
     ledger = JudgeLedger(store, "r", budget=BudgetConfig(max_cost=0.05, policy="warn"))
     with caplog.at_level("WARNING"):
         res = await ledger.reserve(MODEL, "prompt")
@@ -154,7 +154,7 @@ async def test_warn_policy_calls_anyway_and_logs(monkeypatch, caplog) -> None:
 @pytest.mark.asyncio
 async def test_unpriced_model_is_called_with_a_warning(monkeypatch, caplog) -> None:
     store = await _store_with_spend(0.0499)
-    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda m, p: None)
+    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda *_: None)
     ledger = JudgeLedger(store, "r", budget=BudgetConfig(max_cost=0.05, policy="stop"))
     with caplog.at_level("WARNING"):
         res = await ledger.reserve("my-proxy/model", "prompt")
@@ -166,7 +166,7 @@ async def test_unpriced_model_is_called_with_a_warning(monkeypatch, caplog) -> N
 async def test_concurrent_reservations_cannot_share_the_last_dollar(monkeypatch) -> None:
     """Two judges racing for the same remaining budget: only one gets it."""
     store = await _store_with_spend(0.040)
-    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda m, p: 0.006)
+    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda *_: 0.006)
     ledger = JudgeLedger(store, "r", budget=BudgetConfig(max_cost=0.05, policy="stop"))
 
     results = await asyncio.gather(*(ledger.reserve(MODEL, "p") for _ in range(2)))
@@ -177,7 +177,7 @@ async def test_concurrent_reservations_cannot_share_the_last_dollar(monkeypatch)
 @pytest.mark.asyncio
 async def test_settled_spend_counts_for_the_next_reservation(monkeypatch) -> None:
     store = await _store_with_spend(0.0)
-    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda m, p: 1e-6)
+    monkeypatch.setattr("binex.eval.judge_ledger.estimate_judge_cost", lambda *_: 1e-6)
     resp = await _mock_response()
     actual = response_spend(resp, MODEL).cost
     ledger = JudgeLedger(store, "r", budget=BudgetConfig(max_cost=actual + 1e-7, policy="stop"))

@@ -74,6 +74,7 @@ cases:
         prompt: "Does the answer cite a source?"
         model: "ollama/llama3.2"
         max_chars: 20000       # optional — default $BINEX_JUDGE_MAX_CHARS or 8000
+        options: {rpm: 10}     # optional — see "Judge options"
       - type: tool_called      # the agent actually did it, not just said so
         tool: fetch_url
         args: {url: "https://example.com/report"}   # optional — subset of the arguments
@@ -344,6 +345,9 @@ Disagreements:
   is printed to stderr and you confirm before any call. `--yes` skips the
   confirmation in scripts. The actual spend is printed afterwards and is in
   `spend` in `--json`.
+- **Rate limits.** The judge's [options](#judge-options) apply here too. For a
+  free-tier model set `rpm`: the command then prints the minimum duration, and
+  the number of retried requests is in `spend.retries`.
 
 ### `binex eval bless <suite.yaml>`
 
@@ -461,7 +465,7 @@ separate from a rejection:
 | `PASS` | completes | — |
 | `FAIL` | blocked | `assertion failed: <name>: judge rejected: <reason>` |
 | `UNKNOWN`: not enough information to decide | blocked | `assertion unknown: <name>: [unknown] judge could not decide: <what is missing>` |
-| API error, ambiguous or empty reply | blocked | `assertion error: <name>: [error] judge error: <cause>` |
+| API error (after [retries](#judge-options)), ambiguous, empty or truncated reply | blocked | `assertion error: <name>: [error] judge error: <cause>` |
 
 The judge is told to answer `UNKNOWN` rather than guess when the output does
 not contain enough to decide. `unknown` is not a pass, a rejection or an error.
@@ -492,6 +496,59 @@ a call that would exceed the budget is not made, and the assertion is an
 [LLM judges count toward the budget](cli/budget-guide.md#llm-judges-count-toward-the-budget).
 The judge's spend is not part of the node's own cost, so `cost_max` on the same
 assertion measures only the node.
+
+#### Judge options
+
+Both judges take the same options: `judge_options:` on a node assertion and
+`options:` on a suite `llm_judge` assert. `eval calibrate` honours them.
+
+```yaml
+    assertions:
+      - judge: "The answer must be polite."
+        judge_model: nvidia_nim/nvidia/llama-3.3-nemotron-super-49b-v1
+        judge_options:
+          max_tokens: 4096
+          extra_body: {chat_template_kwargs: {enable_thinking: false}}
+          timeout: 60
+          verdict: last
+          rpm: 10
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `max_tokens` | provider's | Reply limit, reasoning included. Also caps the cost estimate |
+| `reasoning_effort` | not sent | Passed to LiteLLM. A provider that LiteLLM does not support it for gives an `error`; use `extra_body` there |
+| `extra_body` | not sent | Extra provider-specific fields of the request |
+| `timeout` | LiteLLM's | Seconds per attempt |
+| `api_base` | provider's | Endpoint URL |
+| `verdict` | `first` | `last` asks the judge to reason first and give the verdict at the end |
+| `max_attempts` | `3` | Total attempts on a transient failure |
+| `rpm` | no limit | Requests per minute |
+
+An unknown option is a load error. API keys are not an option: set them in the
+environment, as for `llm://` nodes.
+
+**Verdict position.** With `verdict: last` a node judge must put `PASS`, `FAIL`
+or `UNKNOWN` on the last line, and only that line is read. "This is not a PASS"
+in the reasoning is never taken for a verdict, and a reply with no verdict on
+the last line is an `error`. A suite `llm_judge` still answers in JSON, with
+`reason` before `verdict`; prose before the JSON is allowed, text after it is not.
+
+**Empty or truncated replies** are an `error` that starts with
+`empty_or_truncated_reply`. A reply cut at the token limit
+(`finish_reason: length`) is not trusted even if a verdict is visible in it.
+Raise `max_tokens`: reasoning models spend it on reasoning first.
+
+**Retries.** Rate limits (429), 5xx, timeouts and dropped connections are retried.
+The wait is the server's `Retry-After` (at most 60 s), otherwise 2 s, doubling.
+Other errors, such as a bad key or an unknown model, are not retried.
+
+**`rpm`** spaces requests evenly. It is shared by all judges of the same model and
+`api_base` in one process, whatever `--parallel` is, and retries count toward it.
+Separate Binex processes do not share it. When judges set different values for
+one model, each request is spaced by its own value.
+
+The judge of `diff --semantic` and `bisect --semantic` does not take these options.
 
 #### Long outputs
 
