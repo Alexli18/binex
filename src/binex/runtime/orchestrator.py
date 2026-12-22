@@ -36,6 +36,7 @@ from binex.runtime.budget import (
     get_node_max_cost,
     skip_all_remaining,
 )
+from binex.runtime.budget_gate import BudgetGate
 from binex.runtime.concurrency import ConcurrencyLimiter
 from binex.runtime.dispatcher import Dispatcher
 from binex.runtime.pattern_loop import is_last_round, pattern_loop, pattern_result
@@ -305,6 +306,11 @@ class Orchestrator:
         accumulated_cost = prior_cost
         budget_exceeded = False
         budget_warned = False
+        # Nodes ready together must also fit into the budget together (#150)
+        gate = (
+            BudgetGate(spec, spec.budget.max_cost)
+            if spec.budget and spec.budget.policy == "stop" and not self._offline else None
+        )
 
         # Event-driven loop: dispatch every ready node immediately (the
         # concurrency limiter caps how many actually run), then wake on the
@@ -342,6 +348,13 @@ class Orchestrator:
                         ready, node_artifacts, accumulated_cost,
                     ):
                         continue
+                    if gate is not None:
+                        ready = await self._admit_to_budget(
+                            gate, spec, dag, scheduler, ready, node_artifacts,
+                            accumulated_cost,
+                        )
+                        if not ready:
+                            break  # the rest wait for the running nodes
                     coros = self._schedule_ready_nodes(
                         spec, dag, scheduler, run_id, trace_id,
                         ready, node_artifacts, accumulated_cost,
@@ -609,6 +622,31 @@ class Orchestrator:
             agent_id="internal://foreach", status=TaskStatus.FAILED,
             input_artifacts=[], output_artifacts=[], latency_ms=0,
             trace_id=trace_id, error=error,
+        )
+
+    async def _admit_to_budget(
+        self,
+        gate: BudgetGate,
+        spec: WorkflowSpec,
+        dag: DAG,
+        scheduler: Scheduler,
+        ready: list[str],
+        node_artifacts: dict[str, list[Artifact]],
+        accumulated_cost: float,
+    ) -> list[str]:
+        """The ready nodes that may be scheduled now; the others stay ready."""
+        # A node whose condition is not met costs nothing: let it be skipped
+        skipped = [
+            nid for nid in ready
+            if (when := spec.nodes[nid].when) and not evaluate_when(when, node_artifacts)
+        ]
+        return skipped + await gate.admit(
+            [nid for nid in ready if nid not in skipped], scheduler,
+            spent=accumulated_cost,
+            reserved=self._judge_ledger.reserved if self._judge_ledger is not None else 0.0,
+            inputs_of=lambda nid: collect_input_artifacts(
+                dag, nid, node_artifacts, self._pending_feedback.get(nid),
+            ),
         )
 
     def _schedule_ready_nodes(

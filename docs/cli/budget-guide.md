@@ -62,7 +62,24 @@ Budget exceeded — run stopped
 Spent: $1.12 / Budget: $1.00
 ```
 
-Skipped nodes appear in `RunSummary.skipped_nodes`. The orchestrator checks budget **between scheduling batches** — a running node is not interrupted mid-execution.
+Skipped nodes appear in `RunSummary.skipped_nodes`. A running node is never interrupted.
+
+**Nodes that are ready at the same time** start together only if their estimated costs fit into what is left of
+the budget. The others are not skipped: they wait until the running nodes finish and their real cost is known.
+The log (level `INFO`) says which node waits and why.
+
+| Node | Estimate |
+|---|---|
+| with `cost: {estimate: 0.20}` | that amount |
+| `llm://` | the price of its prompt and of `max_tokens`, or of 4,096 completion tokens if it is not set |
+| no known price, but with a node `budget` | the node's budget |
+| `local://`, `human://`, `cao://` | $0 |
+| anything else, such as `a2a://` | unknown: it starts at once, with a warning |
+
+- An estimate never stops a run. If nothing that costs money is running, one node starts even if its estimate
+  does not fit. An estimate that is too high only makes the run slower: set `max_tokens` or `cost.estimate`.
+- The limit can still be exceeded by a single node that costs more than its estimate, by tool-calling rounds and
+  by retries, because these are not part of the estimate.
 
 ### `policy: warn` — soft limit
 
@@ -78,7 +95,7 @@ All nodes execute. A warning is logged to stderr when cost exceeds `max_cost`.
 
 Calls made by LLM judges (a node assertion `judge:` or an eval-suite
 `llm_judge`) are part of what the run costs, so they count toward
-`max_cost`. Unlike nodes, a judge call is checked **before** it is made:
+`max_cost`. A judge call that does not fit is not made at all:
 
 1. Binex estimates the call (prompt tokens plus a short verdict) on the judge
    model's price.
@@ -115,10 +132,6 @@ the model. The call itself is not capped, so reasoning is never cut off.
 Judge spend is recorded under `<node>::judge` with source `judge`. It is in the
 run's total, but **not** in the node's own cost: a node's `cost_max` assertion
 and per-node budget measure the node, whether or not a judge checks it.
-
-!!! note
-    Node calls are still checked only between scheduling batches, so nodes
-    that start together can jointly overshoot a budget. See issue #150.
 
 ## Per-Node Budget
 
@@ -337,8 +350,11 @@ nodes:
     agent: llm://openai/gpt-4o
     outputs: [result]
     cost:
-      estimate: 2.50    # informational only, does not affect execution
+      estimate: 2.50
 ```
+
+With `policy: stop` the estimate also decides which nodes may run
+[at the same time](#policy-stop-hard-limit). Otherwise it does not affect execution.
 
 ## Data Storage
 

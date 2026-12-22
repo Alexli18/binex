@@ -40,6 +40,7 @@
 - **Nodes with the same model keep their own settings.** All of them used the `temperature`, `max_tokens`, `api_base` and `api_key` of the first one. **If you set `api_base` or `api_key` on one node only, set it on every node with that model: the others now go to the provider's default address.** (#206)
 - **Pattern steps get what they work on.** `refine` and `revise` saw only the critique, not the draft; `verifier` did not see the plan; only the first `debate` agent or `best_of_n` variant got the node's `inputs`; all `scatter` workers got the same text without knowing which sub-task was theirs. **These steps now send more input tokens, and replaying a pattern run made by an older version can require `--allow-drift`.** (#207)
 - **Inputs of a node come in the order of `depends_on`.** The order was random in every run, so the prompt of a node with several dependencies changed, and with `cache: true` it was called and paid for again. (#209)
+- **Nodes that run at the same time no longer exceed the budget together.** With `policy: stop`, all ready nodes used to start against the same remainder. Now they start together only if their estimated costs fit; the others wait for the running ones and are not skipped. **Workflows close to their budget can take longer**; set `max_tokens` or `cost.estimate` on the nodes for a tighter estimate. `cost.estimate` used to have no effect. (#150)
 
 ## v0.10.0
 
