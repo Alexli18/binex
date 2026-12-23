@@ -7,6 +7,13 @@ export function percentRange(ci: number[]): string {
   return `${Math.round(ci[0] * 100)}–${percent(ci[1])}`;
 }
 
+/** "75% (3/4 cases)" */
+export const passRate = (passed: number, total: number) =>
+  `${percent(passed / total)} (${passed}/${total} cases)`;
+
+export const ci = (interval?: number[] | null) =>
+  interval ? `95% CI ${percentRange(interval)}` : undefined;
+
 export const money = (value: number) => `$${value.toFixed(4)}`;
 
 export const ASSERT_STATUSES: AssertStatus[] = ['passed', 'failed', 'error', 'unknown'];

@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Figure } from './ExecutionSummary';
 import { LoadError } from './LoadError';
 import { SELECT, SuiteSelect } from './SuiteSelect';
-import { percent, percentRange } from './format';
+import { ci, passRate } from './format';
 import { useEvalComparison, useEvalExecutions } from './hooks';
 import type { ComparedSide, EvalComparison, EvalExecution } from './types';
 
@@ -66,10 +66,8 @@ function Side({ label, side }: { label: string; side: ComparedSide }) {
     <div>
       <Figure
         label={label}
-        value={side.total > 0
-          ? `${percent(side.passed / side.total)} (${side.passed}/${side.total} cases)`
-          : 'no cases'}
-        note={side.pass_rate_ci ? `95% CI ${percentRange(side.pass_rate_ci)}` : undefined}
+        value={side.total > 0 ? passRate(side.passed, side.total) : 'no cases'}
+        note={ci(side.pass_rate_ci)}
       />
       <div className="mt-0.5 text-xs text-[#80808a]">{when(side.executed_at)} · {side.id}</div>
     </div>
@@ -128,6 +126,7 @@ export function ExecutionComparison({ suite: chosen, a, b, onChange }: Compariso
   const list = useEvalExecutions(suite, !!suite);
   const executions = list.data ?? [];
   const [latest, previous] = executions.filter((e) => e.readable);
+  const canChoose = !!previous || !!(a && b);
 
   return (
     <div className="space-y-4">
@@ -146,13 +145,13 @@ export function ExecutionComparison({ suite: chosen, a, b, onChange }: Compariso
           retrying={list.isFetching}
         />
       )}
-      {list.data && !previous && !(a && b) && (
+      {list.data && !canChoose && (
         <p className="text-sm text-[#80808a]">
           A comparison needs two readable executions of a suite; “{suite}” has {latest ? 'one' : 'none'}. Run{' '}
           <code className="text-amber-400">binex eval run</code> on it again.
         </p>
       )}
-      {((list.data && previous) || (a && b)) && (
+      {canChoose && (
         <div className="flex flex-wrap items-end gap-3">
           <ExecutionSelect
             label="A: base (normally the older)" value={a} other={b} executions={executions}
