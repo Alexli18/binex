@@ -11,12 +11,25 @@ import logging
 from typing import Any
 from uuid import uuid4
 
+from binex.adapters.human import content_text, human_artifact
 from binex.models.agent import AgentHealth
-from binex.models.artifact import Artifact, Lineage
+from binex.models.artifact import Artifact
 from binex.models.cost import ExecutionResult
 from binex.models.task import TaskNode
 
 logger = logging.getLogger(__name__)
+
+
+def _for_browser(artifacts: list[Artifact]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": a.id,
+            "type": a.type,
+            "content": content_text(a),
+            "produced_by": a.lineage.produced_by if a.lineage else None,
+        }
+        for a in artifacts
+    ]
 
 
 class WebHumanApprovalAdapter:
@@ -38,17 +51,6 @@ class WebHumanApprovalAdapter:
     ) -> ExecutionResult:
         prompt_id = f"prompt_{uuid4().hex[:12]}"
 
-        # Serialize input artifacts for the browser
-        artifacts_data = [
-            {
-                "id": a.id,
-                "type": a.type,
-                "content": a.content if isinstance(a.content, str) else str(a.content),
-                "produced_by": a.lineage.produced_by if a.lineage else None,
-            }
-            for a in input_artifacts
-        ]
-
         # Register and publish prompt
         self._pending.register(prompt_id, metadata={
             "run_id": task.run_id,
@@ -62,7 +64,7 @@ class WebHumanApprovalAdapter:
             "prompt_type": "approval",
             "node_id": task.node_id,
             "message": "Review and approve output from upstream nodes",
-            "artifacts": artifacts_data,
+            "artifacts": _for_browser(input_artifacts),
         })
 
         logger.info("Waiting for approval on node %s (prompt %s)", task.node_id, prompt_id)
@@ -72,39 +74,18 @@ class WebHumanApprovalAdapter:
         action = response.get("action", "reject")
         feedback_text = response.get("text", "")
 
-        derived = [a.id for a in input_artifacts]
-
         if action == "approve":
-            artifacts = [
-                Artifact(
-                    id=f"art_{uuid4().hex[:12]}",
-                    run_id=task.run_id,
-                    type="decision",
-                    content="approved",
-                    lineage=Lineage(produced_by=task.node_id, derived_from=derived),
-                )
-            ]
-            return ExecutionResult(artifacts=artifacts)
+            return ExecutionResult(artifacts=[
+                human_artifact(task, input_artifacts, "decision", "approved"),
+            ])
 
         # Reject — include feedback
         artifacts = [
-            Artifact(
-                id=f"art_{uuid4().hex[:12]}",
-                run_id=task.run_id,
-                type="decision",
-                content="rejected",
-                lineage=Lineage(produced_by=task.node_id, derived_from=derived),
-            ),
+            human_artifact(task, input_artifacts, "decision", "rejected"),
         ]
         if feedback_text:
             artifacts.append(
-                Artifact(
-                    id=f"art_{uuid4().hex[:12]}",
-                    run_id=task.run_id,
-                    type="feedback",
-                    content=feedback_text,
-                    lineage=Lineage(produced_by=task.node_id, derived_from=derived),
-                )
+                human_artifact(task, input_artifacts, "feedback", feedback_text)
             )
         return ExecutionResult(artifacts=artifacts)
 
@@ -134,16 +115,6 @@ class WebHumanInputAdapter:
     ) -> ExecutionResult:
         prompt_id = f"prompt_{uuid4().hex[:12]}"
 
-        artifacts_data = [
-            {
-                "id": a.id,
-                "type": a.type,
-                "content": a.content if isinstance(a.content, str) else str(a.content),
-                "produced_by": a.lineage.produced_by if a.lineage else None,
-            }
-            for a in input_artifacts
-        ]
-
         prompt_text = task.system_prompt or "Enter your input"
 
         self._pending.register(prompt_id, metadata={
@@ -158,7 +129,7 @@ class WebHumanInputAdapter:
             "prompt_type": "input",
             "node_id": task.node_id,
             "message": prompt_text,
-            "artifacts": artifacts_data,
+            "artifacts": _for_browser(input_artifacts),
         })
 
         logger.info("Waiting for input on node %s (prompt %s)", task.node_id, prompt_id)
@@ -166,19 +137,9 @@ class WebHumanInputAdapter:
         response = await self._pending.wait(prompt_id)
         text = response.get("text", "")
 
-        artifacts = [
-            Artifact(
-                id=f"art_{uuid4().hex[:12]}",
-                run_id=task.run_id,
-                type="human_input",
-                content=text,
-                lineage=Lineage(
-                    produced_by=task.node_id,
-                    derived_from=[a.id for a in input_artifacts],
-                ),
-            )
-        ]
-        return ExecutionResult(artifacts=artifacts)
+        return ExecutionResult(artifacts=[
+            human_artifact(task, input_artifacts, "human_input", text),
+        ])
 
     async def cancel(self, task_id: str) -> None:
         pass
@@ -206,40 +167,17 @@ class WebHumanOutputAdapter:
     ) -> ExecutionResult:
         label = task.system_prompt or "Workflow Output"
 
-        artifacts_data = [
-            {
-                "id": a.id,
-                "type": a.type,
-                "content": a.content if isinstance(a.content, str) else str(a.content),
-                "produced_by": a.lineage.produced_by if a.lineage else None,
-            }
-            for a in input_artifacts
-        ]
-
         await self._event_bus.publish(task.run_id, {
             "type": "human:output",
             "node_id": task.node_id,
             "label": label,
-            "artifacts": artifacts_data,
+            "artifacts": _for_browser(input_artifacts),
         })
 
-        combined = []
-        for a in input_artifacts:
-            combined.append(a.content if isinstance(a.content, str) else str(a.content))
-
-        artifacts = [
-            Artifact(
-                id=f"art_{uuid4().hex[:12]}",
-                run_id=task.run_id,
-                type="human_output",
-                content="\n\n".join(combined),
-                lineage=Lineage(
-                    produced_by=task.node_id,
-                    derived_from=[a.id for a in input_artifacts],
-                ),
-            )
-        ]
-        return ExecutionResult(artifacts=artifacts)
+        combined = "\n\n".join(content_text(a) for a in input_artifacts)
+        return ExecutionResult(artifacts=[
+            human_artifact(task, input_artifacts, "human_output", combined),
+        ])
 
     async def cancel(self, task_id: str) -> None:
         pass

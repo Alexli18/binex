@@ -564,14 +564,12 @@ class TestExecute:
         with patch.object(adapter, "_get_client") as mock_client:
             client = AsyncMock()
 
-            # Sequence: health, init, baseline, poll (min_wait), poll (done), fetch
+            # Sequence: health, init, poll (min_wait), poll (done), fetch
             client.get = AsyncMock(side_effect=[
                 # _check_health
                 _mock_response(200, {"status": "ok"}),
                 # _wait_for_init
                 _mock_response(200, {"status": "idle"}),
-                # baseline output capture (before task sent — empty)
-                _mock_response(200, {"output": ""}),
                 # _poll_until_done: during min_wait
                 _mock_response(200, {"status": "completed"}),
                 # _poll_until_done: past min_wait → completed → return

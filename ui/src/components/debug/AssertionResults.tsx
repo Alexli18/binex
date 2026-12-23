@@ -1,7 +1,7 @@
-import { Link } from 'react-router-dom';
 import { VerdictBadge } from '@/components/common/VerdictBadge';
 import type { AssertionResult, DebugNode } from '@/hooks/useAnalysis';
 import { countVerdicts } from './assertion-summary';
+import { ReusedFrom } from './ReusedFrom';
 
 /** What the node's assertions, judges included, said about its output (#181). */
 export function AssertionResults({ node }: { node: DebugNode }) {
@@ -50,14 +50,7 @@ function Result({ result }: { result: AssertionResult }) {
               : 'Judge not asked: another check of this assertion had already failed'}
           </p>
         )}
-        {result.reused_from && (
-          <p className="text-[#80808a]">
-            Not checked again: the result is from{' '}
-            <Link className="text-amber-400 hover:underline" to={`/runs/${result.reused_from}`}>
-              {result.reused_from}
-            </Link>
-          </p>
-        )}
+        {result.reused_from && <ReusedFrom text="Not checked again: the result is from" runId={result.reused_from} />}
       </div>
     </li>
   );

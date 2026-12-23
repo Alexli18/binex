@@ -1,6 +1,6 @@
-import { Link } from 'react-router-dom';
 import { VerdictBadge } from '@/components/common/VerdictBadge';
 import type { ToolCall } from '@/hooks/useAnalysis';
+import { ReusedFrom } from './ReusedFrom';
 
 /** Every tool call the node made, in order (#179). Nothing when none are stored. */
 export function ToolCalls({ calls }: { calls?: ToolCall[] | null }) {
@@ -45,14 +45,7 @@ function Call({ call }: { call: ToolCall }) {
           Only the first {call.result.length} characters of the result were stored.
         </p>
       )}
-      {call.reused_from && (
-        <p className="text-[#80808a]">
-          Not called again: the call is from{' '}
-          <Link className="text-amber-400 hover:underline" to={`/runs/${call.reused_from}`}>
-            {call.reused_from}
-          </Link>
-        </p>
-      )}
+      {call.reused_from && <ReusedFrom text="Not called again: the call is from" runId={call.reused_from} />}
     </li>
   );
 }

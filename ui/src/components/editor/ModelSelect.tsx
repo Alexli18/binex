@@ -260,6 +260,33 @@ export function ModelSelect({ value, onChange, inheritOption }: ModelSelectProps
 
   const displayName = (inheritOption && !value) ? '[default model]' : (shortName(value) || 'Select model...');
 
+  const renderGroup = (group: (typeof filteredConfigured)[number], configured: boolean) => (
+    <div key={group.provider.name} className={configured ? undefined : 'opacity-60'}>
+      <GroupHeader
+        label={group.provider.name}
+        configured={configured}
+        icon={tierIcon(group.models[0]?.tier)}
+        iconClass={tierIconClass(group.models[0]?.tier)}
+      />
+      {group.models.map((model) => {
+        const idx = flatItems.indexOf(model.id);
+        return (
+          <ModelRow
+            key={model.id}
+            modelId={model.id}
+            providerName={model.provider}
+            tier={model.tier}
+            contextK={model.context_k}
+            isSelected={value === model.id}
+            isHighlighted={highlightIdx === idx}
+            onSelect={() => selectModel(model.id)}
+            onHover={() => setHighlightIdx(idx)}
+          />
+        );
+      })}
+    </div>
+  );
+
   return (
     <div ref={containerRef} className="relative" onClick={(e) => e.stopPropagation()}>
       {/* Trigger */}
@@ -328,32 +355,7 @@ export function ModelSelect({ value, onChange, inheritOption }: ModelSelectProps
             )}
 
             {/* Configured providers */}
-            {filteredConfigured.map((group) => (
-              <div key={group.provider.name}>
-                <GroupHeader
-                  label={group.provider.name}
-                  configured
-                  icon={tierIcon(group.models[0]?.tier)}
-                  iconClass={tierIconClass(group.models[0]?.tier)}
-                />
-                {group.models.map((model) => {
-                  const idx = flatItems.indexOf(model.id);
-                  return (
-                    <ModelRow
-                      key={model.id}
-                      modelId={model.id}
-                      providerName={model.provider}
-                      tier={model.tier}
-                      contextK={model.context_k}
-                      isSelected={value === model.id}
-                      isHighlighted={highlightIdx === idx}
-                      onSelect={() => selectModel(model.id)}
-                      onHover={() => setHighlightIdx(idx)}
-                    />
-                  );
-                })}
-              </div>
-            ))}
+            {filteredConfigured.map((group) => renderGroup(group, true))}
 
             {/* Separator */}
             {filteredConfigured.length > 0 && filteredUnconfigured.length > 0 && (
@@ -361,32 +363,7 @@ export function ModelSelect({ value, onChange, inheritOption }: ModelSelectProps
             )}
 
             {/* Unconfigured providers */}
-            {filteredUnconfigured.map((group) => (
-              <div key={group.provider.name} className="opacity-60">
-                <GroupHeader
-                  label={group.provider.name}
-                  configured={false}
-                  icon={tierIcon(group.models[0]?.tier)}
-                  iconClass={tierIconClass(group.models[0]?.tier)}
-                />
-                {group.models.map((model) => {
-                  const idx = flatItems.indexOf(model.id);
-                  return (
-                    <ModelRow
-                      key={model.id}
-                      modelId={model.id}
-                      providerName={model.provider}
-                      tier={model.tier}
-                      contextK={model.context_k}
-                      isSelected={value === model.id}
-                      isHighlighted={highlightIdx === idx}
-                      onSelect={() => selectModel(model.id)}
-                      onHover={() => setHighlightIdx(idx)}
-                    />
-                  );
-                })}
-              </div>
-            ))}
+            {filteredUnconfigured.map((group) => renderGroup(group, false))}
 
             {/* Custom model — inline search match */}
             {q && !allModelIds.includes(q) && !customMode && (

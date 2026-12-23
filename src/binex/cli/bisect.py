@@ -24,6 +24,7 @@ from binex.cli.bisect_format import (
     _render_footer_rich,
     _render_verdict_rich,
 )
+from binex.cli.run import _parse_vars
 from binex.cli.run_id import RUN_ID
 from binex.runtime.replay import ImportedRunError, ensure_replayable
 
@@ -478,16 +479,6 @@ def history_cmd(
         _print_history(result)
 
     sys.exit(0 if result.first_bad else 1)
-
-
-def _parse_vars(var_tuples: tuple[str, ...]) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for v in var_tuples:
-        if "=" not in v:
-            raise click.BadParameter(f"Invalid var format: {v} (expected key=value)")
-        key, value = v.split("=", 1)
-        result[key] = value
-    return result
 
 
 async def _resolve_endpoint(ref: str, repo_root: str) -> str:

@@ -7,10 +7,10 @@ from typing import Any
 import click
 
 from binex.cli import has_rich
+from binex.cli.diagnose import render_rich
 from binex.cli.explore_ui import (
     _print_artifacts_table,
     _render_diagnose_plain,
-    _render_diagnose_rich,
     _render_node_list_plain,
     _render_node_list_rich,
     _render_node_plain,
@@ -232,7 +232,7 @@ async def _action_diagnose(exec_store: Any, art_store: Any, run_id: str) -> None
         return
 
     if has_rich():
-        _render_diagnose_rich(report)
+        render_rich(report)
     else:
         _render_diagnose_plain(report)
 
