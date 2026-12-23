@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from io import StringIO
+from typing import Any
+
 import pytest
 from rich.console import Console
 from rich.panel import Panel
@@ -18,13 +21,17 @@ from binex.cli.ui import (
     make_panel,
     make_summary,
     make_table,
-    plain_header,
     plain_status_icon,
-    plain_summary,
-    render_to_string,
     status_icon,
     status_text,
 )
+
+
+def render_to_string(renderable: Any) -> str:
+    buf = StringIO()
+    Console(file=buf, width=120, force_terminal=True).print(renderable)
+    return buf.getvalue()
+
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -280,38 +287,6 @@ class TestPlainStatusIcon:
         assert plain_status_icon("unknown_xyz") == "?"
 
 
-# ── plain_summary ────────────────────────────────────────────────────────────
-
-class TestPlainSummary:
-    def test_all_fields(self):
-        s = plain_summary(completed=4, failed=1, time=19.94, cost=0.01)
-        assert "✓ 4 completed" in s
-        assert "✗ 1 failed" in s
-        assert "19.94s" in s
-        assert "$0.01" in s
-
-    def test_empty(self):
-        assert plain_summary() == ""
-
-    def test_separator(self):
-        s = plain_summary(completed=1, failed=1)
-        assert " · " in s
-
-
-# ── plain_header ─────────────────────────────────────────────────────────────
-
-class TestPlainHeader:
-    def test_single_field(self):
-        s = plain_header(workflow="test.yaml")
-        assert s == "Workflow: test.yaml"
-
-    def test_multiple_fields(self):
-        s = plain_header(workflow="test.yaml", run="abc")
-        assert "Workflow: test.yaml" in s
-        assert "Run: abc" in s
-        assert "  ·  " in s
-
-
 # ── get_console ──────────────────────────────────────────────────────────────
 
 class TestGetConsole:
@@ -330,28 +305,6 @@ class TestGetConsole:
     def test_stderr_variant(self):
         c = get_console(stderr=True)
         assert isinstance(c, Console)
-
-
-# ── render_to_string ─────────────────────────────────────────────────────────
-
-class TestRenderToString:
-    def test_returns_string(self):
-        result = render_to_string(Text("hello"))
-        assert isinstance(result, str)
-
-    def test_contains_content(self):
-        result = render_to_string(Text("hello world"))
-        assert "hello world" in result
-
-    def test_panel_renders(self):
-        p = make_panel("inside panel", title="Test")
-        result = render_to_string(p)
-        assert "inside panel" in result
-        assert "Test" in result
-
-    def test_custom_width(self):
-        result_narrow = render_to_string(Text("x"), width=40)
-        assert isinstance(result_narrow, str)
 
 
 # ── LiveRunTable ────────────────────────────────────────────────────────────

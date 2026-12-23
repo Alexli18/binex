@@ -7,7 +7,6 @@ panels, tables, summary lines, and plain-text fallbacks.
 from __future__ import annotations
 
 import time as _time
-from io import StringIO
 from typing import Any
 
 from rich.console import Console
@@ -193,35 +192,6 @@ def plain_status_icon(status: str) -> str:
     return _PLAIN_ICONS.get(status, "?")
 
 
-def plain_summary(
-    *,
-    completed: int = 0,
-    failed: int = 0,
-    time: float | None = None,
-    cost: float | None = None,
-) -> str:
-    """Plain-text version of :func:`make_summary`."""
-    parts: list[str] = []
-    if completed:
-        parts.append(f"✓ {completed} completed")
-    if failed:
-        parts.append(f"✗ {failed} failed")
-    if time is not None:
-        parts.append(f"{time:.2f}s")
-    if cost is not None:
-        parts.append(f"${cost:.2f}")
-    return " · ".join(parts)
-
-
-def plain_header(**fields: Any) -> str:
-    """Plain-text version of :func:`make_header`."""
-    parts: list[str] = []
-    for key, value in fields.items():
-        label = key.replace("_", " ").title()
-        parts.append(f"{label}: {value}")
-    return "  ·  ".join(parts)
-
-
 # ---------------------------------------------------------------------------
 # Console helpers
 # ---------------------------------------------------------------------------
@@ -229,14 +199,6 @@ def plain_header(**fields: Any) -> str:
 def get_console(*, stderr: bool = False, width: int = 120) -> Console:
     """Return a :class:`~rich.console.Console` with standard settings."""
     return Console(stderr=stderr, width=width)
-
-
-def render_to_string(renderable: Any, *, width: int = 120) -> str:
-    """Render a rich object to a string with ANSI colour codes preserved."""
-    buf = StringIO()
-    console = Console(file=buf, width=width, force_terminal=True)
-    console.print(renderable)
-    return buf.getvalue()
 
 
 # ---------------------------------------------------------------------------
