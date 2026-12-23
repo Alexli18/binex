@@ -4,23 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
-
-
-class ErrorResponse(BaseModel):
-    """Structured error response returned by all API endpoints.
-
-    The ``error`` field contains a human-readable message for backward
-    compatibility with existing consumers.  The ``error_code`` field
-    provides a stable, machine-readable identifier for programmatic
-    error handling (e.g. ``"workflow_not_found"``).
-    """
-
-    error: str  # human-readable message (backward compat)
-    error_code: str  # machine-readable code, e.g. "workflow_not_found"
-    message: str  # same as error (explicit alias kept for OpenAPI docs)
-    details: dict[str, Any] | None = None
-
 
 class APIError(Exception):
     """Raise from any API endpoint to return a structured JSON error.

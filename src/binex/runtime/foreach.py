@@ -39,9 +39,6 @@ class ForeachGroup:
     outputs: list[str]
     failed: list[str] = field(default_factory=list)
 
-    def is_worker(self, node_id: str) -> bool:
-        return node_id in self.worker_ids
-
 
 def parse_items(content: Any) -> list[Any]:
     """Coerce a mapper's output into a list of items.

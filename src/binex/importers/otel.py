@@ -62,12 +62,6 @@ def _ns_to_ms(start_ns: Any, end_ns: Any) -> int:
     return max(0, int((int(end_ns) - int(start_ns)) / 1_000_000))
 
 
-def _is_root_span(span: dict[str, Any]) -> bool:
-    """Return True if this span has no valid parent."""
-    parent = span.get("parentSpanId", "")
-    return not parent or parent == "0" * len(parent) or set(parent) == {"0"}
-
-
 _SANITIZE_RE = re.compile(r"[^a-z0-9_\-]+")
 
 
