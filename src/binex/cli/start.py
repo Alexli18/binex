@@ -681,25 +681,7 @@ def _step_project_name(default_name: str) -> tuple[str, Path]:
     """Step 4: Project name. Returns (project_name, project_dir)."""
     _print_step(4, TOTAL_STEPS, "Project name")
     project_name = click.prompt("Project name", default=default_name)
-
-    try:
-        project_dir = Path.cwd() / project_name
-    except FileNotFoundError:
-        click.echo(
-            "Error: current directory does not exist. "
-            "Please cd to a valid directory and try again.",
-            err=True,
-        )
-        sys.exit(1)
-
-    if project_dir.exists() and any(project_dir.iterdir()):
-        click.echo(
-            f"Error: directory '{project_name}' already exists and is not empty.",
-            err=True,
-        )
-        sys.exit(1)
-
-    return project_name, project_dir
+    return project_name, _resolve_project_dir(project_name)
 
 
 def _step_generate_project(
