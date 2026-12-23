@@ -6,12 +6,10 @@ import { Breadcrumb } from '@/components/common/Breadcrumb';
 import { PageShell } from '@/components/layout/PageShell';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from '@/components/ui/select';
 import { AlertCircle, AlertTriangle, CheckCircle2, XCircle, HelpCircle, Loader2, ChevronDown } from 'lucide-react';
 import { ArtifactDiff } from '@/components/common/ArtifactDiff';
 import { FieldChanges } from '@/components/common/FieldChanges';
+import { RunSelect } from '@/components/common/RunSelect';
 import { SemanticConfirm } from '@/components/common/SemanticConfirm';
 import { SemanticSpendLine } from '@/components/common/SemanticSpendLine';
 import { statusColors, colors as tokenColors, chartColors } from '@/lib/design-tokens';
@@ -351,43 +349,15 @@ export default function BisectPage() {
       <div className="bg-[#1a1a1d] border border-[#252528] rounded-card p-4 mt-6">
         <div className="flex flex-col gap-4">
           <div className="flex flex-col md:flex-row gap-4">
-            <div className="flex-1">
-              <label className="block text-sm font-medium text-[#80808a] mb-1">Good Run</label>
-              <Select value={goodRun} onValueChange={setGoodRun}>
-                <SelectTrigger className="w-full" data-testid="bisect-good-run-select">
-                  <SelectValue placeholder="Select a run..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {runsLoading && (
-                    <SelectItem value="__loading" disabled>Loading...</SelectItem>
-                  )}
-                  {runs?.map((r) => (
-                    <SelectItem key={r.run_id} value={r.run_id}>
-                      {r.workflow_name} — {r.run_id.slice(0, 8)} ({r.status})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <RunSelect
+              label="Good Run" value={goodRun} onChange={setGoodRun} testId="bisect-good-run-select"
+              runs={runs} loading={runsLoading} className="flex-1"
+            />
 
-            <div className="flex-1">
-              <label className="block text-sm font-medium text-[#80808a] mb-1">Bad Run</label>
-              <Select value={badRun} onValueChange={setBadRun}>
-                <SelectTrigger className="w-full" data-testid="bisect-bad-run-select">
-                  <SelectValue placeholder="Select a run..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {runsLoading && (
-                    <SelectItem value="__loading" disabled>Loading...</SelectItem>
-                  )}
-                  {runs?.map((r) => (
-                    <SelectItem key={r.run_id} value={r.run_id}>
-                      {r.workflow_name} — {r.run_id.slice(0, 8)} ({r.status})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <RunSelect
+              label="Bad Run" value={badRun} onChange={setBadRun} testId="bisect-bad-run-select"
+              runs={runs} loading={runsLoading} className="flex-1"
+            />
           </div>
 
           {/* Threshold slider */}

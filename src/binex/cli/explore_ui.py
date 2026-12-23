@@ -426,53 +426,6 @@ def _render_node_plain(rec: Any, node_arts: Any, node_total_cost: float) -> None
         click.echo(f"  Cost: ${node_total_cost:.4f}")
 
 
-def _render_diagnose_rich(report: Any) -> None:
-    """Render diagnostic report with Rich formatting."""
-    from rich.table import Table
-
-    from binex.cli.ui import get_console, make_panel
-
-    console = get_console()
-
-    status_style = "red bold" if report.status == "issues_found" else "green bold"
-    console.print(make_panel(
-        f"[bold]Run:[/bold] [cyan]{report.run_id}[/cyan]\n"
-        f"[bold]Status:[/bold] [{status_style}]{report.status}[/{status_style}]",
-        title="Diagnostic Report",
-    ))
-
-    if report.root_cause:
-        console.print(make_panel(
-            f"[bold]Node:[/bold] {report.root_cause.node_id}\n"
-            f"[bold]Error:[/bold] {report.root_cause.error_message}\n"
-            f"[bold]Pattern:[/bold] {report.root_cause.pattern}",
-            title="Root Cause",
-        ))
-
-    if report.affected_nodes:
-        console.print(make_panel(
-            ", ".join(report.affected_nodes),
-            title=f"Affected Nodes ({len(report.affected_nodes)})",
-        ))
-
-    if report.latency_anomalies:
-        table = Table(title="Latency Anomalies")
-        table.add_column("Node", style="bold")
-        table.add_column("Latency", justify="right")
-        table.add_column("Median", justify="right")
-        table.add_column("Ratio", justify="right")
-        for a in report.latency_anomalies:
-            table.add_row(
-                a.node_id, f"{a.latency_ms:.0f}ms",
-                f"{a.median_ms:.0f}ms", f"{a.ratio:.1f}x",
-            )
-        console.print(table)
-
-    if report.recommendations:
-        rec_text = "\n".join(f"\u2022 {r}" for r in report.recommendations)
-        console.print(make_panel(rec_text, title="Recommendations"))
-
-
 def _render_diagnose_plain(report: Any) -> None:
     """Render diagnostic report in plain text."""
     click.echo(f"  Run: {report.run_id}")

@@ -6,23 +6,12 @@ executions and says, by exception type, why a pair cannot be compared.
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any
 
 from binex.eval.stats import compare_results
+from binex.stores.execution_store import ExecutionStore
 
 ALIASES = ("latest", "previous")
-
-
-class EvalResultStore(Protocol):
-    """The slice of the execution store this module needs."""
-
-    async def list_eval_results(
-        self, limit: int = 50, suite_name: str | None = None,
-    ) -> list[dict[str, Any]]:
-        ...
-
-    async def get_eval_result(self, result_id: str) -> dict[str, Any] | None:
-        ...
 
 
 class ExecutionNotFoundError(LookupError):
@@ -34,7 +23,7 @@ class ExecutionUnreadableError(LookupError):
 
 
 async def compare_executions(
-    store: EvalResultStore, ref_a: str, ref_b: str, *, suite_name: str | None = None,
+    store: ExecutionStore, ref_a: str, ref_b: str, *, suite_name: str | None = None,
 ) -> dict[str, Any]:
     """Load two executions and compare them; the result is JSON-ready.
 
@@ -68,7 +57,6 @@ async def compare_executions(
 
 __all__ = [
     "ALIASES",
-    "EvalResultStore",
     "ExecutionNotFoundError",
     "ExecutionUnreadableError",
     "compare_executions",

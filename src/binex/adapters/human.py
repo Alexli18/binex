@@ -12,6 +12,26 @@ from binex.models.cost import ExecutionResult
 from binex.models.task import TaskNode
 
 
+def content_text(artifact: Artifact) -> str:
+    return artifact.content if isinstance(artifact.content, str) else str(artifact.content)
+
+
+def human_artifact(
+    task: TaskNode, input_artifacts: list[Artifact], type_: str, content: str,
+) -> Artifact:
+    """An output of a human node, derived from everything the human was shown."""
+    return Artifact(
+        id=f"art_{uuid4().hex[:12]}",
+        run_id=task.run_id,
+        type=type_,
+        content=content,
+        lineage=Lineage(
+            produced_by=task.node_id,
+            derived_from=[a.id for a in input_artifacts],
+        ),
+    )
+
+
 class HumanApprovalAdapter:
     """Adapter that prompts a human to approve or reject input artifacts.
 
@@ -33,37 +53,16 @@ class HumanApprovalAdapter:
             show_choices=False,
         )
 
-        derived = [a.id for a in input_artifacts]
-
         if answer == "a":
-            artifacts = [
-                Artifact(
-                    id=f"art_{uuid4().hex[:12]}",
-                    run_id=task.run_id,
-                    type="decision",
-                    content="approved",
-                    lineage=Lineage(produced_by=task.node_id, derived_from=derived),
-                )
-            ]
-            return ExecutionResult(artifacts=artifacts)
+            return ExecutionResult(artifacts=[
+                human_artifact(task, input_artifacts, "decision", "approved"),
+            ])
 
         # Reject — collect feedback
         feedback_text = self._collect_feedback()
         artifacts = [
-            Artifact(
-                id=f"art_{uuid4().hex[:12]}",
-                run_id=task.run_id,
-                type="decision",
-                content="rejected",
-                lineage=Lineage(produced_by=task.node_id, derived_from=derived),
-            ),
-            Artifact(
-                id=f"art_{uuid4().hex[:12]}",
-                run_id=task.run_id,
-                type="feedback",
-                content=feedback_text,
-                lineage=Lineage(produced_by=task.node_id, derived_from=derived),
-            ),
+            human_artifact(task, input_artifacts, "decision", "rejected"),
+            human_artifact(task, input_artifacts, "feedback", feedback_text),
         ]
         return ExecutionResult(artifacts=artifacts)
 
@@ -78,7 +77,7 @@ class HumanApprovalAdapter:
 
             console = get_console()
             for art in input_artifacts:
-                content = art.content if isinstance(art.content, str) else str(art.content)
+                content = content_text(art)
                 node = art.lineage.produced_by if art.lineage else "?"
                 console.print(make_panel(
                     Markdown(content),
@@ -146,19 +145,9 @@ class HumanInputAdapter:
         prompt_text = task.system_prompt or "Enter your input"
         text = click.prompt(prompt_text)
 
-        artifacts = [
-            Artifact(
-                id=f"art_{uuid4().hex[:12]}",
-                run_id=task.run_id,
-                type="human_input",
-                content=text,
-                lineage=Lineage(
-                    produced_by=task.node_id,
-                    derived_from=[a.id for a in input_artifacts],
-                ),
-            )
-        ]
-        return ExecutionResult(artifacts=artifacts)
+        return ExecutionResult(artifacts=[
+            human_artifact(task, input_artifacts, "human_input", text),
+        ])
 
     async def cancel(self, task_id: str) -> None:  # HumanInputAdapter
         pass
@@ -187,26 +176,16 @@ class HumanOutputAdapter:
 
         combined: list[str] = []
         for art in input_artifacts:
-            content_str = art.content if isinstance(art.content, str) else str(art.content)
+            content_str = content_text(art)
             click.echo(f"\n[{art.type}] from {art.lineage.produced_by}:", err=True)
             click.echo(f"  {content_str}", err=True)
             combined.append(content_str)
 
         click.echo(f"\n{'='*50}\n", err=True)
 
-        artifacts = [
-            Artifact(
-                id=f"art_{uuid4().hex[:12]}",
-                run_id=task.run_id,
-                type="human_output",
-                content="\n\n".join(combined),
-                lineage=Lineage(
-                    produced_by=task.node_id,
-                    derived_from=[a.id for a in input_artifacts],
-                ),
-            )
-        ]
-        return ExecutionResult(artifacts=artifacts)
+        return ExecutionResult(artifacts=[
+            human_artifact(task, input_artifacts, "human_output", "\n\n".join(combined)),
+        ])
 
     async def cancel(self, task_id: str) -> None:
         pass

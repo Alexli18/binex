@@ -19,9 +19,10 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeVar
 
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord
@@ -29,6 +30,10 @@ from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
+
+_T = TypeVar("_T")
+
+_STATUS_CODE_ERROR = 2
 
 # ---------------------------------------------------------------------------
 # OTLP helpers
@@ -62,12 +67,6 @@ def _ns_to_ms(start_ns: Any, end_ns: Any) -> int:
     return max(0, int((int(end_ns) - int(start_ns)) / 1_000_000))
 
 
-def _is_root_span(span: dict[str, Any]) -> bool:
-    """Return True if this span has no valid parent."""
-    parent = span.get("parentSpanId", "")
-    return not parent or parent == "0" * len(parent) or set(parent) == {"0"}
-
-
 _SANITIZE_RE = re.compile(r"[^a-z0-9_\-]+")
 
 
@@ -97,6 +96,10 @@ class _SpanInfo:
     start_ns: int = 0
     end_ns: int = 0
 
+    @property
+    def failed(self) -> bool:
+        return bool(self.raw.get("status", {}).get("code") == _STATUS_CODE_ERROR)
+
 
 # ---------------------------------------------------------------------------
 # OTel converter result
@@ -117,6 +120,152 @@ class OtelImportResult:
 # Main converter
 # ---------------------------------------------------------------------------
 
+def _span_infos(resource_spans: list[dict[str, Any]]) -> dict[str, _SpanInfo]:
+    """Every span by its id, each with a readable and unique task id."""
+    raw_spans = [
+        (span, ss.get("scope", {}).get("name", ""))
+        for rs in resource_spans
+        for ss in rs.get("scopeSpans", [])
+        for span in ss.get("spans", [])
+    ]
+    infos: dict[str, _SpanInfo] = {}
+    name_counts: dict[str, int] = {}  # sanitized name → occurrence count
+    for idx, (raw, scope_name) in enumerate(raw_spans):
+        base_id = _sanitize_node_id(raw.get("name", f"span_{idx}"), idx)
+        count = name_counts[base_id] = name_counts.get(base_id, 0) + 1
+        parent_span_id = raw.get("parentSpanId") or ""
+        span_id = raw.get("spanId", f"span_{idx}")
+        infos[span_id] = _SpanInfo(
+            raw=raw,
+            span_id=span_id,
+            # An id of zeros means "no parent"
+            parent_span_id=parent_span_id if parent_span_id.strip("0") else None,
+            task_id=base_id if count == 1 else f"{base_id}-{count}",
+            attrs=raw.get("attributes", []),
+            scope_name=scope_name,
+            start_ns=int(raw.get("startTimeUnixNano", 0)),
+            end_ns=int(raw.get("endTimeUnixNano", 0)),
+        )
+    return infos
+
+
+def _find_roots(infos: dict[str, _SpanInfo], warnings: list[str]) -> list[_SpanInfo]:
+    """Root spans, oldest first. Spans with an unknown parent lose that parent."""
+    roots = [i for i in infos.values() if i.parent_span_id is None]
+    orphans = [
+        i for i in infos.values()
+        if i.parent_span_id is not None and i.parent_span_id not in infos
+    ]
+    if not roots:
+        roots, orphans = orphans, []
+        warnings.append(f"No root spans found — all {len(roots)} spans treated as roots.")
+    roots.sort(key=lambda i: i.start_ns)
+
+    if len(roots) > 1:
+        warnings.append(f"Multiple root spans detected: {[i.task_id for i in roots]}")
+    if orphans:
+        warnings.append(f"Orphan spans attached as roots: {[i.task_id for i in orphans]}")
+        for orphan in orphans:
+            orphan.parent_span_id = None
+    return roots
+
+
+def _workflow_name(roots: list[_SpanInfo], resource_attrs: list[dict[str, Any]]) -> str:
+    """Name of the first root span, or the service name if it has none."""
+    name: str = roots[0].raw.get("name", "unknown") if roots else "unknown"
+    if not name or name == "unknown":
+        service = _get_attr(resource_attrs, "service.name")
+        if service:
+            return str(service)
+    return name
+
+
+def _first(cast: Callable[[Any], _T], *values: Any) -> _T | None:
+    """The first value that is present, converted."""
+    return next((cast(v) for v in values if v is not None), None)
+
+
+@dataclass
+class _LlmCall:
+    """What the AI attributes of a span say; OpenInference wins over gen_ai."""
+
+    input: Any
+    output: Any
+    model: str | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    cost: float | None
+
+    @classmethod
+    def from_attrs(cls, attrs: list[dict[str, Any]]) -> _LlmCall | None:
+        """None for a plain span."""
+        if not any((a.get("key") or "").startswith(("llm.", "gen_ai.")) for a in attrs):
+            return None
+
+        def openinference(key: str) -> Any:
+            # Its model and usage count only next to its input messages
+            return _get_attr(attrs, key) if messages is not None else None
+
+        messages = _get_attr(attrs, "llm.input_messages")
+        return cls(
+            input=_first(_parse_json_or_str, messages, _get_attr(attrs, "gen_ai.prompt")),
+            output=_first(
+                _parse_json_or_str,
+                _get_attr(attrs, "llm.output_messages"), _get_attr(attrs, "gen_ai.completion"),
+            ),
+            model=_first(
+                str, openinference("llm.model_name"), _get_attr(attrs, "gen_ai.request.model"),
+            ),
+            prompt_tokens=_first(
+                int, openinference("llm.token_count.prompt"),
+                _get_attr(attrs, "gen_ai.usage.prompt_tokens"),
+            ),
+            completion_tokens=_first(
+                int, openinference("llm.token_count.completion"),
+                _get_attr(attrs, "gen_ai.usage.completion_tokens"),
+            ),
+            cost=_first(
+                float, openinference("llm.token_count.total_cost"),
+                _get_attr(attrs, "gen_ai.usage.total_cost"),
+            ),
+        )
+
+
+def _cost_record(call: _LlmCall, run_id: str, task_id: str) -> CostRecord | None:
+    """Spend of *call*; None when the span says nothing about it."""
+    if call.cost is None and call.prompt_tokens is None and call.model is None:
+        return None
+    cost = 0.0
+    source = "otel-import"
+    if call.cost is not None:
+        cost = call.cost
+    elif call.prompt_tokens is not None and call.model is not None:
+        try:
+            import litellm
+
+            from binex.llm_runtime import quiet_litellm
+            quiet_litellm()
+            cost = litellm.completion_cost(
+                model=call.model,
+                prompt_tokens=call.prompt_tokens,
+                completion_tokens=call.completion_tokens or 0,
+            )
+        except Exception:  # noqa: BLE001
+            source = "llm_tokens_unavailable"
+    else:
+        source = "llm_tokens_unavailable"
+    return CostRecord(
+        id=f"{run_id}-cost-{task_id}",
+        run_id=run_id,
+        task_id=task_id,
+        model=call.model,
+        cost=cost,
+        source=source,  # type: ignore[arg-type]
+        prompt_tokens=call.prompt_tokens,
+        completion_tokens=call.completion_tokens,
+    )
+
+
 def convert_trace(
     resource_spans: list[dict[str, Any]],
     *,
@@ -133,381 +282,95 @@ def convert_trace(
         any non-fatal warning messages.
     """
     warnings: list[str] = []
-
-    # ------------------------------------------------------------------
-    # 1. Flatten all spans, collecting resource attributes per span
-    # ------------------------------------------------------------------
-    all_raw_spans: list[dict[str, Any]] = []
-    all_resource_attrs: list[list[dict[str, Any]]] = []
-    all_scope_names: list[str] = []
-
-    for rs in resource_spans:
-        resource_attrs: list[dict[str, Any]] = rs.get("resource", {}).get("attributes", [])
-        for ss in rs.get("scopeSpans", []):
-            scope_name: str = ss.get("scope", {}).get("name", "")
-            for span in ss.get("spans", []):
-                all_raw_spans.append(span)
-                all_resource_attrs.append(resource_attrs)
-                all_scope_names.append(scope_name)
-
-    if not all_raw_spans:
+    infos = _span_infos(resource_spans)
+    if not infos:
         warnings.append("No spans found in trace — skipped.")
-        # Return a placeholder
-        run_id = "otel-" + uuid.uuid4().hex[:12]
-        dummy = RunSummary(
-            run_id=run_id,
+        placeholder = RunSummary(
+            run_id="otel-" + uuid.uuid4().hex[:12],
             workflow_name="unknown",
             status="completed",
             total_nodes=0,
             source=source,
         )
-        return OtelImportResult(
-            run_summary=dummy,
-            records=[],
-            artifacts=[],
-            cost_records=[],
-            warnings=warnings,
-        )
+        return OtelImportResult(placeholder, [], [], [], warnings)
 
-    # ------------------------------------------------------------------
-    # 2. Determine traceId (use first span's — all should match)
-    # ------------------------------------------------------------------
-    trace_id = all_raw_spans[0].get("traceId", uuid.uuid4().hex)
+    first_resource, first_span = next(
+        (rs, span)
+        for rs in resource_spans for ss in rs.get("scopeSpans", []) for span in ss.get("spans", [])
+    )
+    trace_id = first_span.get("traceId", uuid.uuid4().hex)
     run_id = "otel-" + trace_id[:12]
 
-    # ------------------------------------------------------------------
-    # 3. Build span_id → task_id map (first pass — sanitize + dedup)
-    # ------------------------------------------------------------------
-    span_id_to_info: dict[str, _SpanInfo] = {}
-    name_counts: dict[str, int] = {}  # sanitized name → occurrence count
-
-    for idx, (raw, resource_attrs, scope_name) in enumerate(
-        zip(all_raw_spans, all_resource_attrs, all_scope_names)
-    ):
-        span_id = raw.get("spanId", f"span_{idx}")
-        parent_span_id = raw.get("parentSpanId") or None
-        if parent_span_id and (set(parent_span_id) == {"0"} or not parent_span_id.strip("0")):
-            parent_span_id = None
-
-        raw_name = raw.get("name", f"span_{idx}")
-        base_id = _sanitize_node_id(raw_name, idx)
-
-        # Dedup
-        count = name_counts.get(base_id, 0) + 1
-        name_counts[base_id] = count
-        task_id = base_id if count == 1 else f"{base_id}-{count}"
-
-        attrs: list[dict[str, Any]] = raw.get("attributes", [])
-        start_ns = int(raw.get("startTimeUnixNano", 0))
-        end_ns = int(raw.get("endTimeUnixNano", 0))
-
-        info = _SpanInfo(
-            raw=raw,
-            span_id=span_id,
-            parent_span_id=parent_span_id,
-            task_id=task_id,
-            attrs=attrs,
-            scope_name=scope_name,
-            start_ns=start_ns,
-            end_ns=end_ns,
-        )
-        span_id_to_info[span_id] = info
-
-    # ------------------------------------------------------------------
-    # 4. Resolve parent task_ids from parent span_ids
-    # ------------------------------------------------------------------
-    span_id_to_task_id = {sid: info.task_id for sid, info in span_id_to_info.items()}
-
-    # ------------------------------------------------------------------
-    # 5. Identify roots and orphans
-    # ------------------------------------------------------------------
-    root_infos: list[_SpanInfo] = []
-    orphan_infos: list[_SpanInfo] = []
-
-    for info in span_id_to_info.values():
-        if info.parent_span_id is None:
-            root_infos.append(info)
-        elif info.parent_span_id not in span_id_to_info:
-            orphan_infos.append(info)
-
-    if not root_infos:
-        # Promote orphans to roots
-        root_infos = orphan_infos[:]
-        orphan_infos = []
-        warnings.append(f"No root spans found — all {len(root_infos)} spans treated as roots.")
-
-    if len(root_infos) > 1:
-        warnings.append(
-            "Multiple root spans detected: "
-            + str([i.task_id for i in sorted(root_infos, key=lambda x: x.start_ns)])
-        )
-
-    if orphan_infos:
-        orphan_task_ids = [i.task_id for i in orphan_infos]
-        warnings.append(f"Orphan spans attached as roots: {orphan_task_ids}")
-        # Orphans become roots in the flat span list
-        for oi in orphan_infos:
-            oi.parent_span_id = None
-
-    # ------------------------------------------------------------------
-    # 6. Determine RunSummary fields
-    # ------------------------------------------------------------------
-    # workflow_name: first root span name (by start_ns) or service.name
-    sorted_roots = sorted(root_infos, key=lambda i: i.start_ns)
-    workflow_name = "unknown"
-    if sorted_roots:
-        workflow_name = sorted_roots[0].raw.get("name", "unknown")
-    # service.name from first resource
-    if all_resource_attrs and not workflow_name:
-        svc = _get_attr(all_resource_attrs[0], "service.name")
-        if svc:
-            workflow_name = str(svc)
-
-    # service.name fallback if root name is still "unknown"
-    if workflow_name == "unknown" and all_resource_attrs:
-        svc = _get_attr(all_resource_attrs[0], "service.name")
-        if svc:
-            workflow_name = str(svc)
-
-    all_infos = list(span_id_to_info.values())
-    min_start = min((i.start_ns for i in all_infos), default=0)
-    max_end = max((i.end_ns for i in all_infos), default=0)
-
-    # Status: "failed" if any ERROR span, else "completed"
-    status_code_error = 2
-    has_error = any(
-        info.raw.get("status", {}).get("code") == status_code_error
-        for info in all_infos
-    )
-    run_status = "failed" if has_error else "completed"
-
-    failed_count = sum(
-        1 for info in all_infos
-        if info.raw.get("status", {}).get("code") == status_code_error
-    )
-    completed_count = len(all_infos) - failed_count
-
+    roots = _find_roots(infos, warnings)
+    failed = [i for i in infos.values() if i.failed]
     run_summary = RunSummary(
         run_id=run_id,
-        workflow_name=workflow_name,
-        status=run_status,
-        started_at=_ns_to_datetime(min_start),
-        completed_at=_ns_to_datetime(max_end),
-        total_nodes=len(all_infos),
-        completed_nodes=completed_count,
-        failed_nodes=failed_count,
+        workflow_name=_workflow_name(
+            roots, first_resource.get("resource", {}).get("attributes", []),
+        ),
+        status="failed" if failed else "completed",
+        started_at=_ns_to_datetime(min(i.start_ns for i in infos.values())),
+        completed_at=_ns_to_datetime(max(i.end_ns for i in infos.values())),
+        total_nodes=len(infos),
+        completed_nodes=len(infos) - len(failed),
+        failed_nodes=len(failed),
         source=source,
     )
 
-    # ------------------------------------------------------------------
-    # 7. Build ExecutionRecord + Artifacts + CostRecords per span
-    # ------------------------------------------------------------------
     records: list[ExecutionRecord] = []
     artifacts: list[Artifact] = []
     cost_records: list[CostRecord] = []
+    outputs: dict[str, str] = {}  # task id → id of its output artifact
 
-    # Track which task_ids have output artifacts (for lineage derivation)
-    task_id_has_output: set[str] = set()
-
-    # We need two passes: first collect which spans produce output (for lineage)
-    # This is handled inline — we track as we go and lineage is set via derived_from
-    # pointing to parent's output artifact.
-
-    # Sort spans by start time for deterministic ordering
-    sorted_infos = sorted(all_infos, key=lambda i: i.start_ns)
-
-    for info in sorted_infos:
-        span = info.raw
+    # By start time, so that a parent's output exists before its children
+    for info in sorted(infos.values(), key=lambda i: i.start_ns):
         task_id = info.task_id
-        span_id = info.span_id
-        attrs = info.attrs
+        parent = infos.get(info.parent_span_id) if info.parent_span_id else None
 
-        # parent_task_id
-        parent_task_id: str | None = None
-        if info.parent_span_id and info.parent_span_id in span_id_to_task_id:
-            parent_task_id = span_id_to_task_id[info.parent_span_id]
+        def artifact(
+            kind: str, type_: str, content: Any, derived_from: list[str], task_id: str = task_id,
+        ) -> str:
+            artifacts.append(Artifact(
+                id=f"{task_id}_{kind}",
+                run_id=run_id,
+                type=type_,
+                content=content,
+                lineage=Lineage(produced_by=task_id, derived_from=derived_from),
+            ))
+            return artifacts[-1].id
 
-        # agent_id
-        agent_id = f"otel://{info.scope_name}" if info.scope_name else "otel://unknown"
+        input_refs: list[str] = []
+        output_refs: list[str] = []
+        call = _LlmCall.from_attrs(info.attrs)
+        if call is not None:
+            upstream = [outputs[parent.task_id]] if parent and parent.task_id in outputs else []
+            if call.input is not None:
+                input_refs = [artifact("input", "prompt", call.input, upstream)]
+            if call.output is not None:
+                output_refs = [
+                    artifact("output", "llm_output", call.output, input_refs or upstream),
+                ]
+                outputs[task_id] = output_refs[0]
+            cost = _cost_record(call, run_id, task_id)
+            if cost is not None:
+                cost_records.append(cost)
 
-        # status
-        status_code = span.get("status", {}).get("code", 1)
-        status_code_error = 2
-        if status_code == status_code_error:
-            rec_status = TaskStatus.FAILED
-            rec_error: str | None = span.get("status", {}).get("message") or "Error"
-        else:
-            rec_status = TaskStatus.COMPLETED
-            rec_error = None
-
-        # latency
-        latency_ms = _ns_to_ms(info.start_ns, info.end_ns)
-        timestamp = _ns_to_datetime(info.start_ns)
-
-        # Artifacts from LLM semconv
-        input_art: Artifact | None = None
-        output_art: Artifact | None = None
-        model_name: str | None = None
-        prompt_tokens: int | None = None
-        completion_tokens: int | None = None
-        explicit_cost: float | None = None
-
-        # Check OpenInference first (higher precedence)
-        oi_input = _get_attr(attrs, "llm.input_messages")
-        oi_output = _get_attr(attrs, "llm.output_messages")
-        oi_model = _get_attr(attrs, "llm.model_name")
-        oi_prompt_tok = _get_attr(attrs, "llm.token_count.prompt")
-        oi_compl_tok = _get_attr(attrs, "llm.token_count.completion")
-        oi_total_cost = _get_attr(attrs, "llm.token_count.total_cost")
-
-        # OpenLLMetry / gen_ai semconv
-        ga_prompt = _get_attr(attrs, "gen_ai.prompt")
-        ga_completion = _get_attr(attrs, "gen_ai.completion")
-        ga_model = _get_attr(attrs, "gen_ai.request.model")
-        ga_prompt_tok = _get_attr(attrs, "gen_ai.usage.prompt_tokens")
-        ga_compl_tok = _get_attr(attrs, "gen_ai.usage.completion_tokens")
-        ga_total_cost = _get_attr(attrs, "gen_ai.usage.total_cost")
-
-        has_ai_semconv = any([
-            oi_input, oi_output, oi_model, oi_prompt_tok, oi_compl_tok,
-            ga_prompt, ga_completion, ga_model, ga_prompt_tok, ga_compl_tok,
-        ])
-
-        if not has_ai_semconv:
-            # Check if there are any llm.* or gen_ai.* at all
-            all_keys = {a.get("key", "") for a in attrs}
-            if not any(k.startswith("llm.") or k.startswith("gen_ai.") for k in all_keys):
-                pass  # plain span — no artifacts
-            else:
-                has_ai_semconv = True  # partial semconv
-
-        if has_ai_semconv:
-            # Resolve using OpenInference first, gen_ai fallback
-            input_content: Any = None
-            output_content: Any = None
-
-            if oi_input is not None:
-                # May be JSON array or string
-                input_content = _parse_json_or_str(oi_input)
-                model_name = str(oi_model) if oi_model is not None else None
-                prompt_tokens = int(oi_prompt_tok) if oi_prompt_tok is not None else None
-                completion_tokens = int(oi_compl_tok) if oi_compl_tok is not None else None
-                explicit_cost = float(oi_total_cost) if oi_total_cost is not None else None
-            elif ga_prompt is not None:
-                input_content = _parse_json_or_str(ga_prompt)
-
-            if oi_output is not None:
-                output_content = _parse_json_or_str(oi_output)
-            elif ga_completion is not None:
-                output_content = _parse_json_or_str(ga_completion)
-
-            if ga_model is not None and model_name is None:
-                model_name = str(ga_model)
-            if ga_prompt_tok is not None and prompt_tokens is None:
-                prompt_tokens = int(ga_prompt_tok)
-            if ga_compl_tok is not None and completion_tokens is None:
-                completion_tokens = int(ga_compl_tok)
-            if ga_total_cost is not None and explicit_cost is None:
-                explicit_cost = float(ga_total_cost)
-
-            # Lineage: derived_from parent's output artifact (if parent had one)
-            derived_from: list[str] = []
-            if parent_task_id and parent_task_id in task_id_has_output:
-                derived_from = [f"{parent_task_id}_output"]
-
-            if input_content is not None:
-                input_art = Artifact(
-                    id=f"{task_id}_input",
-                    run_id=run_id,
-                    type="prompt",
-                    content=input_content,
-                    lineage=Lineage(
-                        produced_by=task_id,
-                        derived_from=derived_from,
-                    ),
-                )
-
-            if output_content is not None:
-                output_art = Artifact(
-                    id=f"{task_id}_output",
-                    run_id=run_id,
-                    type="llm_output",
-                    content=output_content,
-                    lineage=Lineage(
-                        produced_by=task_id,
-                        derived_from=[f"{task_id}_input"] if input_art else derived_from,
-                    ),
-                )
-                task_id_has_output.add(task_id)
-
-        input_refs: list[str] = [input_art.id] if input_art else []
-        output_refs: list[str] = [output_art.id] if output_art else []
-
-        record = ExecutionRecord(
+        records.append(ExecutionRecord(
             id=f"{run_id}-{task_id}",
             run_id=run_id,
             task_id=task_id,
-            parent_task_id=parent_task_id,
-            agent_id=agent_id,
-            status=rec_status,
+            parent_task_id=parent.task_id if parent else None,
+            agent_id=f"otel://{info.scope_name or 'unknown'}",
+            status=TaskStatus.FAILED if info.failed else TaskStatus.COMPLETED,
             input_artifact_refs=input_refs,
             output_artifact_refs=output_refs,
-            latency_ms=latency_ms,
-            timestamp=timestamp,
+            latency_ms=_ns_to_ms(info.start_ns, info.end_ns),
+            timestamp=_ns_to_datetime(info.start_ns),
             trace_id=f"otel-{trace_id}",
-            error=rec_error,
-        )
-        records.append(record)
-        if input_art:
-            artifacts.append(input_art)
-        if output_art:
-            artifacts.append(output_art)
+            error=(info.raw["status"].get("message") or "Error") if info.failed else None,
+        ))
 
-        # Cost record
-        has_cost_data = (
-            explicit_cost is not None or prompt_tokens is not None or model_name is not None
-        )
-        if has_ai_semconv and has_cost_data:
-            cost_val: float = 0.0
-            cost_source = "otel-import"
-
-            if explicit_cost is not None:
-                cost_val = explicit_cost
-            elif prompt_tokens is not None and model_name is not None:
-                try:
-                    import litellm
-
-                    from binex.llm_runtime import quiet_litellm
-                    quiet_litellm()
-                    cost_val = litellm.completion_cost(
-                        model=model_name,
-                        prompt_tokens=prompt_tokens or 0,
-                        completion_tokens=completion_tokens or 0,
-                    )
-                except Exception:  # noqa: BLE001
-                    cost_source = "llm_tokens_unavailable"
-            else:
-                cost_source = "llm_tokens_unavailable"
-
-            cost_record = CostRecord(
-                id=f"{run_id}-cost-{task_id}",
-                run_id=run_id,
-                task_id=task_id,
-                model=model_name,
-                cost=cost_val,
-                source=cost_source,  # type: ignore[arg-type]
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-            )
-            cost_records.append(cost_record)
-
-    return OtelImportResult(
-        run_summary=run_summary,
-        records=records,
-        artifacts=artifacts,
-        cost_records=cost_records,
-        warnings=warnings,
-    )
+    return OtelImportResult(run_summary, records, artifacts, cost_records, warnings)
 
 
 def _parse_json_or_str(value: Any) -> Any:

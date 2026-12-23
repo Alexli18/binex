@@ -349,10 +349,7 @@ class CAOAdapter:
                 continue
         return None
 
-    async def _poll_until_done(
-        self, terminal_id: str, timeout_s: float,
-        baseline_output: str = "",
-    ) -> None:
+    async def _poll_until_done(self, terminal_id: str, timeout_s: float) -> None:
         """Poll terminal until agent finishes.
 
         Detection layers (in priority order):
@@ -405,43 +402,16 @@ class CAOAdapter:
 
             # --- Human-in-the-loop (always check) ---
             if status == "waiting_user_answer":
-                self._human_prompt_count += 1
-                if self._human_prompt_count > self.cao_config.max_human_prompts:
-                    raise CAOAgentError(
-                        f"CAO agent on terminal {terminal_id} exceeded "
-                        f"max_human_prompts ({self.cao_config.max_human_prompts})"
-                    )
-                if self._event_callback is not None:
-                    evt = {
-                        "type": "cao:waiting_input",
-                        "terminal_id": terminal_id,
-                        "prompt_number": self._human_prompt_count,
-                    }
-                    cb = self._event_callback(evt)
-                    if asyncio.iscoroutine(cb):
-                        await cb
-                if self._human_input_fn is not None:
-                    # CLI mode: blocking prompt
-                    answer = self._human_input_fn(self.profile, terminal_id)
-                    if asyncio.iscoroutine(answer):
-                        answer = await answer
-                    await client.post(
-                        f"/terminals/{terminal_id}/input",
-                        params={"message": str(answer)},
-                    )
-                # else: web mode — user will respond via UI API endpoint
-                # POST /cao/terminals/{id}/input → CAO delivers input
-                # → status changes → polling picks up next iteration
+                await self._pass_question_on(client, terminal_id)
                 continue
 
             # --- Track processing status ---
-            if status == "processing":
-                if not saw_processing:
-                    saw_processing = True
-                    await self._emit({
-                        "type": "cao:started",
-                        "terminal_id": terminal_id,
-                    })
+            if status == "processing" and not saw_processing:
+                saw_processing = True
+                await self._emit({
+                    "type": "cao:started",
+                    "terminal_id": terminal_id,
+                })
 
             # --- Track last_active timestamp ---
             last_active = self._parse_last_active(
@@ -465,39 +435,19 @@ class CAOAdapter:
             elif status in _DONE_STATUSES:
                 # Past min_wait — check completion layers
 
-                # Layer 1: completed status
-                if status == "completed":
-                    return
-
-                # Layer 2: saw processing → idle = done
-                if saw_processing:
+                # Layers 1-2: completed status, or processing → idle
+                if status == "completed" or saw_processing:
                     return
 
                 # Layer 3: completion marker (opt-in)
-                if marker:
-                    out_resp = await client.get(
-                        f"/terminals/{terminal_id}/output",
-                        params={"mode": "last"},
-                    )
-                    if out_resp.status_code == 200:
-                        output = out_resp.json().get("output", "")
-                        if marker in output:
-                            logger.info(
-                                "Terminal %s: completion marker detected",
-                                terminal_id,
-                            )
-                            return
+                if marker and marker in await self._last_output(client, terminal_id):
+                    logger.info("Terminal %s: completion marker detected", terminal_id)
+                    return
 
                 # Layer 4: output stability (provider-agnostic)
                 # Fetch output and compare with previous — if output
                 # changed, agent is still working; reset quiescence.
-                out_resp = await client.get(
-                    f"/terminals/{terminal_id}/output",
-                    params={"mode": "last"},
-                )
-                current_output = ""
-                if out_resp.status_code == 200:
-                    current_output = out_resp.json().get("output", "")
+                current_output = await self._last_output(client, terminal_id)
                 if prev_output is not None and current_output != prev_output:
                     # Output changed — agent is active
                     quiescent_elapsed = 0.0
@@ -523,12 +473,9 @@ class CAOAdapter:
                 })
 
             # --- Adaptive poll interval ---
-            poll_interval = poll_tiers[-1][1]
-            for threshold, interval in poll_tiers:
-                if elapsed < threshold:
-                    poll_interval = interval
-                    break
-
+            poll_interval = next(
+                interval for threshold, interval in poll_tiers if elapsed < threshold
+            )
             await asyncio.sleep(poll_interval)
             elapsed += poll_interval
 
@@ -536,6 +483,41 @@ class CAOAdapter:
             f"CAO agent on terminal {terminal_id} timed out after "
             f"{timeout_s:.0f}s (limit: {self.cao_config.timeout_minutes}m)"
         )
+
+    async def _pass_question_on(self, client: httpx.AsyncClient, terminal_id: str) -> None:
+        """The agent asks its user something: report it, and answer in CLI mode."""
+        self._human_prompt_count += 1
+        if self._human_prompt_count > self.cao_config.max_human_prompts:
+            raise CAOAgentError(
+                f"CAO agent on terminal {terminal_id} exceeded "
+                f"max_human_prompts ({self.cao_config.max_human_prompts})"
+            )
+        await self._emit({
+            "type": "cao:waiting_input",
+            "terminal_id": terminal_id,
+            "prompt_number": self._human_prompt_count,
+        })
+        if self._human_input_fn is None:
+            # Web mode — user will respond via UI API endpoint
+            # POST /cao/terminals/{id}/input → CAO delivers input
+            # → status changes → polling picks up next iteration
+            return
+        # CLI mode: blocking prompt
+        answer = self._human_input_fn(self.profile, terminal_id)
+        if asyncio.iscoroutine(answer):
+            answer = await answer
+        await client.post(
+            f"/terminals/{terminal_id}/input",
+            params={"message": str(answer)},
+        )
+
+    @staticmethod
+    async def _last_output(client: httpx.AsyncClient, terminal_id: str) -> str:
+        """The agent's latest output, empty when it cannot be read."""
+        resp = await client.get(
+            f"/terminals/{terminal_id}/output", params={"mode": "last"},
+        )
+        return str(resp.json().get("output", "")) if resp.status_code == 200 else ""
 
     async def _emit(self, event: dict[str, Any]) -> None:
         """Emit event via callback if configured."""
@@ -776,29 +758,12 @@ class CAOAdapter:
             # Wait for terminal init
             await self._wait_for_init(terminal_id)
 
-            # Capture baseline output BEFORE sending task
-            # (terminal shows init/prompt but no agent response yet)
-            baseline_output = ""
-            try:
-                client = await self._get_client()
-                bl_resp = await client.get(
-                    f"/terminals/{terminal_id}/output",
-                    params={"mode": "last"},
-                )
-                if bl_resp.status_code == 200:
-                    baseline_output = bl_resp.json().get("output", "")
-            except httpx.HTTPError:
-                pass  # baseline is best-effort
-
             # Send task
             await self._send_task(terminal_id, task, input_artifacts)
 
             # Poll until done
             timeout_s = self.cao_config.timeout_minutes * 60.0
-            await self._poll_until_done(
-                terminal_id, timeout_s,
-                baseline_output=baseline_output,
-            )
+            await self._poll_until_done(terminal_id, timeout_s)
 
             # Fetch and parse output
             raw_output, possibly_truncated = await self._fetch_output(terminal_id)

@@ -1,4 +1,4 @@
-import { countByStatus, money, percent, percentRange } from './format';
+import { ci, countByStatus, money, passRate, percent } from './format';
 import type { EvalExecutionDetail } from './types';
 
 export function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
@@ -10,9 +10,6 @@ export function Figure({ label, value, note }: { label: string; value: string; n
     </div>
   );
 }
-
-const ci = (interval?: number[] | null) =>
-  interval ? `95% CI ${percentRange(interval)}` : undefined;
 
 /** Suite-level figures, the same as `binex eval run` prints. */
 export function ExecutionSummary({ result }: { result: EvalExecutionDetail }) {
@@ -27,7 +24,7 @@ export function ExecutionSummary({ result }: { result: EvalExecutionDetail }) {
         {result.total > 0 && (
           <Figure
             label="Pass rate"
-            value={`${percent(passing / result.total)} (${passing}/${result.total} cases)`}
+            value={passRate(passing, result.total)}
             note={ci(result.pass_rate_ci)}
           />
         )}

@@ -8,6 +8,7 @@ import logging
 import os
 import uuid
 from collections.abc import Callable, Coroutine, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -56,6 +57,15 @@ logger = logging.getLogger(__name__)
 # How long a cancelled run waits for its nodes to unwind (close a request, an
 # adapter's cleanup) before it is finalised without them.
 CANCEL_GRACE_SECONDS = 5.0
+
+
+@dataclass
+class _NodeOutcome:
+    """What running a node's task gave, whether it succeeded or failed."""
+
+    error: str | None = None  # None = succeeded
+    artifacts: list[Artifact] = field(default_factory=list)
+    tool_calls: list[dict[str, Any]] | None = None
 
 
 class Orchestrator:
@@ -220,23 +230,12 @@ class Orchestrator:
                 except Exception:
                     logger.debug("Failed to close adapter %s", adapter, exc_info=True)
 
-    async def _run_workflow_inner(
-        self,
-        spec: WorkflowSpec,
-        span: Any,
-        *,
-        run_id: str | None = None,
-        seeded: Mapping[str, list[Artifact]],
-        prior_cost: float,
-    ) -> RunSummary:
-        dag = DAG.from_workflow(spec)
-        scheduler = Scheduler(dag)
+    def _reset_for_run(self, spec: WorkflowSpec, run_id: str, prior_cost: float) -> None:
+        """State that belongs to one run: an orchestrator can execute several."""
         self._foreach_groups = {}
         self._worker_group = {}
         self._tolerated_failures = set()
         self._pending_feedback = {}
-        run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
-        trace_id = f"trace_{uuid.uuid4().hex[:12]}"
 
         # Judge spend (#147): recorded, and checked against the budget per call.
         # Only built when a node has a judge — it pulls in litellm (slow import).
@@ -265,7 +264,8 @@ class Orchestrator:
             spec.concurrency, Settings().max_concurrency,
         )
 
-        # Store workflow snapshot
+    async def _store_run_start(self, spec: WorkflowSpec, run_id: str) -> RunSummary:
+        """Store the workflow snapshot and the record of the running run."""
         workflow_yaml = yaml.dump(
             spec.model_dump(exclude={"source_path"}), sort_keys=True,
         )
@@ -274,29 +274,46 @@ class Orchestrator:
         )
 
         # Check if run was pre-created (e.g. by Web UI for human workflows)
-        existing = await self.execution_store.get_run(run_id) if run_id else None
+        existing = await self.execution_store.get_run(run_id)
         if existing:
-            summary = existing
-            summary.status = "running"
-            summary.total_nodes = len(spec.nodes)
-            summary.workflow_hash = workflow_hash
-            await self.execution_store.update_run(summary)
-        else:
-            from binex.git_info import capture_git_meta
+            existing.status = "running"
+            existing.total_nodes = len(spec.nodes)
+            existing.workflow_hash = workflow_hash
+            await self.execution_store.update_run(existing)
+            return existing
 
-            git_sha, git_dirty = capture_git_meta(spec.source_path)
-            summary = RunSummary(
-                run_id=run_id,
-                workflow_name=spec.name,
-                workflow_path=spec.source_path,
-                workflow_hash=workflow_hash,
-                status="running",
-                total_nodes=len(spec.nodes),
-                git_sha=git_sha,
-                git_dirty=git_dirty,
-            )
-            await self.execution_store.create_run(summary)
+        from binex.git_info import capture_git_meta
 
+        git_sha, git_dirty = capture_git_meta(spec.source_path)
+        summary = RunSummary(
+            run_id=run_id,
+            workflow_name=spec.name,
+            workflow_path=spec.source_path,
+            workflow_hash=workflow_hash,
+            status="running",
+            total_nodes=len(spec.nodes),
+            git_sha=git_sha,
+            git_dirty=git_dirty,
+        )
+        await self.execution_store.create_run(summary)
+        return summary
+
+    async def _run_workflow_inner(
+        self,
+        spec: WorkflowSpec,
+        span: Any,
+        *,
+        run_id: str | None = None,
+        seeded: Mapping[str, list[Artifact]],
+        prior_cost: float,
+    ) -> RunSummary:
+        dag = DAG.from_workflow(spec)
+        scheduler = Scheduler(dag)
+        run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
+        trace_id = f"trace_{uuid.uuid4().hex[:12]}"
+
+        self._reset_for_run(spec, run_id, prior_cost)
+        summary = await self._store_run_start(spec, run_id)
         self._unfinished = (summary, scheduler, prior_cost)
 
         # node_id -> list of output artifacts
@@ -952,10 +969,12 @@ class Orchestrator:
         # share. Snapshot the workspace after a successful write, inside the lock.
         async with self._workspace_access(node_spec):
             async with self._limiter.slot(node_spec.agent):
-                succeeded, error_msg, output_artifacts, failed_calls = await self._run_node_task(
+                outcome = await self._run_node_task(
                     spec, run_id, node_id, task, input_artifacts, trace_id,
                     node_max, node_artifacts,
                 )
+            error_msg, output_artifacts = outcome.error, outcome.artifacts
+            succeeded = error_msg is None
             if (
                 succeeded and self._workspace is not None
                 and node_spec.workspace == "write"
@@ -1015,7 +1034,6 @@ class Orchestrator:
         meta = output_artifacts[0].metadata if output_artifacts else None
         requested_model = meta.get("requested_model") if meta else None
         actual_model = meta.get("actual_model") if meta else None
-        tool_calls = meta.get("tool_calls") if meta else failed_calls  # #155, #223
         event: dict[str, Any] = {
             "type": f"node:{'completed' if succeeded else 'failed'}",
             "run_id": run_id,
@@ -1040,7 +1058,7 @@ class Orchestrator:
             error=error_msg,
             requested_model=requested_model,
             actual_model=actual_model,
-            tool_calls=tool_calls,
+            tool_calls=outcome.tool_calls,
             assertions=assertions,
         )
 
@@ -1317,15 +1335,12 @@ class Orchestrator:
         trace_id: str,
         node_max: float | None,
         node_artifacts: dict[str, list[Artifact]],
-    ) -> tuple[bool, str | None, list[Artifact], list[dict[str, Any]] | None]:
+    ) -> _NodeOutcome:
         """Dispatch a node (retries live in the dispatcher) and store its output.
 
         Every attempt's cost is recorded as it happens — including attempts the
         dispatcher discards for an invalid schema. A node budget vetoes retries
         through the dispatcher's ``before_retry`` hook.
-
-        Returns (succeeded, error_msg, output_artifacts, failed_calls), the last
-        being the tool calls of an attempt that failed inside the adapter (#223).
         """
         recorded: set[str] = set()
 
@@ -1348,9 +1363,9 @@ class Orchestrator:
                 on_cost=record,
             )
         except ChargedAdapterError as exc:
-            return False, str(exc), [], exc.tool_calls
+            return _NodeOutcome(error=str(exc), tool_calls=exc.tool_calls)  # #223
         except Exception as exc:  # incl. RetryAbortedError (budget veto)
-            return False, str(exc), [], None
+            return _NodeOutcome(error=str(exc))
 
         # A dispatcher that doesn't report through on_cost (a replacement or
         # plugin) still gets its final cost recorded.
@@ -1359,9 +1374,15 @@ class Orchestrator:
 
         if node_max is not None and result.cost:
             if await self._budget_post_check(spec, run_id, node_id, node_max):
-                return False, f"Node '{node_id}': exceeded budget (stop policy)", [], None
+                return _NodeOutcome(
+                    error=f"Node '{node_id}': exceeded budget (stop policy)",
+                )
 
         for art in result.artifacts:
             await self.artifact_store.store(art)
         node_artifacts[node_id] = result.artifacts
-        return True, None, result.artifacts, None
+        meta = result.artifacts[0].metadata if result.artifacts else None
+        return _NodeOutcome(
+            artifacts=result.artifacts,
+            tool_calls=(meta or {}).get("tool_calls"),  # #155
+        )
