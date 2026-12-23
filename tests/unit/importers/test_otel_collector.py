@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from binex.importers.collector import TraceBuffer, create_collector_app
+from binex.importers.collector import TraceBuffer, TraceCollector, create_collector_app
 from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "otel"
@@ -312,17 +312,11 @@ class TestTraceBuffer:
         buf = TraceBuffer(trace_id="trace-001")
         assert buf.spans == []
         assert buf.root_seen is False
-        assert buf.finalized is False
 
     def test_root_seen_flag(self):
         buf = TraceBuffer(trace_id="trace-002")
         buf.root_seen = True
         assert buf.root_seen is True
-
-    def test_finalized_flag(self):
-        buf = TraceBuffer(trace_id="trace-003")
-        buf.finalized = True
-        assert buf.finalized is True
 
     def test_spans_accumulate(self):
         buf = TraceBuffer(trace_id="trace-004")
@@ -469,3 +463,53 @@ class TestFinalisation:
         data = health.json()
         assert data["finalized_traces"] == 1
         assert data["pending_traces"] == 0
+
+
+class TestMemoryAndShutdown:
+    """#238; the shutdown of a real process: tests/integration/test_collect_process.py."""
+
+    @staticmethod
+    def _spans(trace: str, parent: str = "") -> list[dict]:
+        return [{"scopeSpans": [{"spans": [{
+            "traceId": trace * 32, "spanId": "b" * 16, "parentSpanId": parent, "name": "step",
+            "startTimeUnixNano": "1000000000", "endTimeUnixNano": "2000000000",
+        }]}]}]
+
+    @pytest.mark.asyncio
+    async def test_a_finalised_trace_keeps_only_its_id(self, monkeypatch):
+        monkeypatch.setattr("binex.importers.collector._KNOWN_TRACES", 2)
+        exec_store = InMemoryExecutionStore()
+        collector = TraceCollector(exec_store, InMemoryArtifactStore(), 0.0, 300.0)
+        for trace in "123":
+            await collector.add(self._spans(trace))
+            await collector._finalise(trace * 32)
+
+        assert collector._buffers == {}
+        assert list(collector._finalized) == ["2" * 32, "3" * 32]
+        assert await collector.counts() == (0, 3)
+        assert await collector.add(self._spans("3", parent="c" * 16)) == 0  # a late span
+        assert len(await exec_store.list_runs()) == 3
+
+    @pytest.mark.asyncio
+    async def test_stop_waits_for_a_trace_being_written(self):
+        writing, go_on = asyncio.Event(), asyncio.Event()
+
+        class SlowStore(InMemoryExecutionStore):
+            async def record(self, execution_record):
+                writing.set()
+                await go_on.wait()
+                await super().record(execution_record)
+
+        exec_store = SlowStore()
+        collector = TraceCollector(exec_store, InMemoryArtifactStore(), 0.0, 300.0)
+        await collector.add(self._spans("1"))
+        watching = asyncio.create_task(collector.watch())
+        await asyncio.wait_for(writing.wait(), 5)
+        collector.stop()
+        await collector.add(self._spans("2"))
+        go_on.set()
+        await asyncio.wait_for(watching, 5)
+
+        runs = await exec_store.list_runs()
+        assert len(runs) == 2
+        assert [len(await exec_store.list_records(r.run_id)) for r in runs] == [1, 1]

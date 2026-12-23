@@ -118,6 +118,7 @@ The collector exposes two endpoints:
 1. Spans arrive and are buffered per `traceId`.
 2. Once the root span (the span with no parent) has arrived **and** no new spans come in for `--quiet-period` seconds, the trace is finalised and written to the Binex store.
 3. If `--timeout` seconds elapse regardless, the trace is force-finalised with `status="partial"`.
+4. When you stop the collector (Ctrl+C), it first writes the traces it still holds. A trace whose root span has not arrived gets `status="partial"`.
 
 This means long-running apps work correctly: Binex waits for the full trace rather than splitting it into multiple partial runs.
 
@@ -155,7 +156,7 @@ When both conventions are present in the same span, **OpenInference takes preced
 
 Plain spans (HTTP calls, DB queries, etc.) produce an `ExecutionRecord` without artifacts — they appear as nodes in the run timeline but have no prompt/completion content.
 
-Cost is computed with a best-effort cascade: explicit attribute → `litellm.completion_cost(model, prompt_tokens, completion_tokens)` → no cost record. Unknown models fall back to `source="llm_tokens_unavailable"`.
+The cost of a span comes from its explicit cost attribute (`source="agent_report"`), otherwise from its token counts and the price of the model (`source="llm_tokens"`). If the price is not known, the cost is 0 with `source="llm_tokens_unavailable"`. A span with no cost, model or token attributes gets no cost record.
 
 ## Imported Run Limitations
 
