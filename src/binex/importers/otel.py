@@ -399,6 +399,25 @@ def parse_otlp_json(data: str | bytes | dict[str, Any]) -> list[dict[str, Any]]:
     return spans
 
 
+async def save_trace(
+    result: OtelImportResult, exec_store: ExecutionStore, art_store: ArtifactStore,
+) -> None:
+    """Write a converted trace to the stores; sets the total cost of its run."""
+    await exec_store.create_run(result.run_summary)
+    for rec in result.records:
+        await exec_store.record(rec)
+    for art in result.artifacts:
+        await art_store.store(art)
+    for cost in result.cost_records:
+        await exec_store.record_cost(cost)
+
+    total_cost = sum(c.cost for c in result.cost_records)
+    if total_cost > 0:
+        updated = result.run_summary.model_copy(update={"total_cost": total_cost})
+        await exec_store.update_run(updated)
+        result.run_summary = updated
+
+
 async def import_from_file(
     file_path: str,
     exec_store: ExecutionStore,
@@ -427,21 +446,7 @@ async def import_from_file(
             f"file contains {len(trace_ids)} traces; imported as a single run",
         )
 
-    await exec_store.create_run(result.run_summary)
-    for rec in result.records:
-        await exec_store.record(rec)
-    for art in result.artifacts:
-        await art_store.store(art)
-    for cost in result.cost_records:
-        await exec_store.record_cost(cost)
-
-    # Update run total_cost
-    total_cost = sum(c.cost for c in result.cost_records)
-    if total_cost > 0:
-        updated = result.run_summary.model_copy(update={"total_cost": total_cost})
-        await exec_store.update_run(updated)
-        result.run_summary = updated
-
+    await save_trace(result, exec_store, art_store)
     return result
 
 
@@ -450,4 +455,5 @@ __all__ = [
     "convert_trace",
     "import_from_file",
     "parse_otlp_json",
+    "save_trace",
 ]

@@ -50,10 +50,6 @@ class TemplateConfig:
     node_roles: dict[str, str] = field(default_factory=dict)
 
 
-def get_roles_by_category(category: str) -> list[PromptRole]:
-    return [r for r in ROLES if r.category == category]
-
-
 def get_role(name: str) -> PromptRole | None:
     for r in ROLES:
         if r.name == name:

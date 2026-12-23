@@ -345,8 +345,7 @@ mock, not the terminal, and gives false confidence:
 
 - `cli/explore_ui.py`, `cli/explore_actions.py`, `cli/explore_replay.py`,
   and the interactive loops of `cli/explore.py` (the `binex explore` dashboard)
-- `cli/start_ui.py` and the prompt chains in `cli/start_constructor.py` /
-  `cli/start_config.py` (the `binex start` wizard) — their computable steps
+- `cli/start_ui.py` and the prompt chains in `cli/start_config.py` (the `binex start` wizard) — their computable steps
   are already covered via scaffold/template tests
 - the live-render wrapper in `cli/run_progress.py` (rich `Live` table)
 - the `_render_*` functions of `trace/diff_rich.py` (its pure helpers —

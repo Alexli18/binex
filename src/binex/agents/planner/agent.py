@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import json
-import uuid
 
-from binex.agents.common.llm_client import LLMClient
-from binex.models.artifact import Artifact, Lineage
+from binex.agents.common.agent import ReferenceAgent
+from binex.models.artifact import Artifact
 
 SYSTEM_PROMPT = (
     "You are a research planner. Decompose the given research query into "
@@ -15,11 +14,8 @@ SYSTEM_PROMPT = (
 )
 
 
-class PlannerAgent:
+class PlannerAgent(ReferenceAgent):
     """Reference agent that creates an execution plan from a research query."""
-
-    def __init__(self, client: LLMClient | None = None) -> None:
-        self._client = client or LLMClient()
 
     async def execute(
         self,
@@ -34,18 +30,9 @@ class PlannerAgent:
         )
         subtasks = self._parse_subtasks(raw)
 
-        return [
-            Artifact(
-                id=f"art_{uuid.uuid4().hex[:12]}",
-                run_id=run_id,
-                type="execution_plan",
-                content={"query": query, "subtasks": subtasks},
-                lineage=Lineage(
-                    produced_by=task_id,
-                    derived_from=[a.id for a in input_artifacts],
-                ),
-            )
-        ]
+        content = {"query": query, "subtasks": subtasks}
+
+        return self._result("execution_plan", content, task_id, run_id, input_artifacts)
 
     def _extract_query(self, artifacts: list[Artifact]) -> str:
         for art in artifacts:

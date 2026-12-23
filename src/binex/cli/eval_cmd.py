@@ -62,17 +62,7 @@ def eval_run(
     min_pass_rate: float,
 ) -> None:
     """Run all cases in SUITE and compare against blessed baselines."""
-    suite_path = Path(suite)
-
-    # Load and validate suite — errors → exit 2
-    try:
-        eval_suite = load_suite(suite_path)
-    except FileNotFoundError:
-        click.echo(f"Error: Suite file not found: {suite}", err=True)
-        sys.exit(2)
-    except ValueError as exc:
-        click.echo(f"Error: {exc}", err=True)
-        sys.exit(2)
+    eval_suite = _load_suite_or_exit(suite)
 
     exec_store, art_store = _get_stores()
     try:
@@ -91,7 +81,7 @@ def eval_run(
     _print_table(result)
 
     if output_format == "github":
-        _print_github_annotations(result, suite_path)
+        _print_github_annotations(result, Path(suite))
 
     _exit_from_result(result, strict_baseline)
 
@@ -508,15 +498,7 @@ def eval_bless(suite: str, case_id: str | None, run_id: str | None, force: bool)
     execution that ran it; a case whose latest execution had no passing trial
     is skipped rather than blessed as a failure.
     """
-    suite_path = Path(suite)
-    try:
-        eval_suite = load_suite(suite_path)
-    except FileNotFoundError:
-        click.echo(f"Error: Suite file not found: {suite}", err=True)
-        sys.exit(2)
-    except ValueError as exc:
-        click.echo(f"Error: {exc}", err=True)
-        sys.exit(2)
+    eval_suite = _load_suite_or_exit(suite)
 
     exec_store, art_store = _get_stores()
     try:
@@ -615,15 +597,7 @@ async def _bless_async(
 @click.option("--json", "json_out", is_flag=True, help="Output as JSON")
 def eval_baselines(suite: str, json_out: bool) -> None:
     """List current baselines for all cases in SUITE."""
-    suite_path = Path(suite)
-    try:
-        eval_suite = load_suite(suite_path)
-    except FileNotFoundError:
-        click.echo(f"Error: Suite file not found: {suite}", err=True)
-        sys.exit(2)
-    except ValueError as exc:
-        click.echo(f"Error: {exc}", err=True)
-        sys.exit(2)
+    eval_suite = _load_suite_or_exit(suite)
 
     exec_store, art_store = _get_stores()
     try:

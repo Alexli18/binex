@@ -126,7 +126,15 @@ class Dispatcher:
         backoff = task.retry_policy.backoff if task.retry_policy else "exponential"
         last_error: Exception | None = None
         output_schema = task.config.get("output_schema")
-        unreported: list[CostRecord] = []  # discarded-attempt costs, no on_cost
+        collected: list[CostRecord] = []  # of every attempt, when there is no on_cost
+
+        async def report(cost: CostRecord | None) -> None:
+            if cost is None:
+                return
+            if on_cost is not None:
+                await on_cost(cost)
+            else:
+                collected.append(cost)
 
         for attempt in range(1, max_retries + 1):
             if attempt > 1:
@@ -145,50 +153,29 @@ class Dispatcher:
             except ChargedAdapterError as exc:
                 # Failed, but billed (#157): record the spend, then retry.
                 last_error = exc
-                if exc.cost is not None:
-                    if on_cost is not None:
-                        await on_cost(exc.cost)
-                    else:
-                        unreported.append(exc.cost)
+                await report(exc.cost)
                 continue
             except Exception as exc:
                 last_error = exc
                 continue
 
-            if result.cost is not None and on_cost is not None:
-                await on_cost(result.cost)
+            await report(result.cost)
 
             if output_schema and result.artifacts:
                 # Raises SchemaValidationError once attempts are exhausted.
-                feedback = self._handle_schema_feedback(
+                feedback = _validate_schema(
                     result, output_schema, task, attempt, max_retries,
                 )
                 if feedback is not None:
-                    if result.cost is not None and on_cost is None:
-                        unreported.append(result.cost)
                     input_artifacts = list(input_artifacts) + [feedback]
                     continue
 
-            if unreported and result.cost is not None:
-                result.cost.cost += sum(c.cost for c in unreported)
+            if collected and result.cost is not None:
+                # The last one is this result's own
+                result.cost.cost += sum(c.cost for c in collected[:-1])
             return result
 
         raise last_error  # type: ignore[misc]
-
-    def _handle_schema_feedback(
-        self,
-        result: ExecutionResult,
-        output_schema: dict[str, Any],
-        task: TaskNode,
-        attempt: int,
-        max_retries: int,
-    ) -> Artifact | None:
-        """Validate result against output schema.
-
-        Returns a feedback Artifact for retry, or None if valid.
-        Raises SchemaValidationError on final attempt failure.
-        """
-        return _validate_schema(result, output_schema, task, attempt, max_retries)
 
     def _make_progress_reporter(self, task: TaskNode) -> ProgressReporter:
         """A reporter that forwards node progress to the runtime event stream."""

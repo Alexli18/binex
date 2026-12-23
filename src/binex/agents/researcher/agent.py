@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import uuid
 from typing import Any
 
-from binex.agents.common.llm_client import LLMClient
-from binex.models.artifact import Artifact, Lineage
+from binex.agents.common.agent import ReferenceAgent
+from binex.models.artifact import Artifact
 
 SYSTEM_PROMPT = (
     "You are a research agent. Given a research subtask, provide detailed findings. "
@@ -16,11 +15,8 @@ SYSTEM_PROMPT = (
 )
 
 
-class ResearcherAgent:
+class ResearcherAgent(ReferenceAgent):
     """Reference agent that researches a given subtask."""
-
-    def __init__(self, client: LLMClient | None = None) -> None:
-        self._client = client or LLMClient()
 
     async def execute(
         self,
@@ -35,18 +31,7 @@ class ResearcherAgent:
         )
         content = self._parse_results(raw, query)
 
-        return [
-            Artifact(
-                id=f"art_{uuid.uuid4().hex[:12]}",
-                run_id=run_id,
-                type="search_results",
-                content=content,
-                lineage=Lineage(
-                    produced_by=task_id,
-                    derived_from=[a.id for a in input_artifacts],
-                ),
-            )
-        ]
+        return self._result("search_results", content, task_id, run_id, input_artifacts)
 
     def _extract_query(self, artifacts: list[Artifact]) -> str:
         for art in artifacts:

@@ -9,7 +9,6 @@ from binex.cli.prompt_roles import (
     PromptVariant,
     TemplateConfig,
     get_role,
-    get_roles_by_category,
 )
 
 
@@ -59,16 +58,6 @@ def test_prompt_role_no_default_falls_back_to_first():
 
 def test_roles_registry_not_empty():
     assert len(ROLES) > 0
-
-
-def test_get_roles_by_category():
-    dev_roles = get_roles_by_category("development")
-    assert len(dev_roles) > 0
-    assert all(r.category == "development" for r in dev_roles)
-
-
-def test_get_roles_by_category_unknown():
-    assert get_roles_by_category("nonexistent") == []
 
 
 def test_get_role_by_name():

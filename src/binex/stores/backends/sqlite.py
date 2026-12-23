@@ -349,6 +349,33 @@ class SqliteExecutionStore:
             self._db = None
             self._initialized = False
 
+    @staticmethod
+    def _run_row(run: RunSummary) -> dict[str, Any]:
+        """Column values of *run* in the ``runs`` table."""
+        return {
+            "run_id": run.run_id,
+            "workflow_name": run.workflow_name,
+            "status": run.status,
+            "started_at": run.started_at.isoformat(),
+            "completed_at": run.completed_at.isoformat() if run.completed_at else None,
+            "total_nodes": run.total_nodes,
+            "completed_nodes": run.completed_nodes,
+            "failed_nodes": run.failed_nodes,
+            "skipped_nodes": run.skipped_nodes,
+            "forked_from": run.forked_from,
+            "forked_at_step": run.forked_at_step,
+            "total_cost": run.total_cost,
+            "workflow_path": run.workflow_path,
+            "workflow_hash": run.workflow_hash,
+            "resumed_from": run.resumed_from,
+            "git_sha": run.git_sha,
+            "git_dirty": int(run.git_dirty),
+            "observed": int(run.observed),
+            "eval_suite_id": run.eval_suite_id,
+            "eval_case_id": run.eval_case_id,
+            "source": run.source,
+        }
+
     async def create_run(self, run_summary: RunSummary) -> None:
         db = await self._ensure_initialized()
         await db.execute(
@@ -357,30 +384,12 @@ class SqliteExecutionStore:
                skipped_nodes, forked_from, forked_at_step, total_cost,
                workflow_path, workflow_hash, resumed_from, git_sha, git_dirty,
                observed, eval_suite_id, eval_case_id, source)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                run_summary.run_id,
-                run_summary.workflow_name,
-                run_summary.status,
-                run_summary.started_at.isoformat(),
-                run_summary.completed_at.isoformat() if run_summary.completed_at else None,
-                run_summary.total_nodes,
-                run_summary.completed_nodes,
-                run_summary.failed_nodes,
-                run_summary.skipped_nodes,
-                run_summary.forked_from,
-                run_summary.forked_at_step,
-                run_summary.total_cost,
-                run_summary.workflow_path,
-                run_summary.workflow_hash,
-                run_summary.resumed_from,
-                run_summary.git_sha,
-                int(run_summary.git_dirty),
-                int(run_summary.observed),
-                run_summary.eval_suite_id,
-                run_summary.eval_case_id,
-                run_summary.source,
-            ),
+               VALUES (:run_id, :workflow_name, :status, :started_at,
+               :completed_at, :total_nodes, :completed_nodes, :failed_nodes,
+               :skipped_nodes, :forked_from, :forked_at_step, :total_cost,
+               :workflow_path, :workflow_hash, :resumed_from, :git_sha, :git_dirty,
+               :observed, :eval_suite_id, :eval_case_id, :source)""",
+            self._run_row(run_summary),
         )
         await db.commit()
 
@@ -398,36 +407,18 @@ class SqliteExecutionStore:
     async def update_run(self, run_summary: RunSummary) -> None:
         db = await self._ensure_initialized()
         await db.execute(
-            """UPDATE runs SET workflow_name=?, status=?, started_at=?,
-               completed_at=?, total_nodes=?, completed_nodes=?, failed_nodes=?,
-               skipped_nodes=?, forked_from=?, forked_at_step=?, total_cost=?,
-               workflow_path=?, workflow_hash=?, resumed_from=?,
-               git_sha=?, git_dirty=?, observed=?, eval_suite_id=?,
-               eval_case_id=?, source=?
-               WHERE run_id=?""",
-            (
-                run_summary.workflow_name,
-                run_summary.status,
-                run_summary.started_at.isoformat(),
-                run_summary.completed_at.isoformat() if run_summary.completed_at else None,
-                run_summary.total_nodes,
-                run_summary.completed_nodes,
-                run_summary.failed_nodes,
-                run_summary.skipped_nodes,
-                run_summary.forked_from,
-                run_summary.forked_at_step,
-                run_summary.total_cost,
-                run_summary.workflow_path,
-                run_summary.workflow_hash,
-                run_summary.resumed_from,
-                run_summary.git_sha,
-                int(run_summary.git_dirty),
-                int(run_summary.observed),
-                run_summary.eval_suite_id,
-                run_summary.eval_case_id,
-                run_summary.source,
-                run_summary.run_id,
-            ),
+            """UPDATE runs SET workflow_name=:workflow_name, status=:status,
+               started_at=:started_at, completed_at=:completed_at,
+               total_nodes=:total_nodes, completed_nodes=:completed_nodes,
+               failed_nodes=:failed_nodes, skipped_nodes=:skipped_nodes,
+               forked_from=:forked_from, forked_at_step=:forked_at_step,
+               total_cost=:total_cost, workflow_path=:workflow_path,
+               workflow_hash=:workflow_hash, resumed_from=:resumed_from,
+               git_sha=:git_sha, git_dirty=:git_dirty, observed=:observed,
+               eval_suite_id=:eval_suite_id, eval_case_id=:eval_case_id,
+               source=:source
+               WHERE run_id=:run_id""",
+            self._run_row(run_summary),
         )
         await db.commit()
 
