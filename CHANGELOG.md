@@ -10,6 +10,7 @@
 
 ### Fixes
 
+- The node cache returns the output of the run that was cached. Adapters that name an artifact after its node (LangChain, CrewAI, AutoGen, CAO) give every run the same artifact ids, and a hit could return the output of another run, or even of another workflow, with the run still reported as `completed`. (#230)
 - A node reused from the cache, by replay or by resume keeps its tool calls, each marked with the run that made it (`reused_from`). Until now `tool_not_called` passed and `tool_called` failed on a cached node, whatever the agent had done. The Debug view links such a call to that run. (#223)
 - A node that fails after calling tools (too many tool rounds, an empty final reply, a provider error) keeps the calls of its last attempt. The replies paid for before "Exceeded max tool rounds" or a provider error now count towards the run's cost and budget. (#223)
 - `latest` works as the run id in every command that takes one: `trace`, `diagnose`, `cost`, `artifacts list`, `export`, `replay`, `resume`, `cancel`, `diff`, `bisect`, `workflow compare` and `explore`. Until now only `debug` understood it, although the help of `diagnose` and the docs of `export` promised it. (#220)
