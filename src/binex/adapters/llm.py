@@ -441,6 +441,41 @@ class LLMAdapter:
         rebuilt = litellm.stream_chunk_builder(chunks)
         return rebuilt, full_content
 
+    async def _node_tools(self, task: TaskNode) -> list[Any]:
+        """The tools the model may call: those of the node, then the workspace's."""
+        tools: list[Any] = []
+        if task.tools:
+            tools = await self._expand_mcp_tools(resolve_tools(
+                task.tools, workflow_dir=self._workflow_dir, mcp_manager=self._mcp_manager,
+            ))
+        # Workspace file tools (#75): jailed to the run's workspace root.
+        ws_root = task.config.get("_workspace_root")
+        if ws_root:
+            from pathlib import Path
+
+            from binex.runtime.workspace import Workspace
+            from binex.runtime.workspace_tools import make_workspace_tools
+
+            tools = tools + make_workspace_tools(Workspace(run_id="", root=Path(ws_root)))
+        return tools
+
+    @staticmethod
+    def _reply_artifact(
+        task: TaskNode, input_artifacts: list[Artifact], content: Any,
+        metadata: dict[str, Any] | None = None,
+    ) -> Artifact:
+        return Artifact(
+            id=f"art_{uuid.uuid4().hex[:12]}",
+            run_id=task.run_id,
+            type="llm_response",
+            content=content,
+            metadata=metadata,
+            lineage=Lineage(
+                produced_by=task.node_id,
+                derived_from=[a.id for a in input_artifacts],
+            ),
+        )
+
     async def execute(
         self,
         task: TaskNode,
@@ -467,28 +502,9 @@ class LLMAdapter:
 
         # Tool calling setup
         max_tool_rounds = task.config.get("max_tool_rounds", 10)
-        resolved_tools: list[Any] = []
-        if max_tool_rounds > 0:
-            if task.tools:
-                resolved_tools = resolve_tools(
-                    task.tools,
-                    workflow_dir=self._workflow_dir,
-                    mcp_manager=self._mcp_manager,
-                )
-                # Expand MCP placeholders to actual tools
-                resolved_tools = await self._expand_mcp_tools(resolved_tools)
-            # Workspace file tools (#75): jailed to the run's workspace root.
-            ws_root = task.config.get("_workspace_root")
-            if ws_root:
-                from pathlib import Path
-
-                from binex.runtime.workspace import Workspace
-                from binex.runtime.workspace_tools import make_workspace_tools
-                resolved_tools = resolved_tools + make_workspace_tools(
-                    Workspace(run_id="", root=Path(ws_root)),
-                )
-            if resolved_tools:
-                kwargs["tools"] = [t.to_openai_schema() for t in resolved_tools]
+        resolved_tools = await self._node_tools(task) if max_tool_rounds > 0 else []
+        if resolved_tools:
+            kwargs["tools"] = [t.to_openai_schema() for t in resolved_tools]
 
         # Streaming mode (only for non-tool-calling initial request)
         if stream and not resolved_tools:
@@ -496,19 +512,8 @@ class LLMAdapter:
                 response, content = await self._streaming_completion(kwargs, stream_callback)
                 cost_record = self._accumulate_cost([response], task, self._model)
                 _check_not_empty(content, response, cost_record)
-                artifacts = [
-                    Artifact(
-                        id=f"art_{uuid.uuid4().hex[:12]}",
-                        run_id=task.run_id,
-                        type="llm_response",
-                        content=content,
-                        lineage=Lineage(
-                            produced_by=task.node_id,
-                            derived_from=[a.id for a in input_artifacts],
-                        ),
-                    )
-                ]
-                return ExecutionResult(artifacts=artifacts, cost=cost_record)
+                artifact = self._reply_artifact(task, input_artifacts, content)
+                return ExecutionResult(artifacts=[artifact], cost=cost_record)
             except EmptyModelOutputError:
                 raise  # a reply arrived (and was billed): no second, non-streaming call
             except Exception as exc:
@@ -575,21 +580,8 @@ class LLMAdapter:
         if tool_calls:
             metadata["tool_calls"] = tool_calls  # -> ExecutionRecord.tool_calls (#155)
 
-        artifacts = [
-            Artifact(
-                id=f"art_{uuid.uuid4().hex[:12]}",
-                run_id=task.run_id,
-                type="llm_response",
-                content=content,
-                metadata=metadata,
-                lineage=Lineage(
-                    produced_by=task.node_id,
-                    derived_from=[a.id for a in input_artifacts],
-                ),
-            )
-        ]
-
-        return ExecutionResult(artifacts=artifacts, cost=cost_record)
+        artifact = self._reply_artifact(task, input_artifacts, content, metadata)
+        return ExecutionResult(artifacts=[artifact], cost=cost_record)
 
     async def _complete_with_fallback(
         self, kwargs: dict[str, Any], task: TaskNode,
