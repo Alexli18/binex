@@ -230,23 +230,12 @@ class Orchestrator:
                 except Exception:
                     logger.debug("Failed to close adapter %s", adapter, exc_info=True)
 
-    async def _run_workflow_inner(
-        self,
-        spec: WorkflowSpec,
-        span: Any,
-        *,
-        run_id: str | None = None,
-        seeded: Mapping[str, list[Artifact]],
-        prior_cost: float,
-    ) -> RunSummary:
-        dag = DAG.from_workflow(spec)
-        scheduler = Scheduler(dag)
+    def _reset_for_run(self, spec: WorkflowSpec, run_id: str, prior_cost: float) -> None:
+        """State that belongs to one run: an orchestrator can execute several."""
         self._foreach_groups = {}
         self._worker_group = {}
         self._tolerated_failures = set()
         self._pending_feedback = {}
-        run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
-        trace_id = f"trace_{uuid.uuid4().hex[:12]}"
 
         # Judge spend (#147): recorded, and checked against the budget per call.
         # Only built when a node has a judge — it pulls in litellm (slow import).
@@ -275,7 +264,8 @@ class Orchestrator:
             spec.concurrency, Settings().max_concurrency,
         )
 
-        # Store workflow snapshot
+    async def _store_run_start(self, spec: WorkflowSpec, run_id: str) -> RunSummary:
+        """Store the workflow snapshot and the record of the running run."""
         workflow_yaml = yaml.dump(
             spec.model_dump(exclude={"source_path"}), sort_keys=True,
         )
@@ -284,29 +274,46 @@ class Orchestrator:
         )
 
         # Check if run was pre-created (e.g. by Web UI for human workflows)
-        existing = await self.execution_store.get_run(run_id) if run_id else None
+        existing = await self.execution_store.get_run(run_id)
         if existing:
-            summary = existing
-            summary.status = "running"
-            summary.total_nodes = len(spec.nodes)
-            summary.workflow_hash = workflow_hash
-            await self.execution_store.update_run(summary)
-        else:
-            from binex.git_info import capture_git_meta
+            existing.status = "running"
+            existing.total_nodes = len(spec.nodes)
+            existing.workflow_hash = workflow_hash
+            await self.execution_store.update_run(existing)
+            return existing
 
-            git_sha, git_dirty = capture_git_meta(spec.source_path)
-            summary = RunSummary(
-                run_id=run_id,
-                workflow_name=spec.name,
-                workflow_path=spec.source_path,
-                workflow_hash=workflow_hash,
-                status="running",
-                total_nodes=len(spec.nodes),
-                git_sha=git_sha,
-                git_dirty=git_dirty,
-            )
-            await self.execution_store.create_run(summary)
+        from binex.git_info import capture_git_meta
 
+        git_sha, git_dirty = capture_git_meta(spec.source_path)
+        summary = RunSummary(
+            run_id=run_id,
+            workflow_name=spec.name,
+            workflow_path=spec.source_path,
+            workflow_hash=workflow_hash,
+            status="running",
+            total_nodes=len(spec.nodes),
+            git_sha=git_sha,
+            git_dirty=git_dirty,
+        )
+        await self.execution_store.create_run(summary)
+        return summary
+
+    async def _run_workflow_inner(
+        self,
+        spec: WorkflowSpec,
+        span: Any,
+        *,
+        run_id: str | None = None,
+        seeded: Mapping[str, list[Artifact]],
+        prior_cost: float,
+    ) -> RunSummary:
+        dag = DAG.from_workflow(spec)
+        scheduler = Scheduler(dag)
+        run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
+        trace_id = f"trace_{uuid.uuid4().hex[:12]}"
+
+        self._reset_for_run(spec, run_id, prior_cost)
+        summary = await self._store_run_start(spec, run_id)
         self._unfinished = (summary, scheduler, prior_cost)
 
         # node_id -> list of output artifacts
