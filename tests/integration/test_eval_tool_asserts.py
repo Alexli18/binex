@@ -44,7 +44,10 @@ def _script(*responses):
     queue = list(responses)
 
     async def fake(**kwargs):
-        return queue.pop(0)
+        reply = queue.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
     return fake
 
@@ -79,11 +82,15 @@ def _suite(tmp_path: Path, asserts: str, *, workspace: bool = False) -> Path:
     return suite
 
 
-def _eval(suite: Path, *responses) -> dict:
-    with patch("litellm.acompletion", _script(*responses)):
-        result = CliRunner().invoke(cli, ["eval", "run", str(suite), "--json"])
+def _binex(*args: str, script: tuple = ()) -> dict:
+    with patch("litellm.acompletion", _script(*script)):
+        result = CliRunner().invoke(cli, [*args, "--json"])
     assert result.exception is None or isinstance(result.exception, SystemExit), result.output
-    return json.loads(result.stdout)["cases"][0]
+    return json.loads(result.stdout)
+
+
+def _eval(suite: Path, *responses) -> dict:
+    return _binex("eval", "run", str(suite), script=responses)["cases"][0]
 
 
 def _statuses(case: dict) -> list[tuple[str, str]]:
@@ -155,13 +162,6 @@ def _calls(store: Path, run_id: str, node: str = "math") -> list:
             "SELECT tool_calls FROM execution_records WHERE run_id = ? AND task_id = ?"
             " ORDER BY rowid", (run_id, node)).fetchall()
     return [json.loads(raw) if raw else None for (raw,) in rows]
-
-
-def _binex(*args: str, script: tuple = ()) -> dict:
-    with patch("litellm.acompletion", _script(*script)):
-        result = CliRunner().invoke(cli, [*args, "--json"])
-    assert result.exception is None or isinstance(result.exception, SystemExit), result.output
-    return json.loads(result.stdout)
 
 
 def test_tool_asserts_give_the_same_result_on_a_cached_run(
@@ -246,17 +246,7 @@ def test_a_node_that_fails_in_the_adapter_keeps_its_tool_calls(
     suite = _suite(tmp_path, "- {type: tool_not_called, tool: calculator}\n")
     wf = tmp_path / "flow.yaml"
     wf.write_text(wf.read_text() + "    config: {max_tool_rounds: 1}\n")
-    replies = [CALL, ending]
-
-    async def fake(**kwargs):
-        reply = replies.pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
-
-    with patch("litellm.acompletion", fake):
-        result = CliRunner().invoke(cli, ["eval", "run", str(suite), "--json"])
-    case = json.loads(result.stdout)["cases"][0]
+    case = _eval(suite, CALL, ending)
     assert _statuses(case) == [("failed", "tool 'calculator' was called 1 time(s)")]
     assert _calls(store, case["run_id"]) == [[RECORDED]]
     with sqlite3.connect(store / "binex.db") as con:
