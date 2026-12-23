@@ -85,6 +85,7 @@ class CAOOutputParseError(RuntimeError):
 _DONE_STATUSES = frozenset({"idle", "completed"})
 _INIT_TIMEOUT_S = 120
 _INIT_POLL_INTERVAL_S = 1.0
+_ANSWER_POLL_INTERVAL_S = 1.0
 _TMUX_HISTORY_LINES = 200
 
 
@@ -367,6 +368,7 @@ class CAOAdapter:
         client = await self._get_client()
         elapsed = 0.0
         saw_processing = False
+        asked = False  # the agent was waiting for its user at the previous poll
 
         provider = self.cao_config.provider or "claude_code"
         min_wait = self.cao_config.min_wait_seconds
@@ -402,8 +404,16 @@ class CAOAdapter:
 
             # --- Human-in-the-loop (always check) ---
             if status == "waiting_user_answer":
-                await self._pass_question_on(client, terminal_id)
+                # In web mode the same question is seen until the user answers it
+                # through the API. In CLI mode it was answered before this poll,
+                # so if the agent still waits it has asked again.
+                if not asked or self._human_input_fn is not None:
+                    await self._pass_question_on(client, terminal_id)
+                asked = True
+                await asyncio.sleep(_ANSWER_POLL_INTERVAL_S)
+                elapsed += _ANSWER_POLL_INTERVAL_S
                 continue
+            asked = False
 
             # --- Track processing status ---
             if status == "processing" and not saw_processing:
