@@ -471,7 +471,7 @@ class TestCostRecords:
         rs = _resource_spans("langchain-openllmetry.json")
         result = convert_trace(rs)
         for cr in result.cost_records:
-            assert cr.source in ("otel-import", "llm_tokens_unavailable")
+            assert cr.source in ("agent_report", "llm_tokens", "llm_tokens_unavailable")
 
     def test_openinference_cost_tokens(self):
         rs = _resource_spans("openinference.json")
