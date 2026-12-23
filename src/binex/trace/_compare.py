@@ -21,7 +21,7 @@ import difflib
 from dataclasses import dataclass
 from typing import Any
 
-from binex.stores.artifact_store import ArtifactStore
+from binex.models.artifact import Artifact
 
 
 @dataclass(frozen=True)
@@ -118,41 +118,20 @@ def stringify(content: Any) -> str | None:
     return content if isinstance(content, str) else str(content)
 
 
-async def get_artifact_content(
-    art_store: ArtifactStore,
-    artifact_refs: list[str],
-) -> str | None:
-    """Fetch and concatenate content from artifact references.
-
-    Returns None if refs is empty or no artifacts have content.
-    """
-    if not artifact_refs:
-        return None
-    parts: list[str] = []
-    for ref in artifact_refs:
-        art = await art_store.get(ref)
-        if art and art.content:
-            parts.append(str(art.content))
+def get_artifact_content(artifacts: list[Artifact]) -> str | None:
+    """Concatenated content of *artifacts* as text, or None if there is none."""
+    parts = [str(art.content) for art in artifacts if art.content]
     return "\n".join(parts) if parts else None
 
 
-async def get_artifact_contents(
-    art_store: ArtifactStore,
-    artifact_refs: list[str],
-) -> Any:
-    """Fetch artifact content with its structure intact.
+def get_artifact_contents(artifacts: list[Artifact]) -> Any:
+    """Content of *artifacts* with its structure intact.
 
     A single artifact yields its content as-is; several yield a list, so a node
     that emits multiple artifacts is still compared element-wise. Returns None
-    when nothing is stored.
+    when there is no content.
     """
-    if not artifact_refs:
-        return None
-    contents: list[Any] = []
-    for ref in artifact_refs:
-        art = await art_store.get(ref)
-        if art and art.content:
-            contents.append(art.content)
+    contents = [art.content for art in artifacts if art.content]
     if not contents:
         return None
     return contents[0] if len(contents) == 1 else contents

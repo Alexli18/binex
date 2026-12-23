@@ -6,6 +6,7 @@ from typing import Any
 
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
+from binex.stores.run_artifacts import RunArtifacts
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -129,6 +130,7 @@ async def find_divergence(
     # Walk nodes in dependency order so "first divergence" means upstream-most.
     all_tasks = _ordered_task_ids(good_records, bad_records)
 
+    artifacts = RunArtifacts(exec_store, art_store)
     for task_id in all_tasks:
         # Check status divergence first
         point = _check_status_divergence(task_id, good_by_task, bad_by_task)
@@ -137,7 +139,7 @@ async def find_divergence(
 
         # Then check content divergence
         point = await _check_content_divergence(
-            task_id, good_by_task, bad_by_task, art_store, threshold,
+            task_id, good_by_task, bad_by_task, artifacts, threshold,
             semantic_judge=semantic_judge,
         )
         if point is not None:
@@ -197,7 +199,7 @@ async def bisect_report(
     all_tasks = _ordered_task_ids(good_records, bad_records)
 
     node_map, divergence, divergence_idx = await _build_node_map(
-        art_store, all_tasks, good_by_task, bad_by_task, threshold,
+        RunArtifacts(exec_store, art_store), all_tasks, good_by_task, bad_by_task, threshold,
         semantic_judge,
     )
 
@@ -243,7 +245,7 @@ async def _load_and_validate_runs(
 
 
 async def _build_node_map(
-    art_store: ArtifactStore,
+    artifacts: RunArtifacts,
     all_tasks: list[str],
     good_by_task: dict[str, Any],
     bad_by_task: dict[str, Any],
@@ -264,7 +266,7 @@ async def _build_node_map(
 
     for i, task_id in enumerate(all_tasks):
         comparison = await _compare_node(
-            art_store, task_id,
+            artifacts, task_id,
             good_by_task.get(task_id),
             bad_by_task.get(task_id),
             threshold,
@@ -302,6 +304,7 @@ async def semantic_candidates(
     good_by_task = {r.task_id: r for r in good_records}
     bad_by_task = {r.task_id: r for r in bad_records}
 
+    artifacts = RunArtifacts(exec_store, art_store)
     pairs: list[tuple[str, str, str]] = []
     for task_id in _ordered_task_ids(good_records, bad_records):
         good_rec, bad_rec = good_by_task.get(task_id), bad_by_task.get(task_id)
@@ -309,8 +312,8 @@ async def semantic_candidates(
             continue
         if good_rec.status.value != "completed" or bad_rec.status.value != "completed":
             continue
-        a = await get_artifact_contents(art_store, good_rec.output_artifact_refs)
-        b = await get_artifact_contents(art_store, bad_rec.output_artifact_refs)
+        a = get_artifact_contents(await artifacts.outputs(good_rec))
+        b = get_artifact_contents(await artifacts.outputs(bad_rec))
         if a is None or b is None:
             continue
         similarity, changes = compare_contents(a, b)

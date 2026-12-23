@@ -6,8 +6,10 @@ import difflib
 from dataclasses import asdict
 from typing import Any
 
+from binex.models.artifact import Artifact
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
+from binex.stores.run_artifacts import RunArtifacts
 from binex.trace._compare import (
     compare_contents,
     get_artifact_content,
@@ -45,7 +47,7 @@ def _compute_summary(steps: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 async def _compare_single_task(
-    art_store: ArtifactStore,
+    artifacts: RunArtifacts,
     task_id: str,
     rec_a: Any | None,
     rec_b: Any | None,
@@ -66,15 +68,16 @@ async def _compare_single_task(
     refs_a = rec_a.output_artifact_refs if rec_a else []
     refs_b = rec_b.output_artifact_refs if rec_b else []
 
-    artifacts_changed = await _artifacts_differ(art_store, refs_a, refs_b)
-    content_a = await get_artifact_content(art_store, refs_a)
-    content_b = await get_artifact_content(art_store, refs_b)
+    outputs_a = await artifacts.outputs(rec_a)
+    outputs_b = await artifacts.outputs(rec_b)
+    artifacts_changed = len(refs_a) != len(refs_b) or _artifacts_differ(outputs_a, outputs_b)
+    content_a = get_artifact_content(outputs_a)
+    content_b = get_artifact_content(outputs_b)
 
     # Compare with structure intact where it exists; `changes` is None when the
     # contents were compared as text and there is no field-level detail.
     similarity, changes = compare_contents(
-        await get_artifact_contents(art_store, refs_a),
-        await get_artifact_contents(art_store, refs_b),
+        get_artifact_contents(outputs_a), get_artifact_contents(outputs_b),
     )
     # Structured, so consumers (jq, the web UI) need not parse a rendered line.
     field_changes = (
@@ -166,10 +169,11 @@ async def diff_runs(
     cost_by_task_a = _build_cost_lookup(await exec_store.list_costs(run_id_a))
     cost_by_task_b = _build_cost_lookup(await exec_store.list_costs(run_id_b))
 
+    artifacts = RunArtifacts(exec_store, art_store)
     steps: list[dict[str, Any]] = []
     for task_id in all_tasks:
         step = await _compare_single_task(
-            art_store, task_id, by_task_a.get(task_id), by_task_b.get(task_id),
+            artifacts, task_id, by_task_a.get(task_id), by_task_b.get(task_id),
             run_id_a=run_id_a, run_id_b=run_id_b,
             cost_a=cost_by_task_a.get(task_id, 0.0),
             cost_b=cost_by_task_b.get(task_id, 0.0),
@@ -190,27 +194,12 @@ async def diff_runs(
     }
 
 
-async def _artifacts_differ(
-    art_store: ArtifactStore,
-    refs_a: list[str],
-    refs_b: list[str],
-) -> bool:
-    """Check if artifact content differs between two sets of artifact refs."""
-    if len(refs_a) != len(refs_b):
+def _artifacts_differ(outputs_a: list[Artifact], outputs_b: list[Artifact]) -> bool:
+    """Check if the content differs between two sets of artifacts."""
+    if len(outputs_a) != len(outputs_b):
         return True
-
-    for ref_a, ref_b in zip(sorted(refs_a), sorted(refs_b)):
-        art_a = await art_store.get(ref_a)
-        art_b = await art_store.get(ref_b)
-
-        if art_a is None and art_b is None:
-            continue
-        if art_a is None or art_b is None:
-            return True
-        if art_a.content != art_b.content:
-            return True
-
-    return False
+    pairs = zip(sorted(outputs_a, key=lambda a: a.id), sorted(outputs_b, key=lambda a: a.id))
+    return any(a.content != b.content for a, b in pairs)
 
 
 def format_diff(diff_result: dict[str, Any]) -> str:
