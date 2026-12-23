@@ -73,6 +73,22 @@ def _remove_custom_name(name: str) -> None:
             reg.unlink()
 
 
+def _find_template(name: str) -> Path | JSONResponse:
+    """The template's file, or the error to answer with."""
+    prompts_dir = _get_prompts_dir()
+    path = prompts_dir / f"{name}.md"
+
+    resolved = path.resolve()
+    if not str(resolved).startswith(str(prompts_dir.resolve())):
+        return JSONResponse({"error": "Invalid path"}, status_code=400)
+
+    if not path.exists():
+        return JSONResponse(
+            {"error": f"Template '{name}' not found"}, status_code=404,
+        )
+    return path
+
+
 def _category_for(name: str) -> str:
     """Derive display category from a prompt file stem."""
     prefix = name.split("-")[0] if "-" in name else "general"
@@ -116,17 +132,9 @@ async def list_prompt_templates() -> JSONResponse:
 @router.get("/templates/{name}")
 async def get_prompt_template(name: str) -> JSONResponse:
     """Get content of a specific prompt template."""
-    prompts_dir = _get_prompts_dir()
-    path = prompts_dir / f"{name}.md"
-
-    resolved = path.resolve()
-    if not str(resolved).startswith(str(prompts_dir.resolve())):
-        return JSONResponse({"error": "Invalid path"}, status_code=400)
-
-    if not path.exists():
-        return JSONResponse(
-            {"error": f"Template '{name}' not found"}, status_code=404,
-        )
+    path = _find_template(name)
+    if isinstance(path, JSONResponse):
+        return path
 
     content = path.read_text()
     custom_names = _load_custom_names()
@@ -196,17 +204,9 @@ class UpdatePromptRequest(BaseModel):
 @router.put("/templates/{name}")
 async def update_prompt_template(name: str, body: UpdatePromptRequest) -> JSONResponse:
     """Update content of an existing prompt template."""
-    prompts_dir = _get_prompts_dir()
-    path = prompts_dir / f"{name}.md"
-
-    resolved = path.resolve()
-    if not str(resolved).startswith(str(prompts_dir.resolve())):
-        return JSONResponse({"error": "Invalid path"}, status_code=400)
-
-    if not path.exists():
-        return JSONResponse(
-            {"error": f"Template '{name}' not found"}, status_code=404,
-        )
+    path = _find_template(name)
+    if isinstance(path, JSONResponse):
+        return path
 
     path.write_text(body.content)
     return JSONResponse({"name": name, "status": "updated"})
@@ -219,17 +219,9 @@ async def update_prompt_template(name: str, body: UpdatePromptRequest) -> JSONRe
 @router.delete("/templates/{name}")
 async def delete_prompt_template(name: str) -> JSONResponse:
     """Delete a prompt template."""
-    prompts_dir = _get_prompts_dir()
-    path = prompts_dir / f"{name}.md"
-
-    resolved = path.resolve()
-    if not str(resolved).startswith(str(prompts_dir.resolve())):
-        return JSONResponse({"error": "Invalid path"}, status_code=400)
-
-    if not path.exists():
-        return JSONResponse(
-            {"error": f"Template '{name}' not found"}, status_code=404,
-        )
+    path = _find_template(name)
+    if isinstance(path, JSONResponse):
+        return path
 
     if name not in _load_custom_names():
         return JSONResponse(
