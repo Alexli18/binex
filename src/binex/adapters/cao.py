@@ -349,10 +349,7 @@ class CAOAdapter:
                 continue
         return None
 
-    async def _poll_until_done(
-        self, terminal_id: str, timeout_s: float,
-        baseline_output: str = "",
-    ) -> None:
+    async def _poll_until_done(self, terminal_id: str, timeout_s: float) -> None:
         """Poll terminal until agent finishes.
 
         Detection layers (in priority order):
@@ -761,29 +758,12 @@ class CAOAdapter:
             # Wait for terminal init
             await self._wait_for_init(terminal_id)
 
-            # Capture baseline output BEFORE sending task
-            # (terminal shows init/prompt but no agent response yet)
-            baseline_output = ""
-            try:
-                client = await self._get_client()
-                bl_resp = await client.get(
-                    f"/terminals/{terminal_id}/output",
-                    params={"mode": "last"},
-                )
-                if bl_resp.status_code == 200:
-                    baseline_output = bl_resp.json().get("output", "")
-            except httpx.HTTPError:
-                pass  # baseline is best-effort
-
             # Send task
             await self._send_task(terminal_id, task, input_artifacts)
 
             # Poll until done
             timeout_s = self.cao_config.timeout_minutes * 60.0
-            await self._poll_until_done(
-                terminal_id, timeout_s,
-                baseline_output=baseline_output,
-            )
+            await self._poll_until_done(terminal_id, timeout_s)
 
             # Fetch and parse output
             raw_output, possibly_truncated = await self._fetch_output(terminal_id)
