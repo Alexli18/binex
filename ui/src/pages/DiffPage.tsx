@@ -7,12 +7,10 @@ import { Breadcrumb } from '@/components/common/Breadcrumb';
 import { PageShell } from '@/components/layout/PageShell';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from '@/components/ui/select';
 import { ArrowRight, AlertCircle } from 'lucide-react';
 import { ArtifactDiff } from '@/components/common/ArtifactDiff';
 import { FieldChanges } from '@/components/common/FieldChanges';
+import { RunSelect } from '@/components/common/RunSelect';
 import { SemanticConfirm } from '@/components/common/SemanticConfirm';
 import { SemanticSpendLine } from '@/components/common/SemanticSpendLine';
 import { cn } from '@/lib/utils';
@@ -118,45 +116,17 @@ export default function DiffPage() {
         {/* Selectors */}
         <div className="bg-[#1a1a1d] border border-[#252528] rounded-card p-4">
           <div className="flex flex-col md:flex-row items-end gap-4">
-            <div className="flex-1 w-full">
-              <label className="block text-sm font-medium text-[#80808a] mb-1">Run A</label>
-              <Select value={runA} onValueChange={setRunA}>
-                <SelectTrigger className="w-full" data-testid="diff-run-a-select">
-                  <SelectValue placeholder="Select a run..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {runsLoading && (
-                    <SelectItem value="__loading" disabled>Loading...</SelectItem>
-                  )}
-                  {runs?.map((r) => (
-                    <SelectItem key={r.run_id} value={r.run_id}>
-                      {r.workflow_name} — {r.run_id.slice(0, 8)} ({r.status})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <RunSelect
+              label="Run A" value={runA} onChange={setRunA} testId="diff-run-a-select"
+              runs={runs} loading={runsLoading} className="flex-1 w-full"
+            />
 
             <ArrowRight className="w-5 h-5 text-[#4a4a52] hidden md:block mb-2" />
 
-            <div className="flex-1 w-full">
-              <label className="block text-sm font-medium text-[#80808a] mb-1">Run B</label>
-              <Select value={runB} onValueChange={setRunB}>
-                <SelectTrigger className="w-full" data-testid="diff-run-b-select">
-                  <SelectValue placeholder="Select a run..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {runsLoading && (
-                    <SelectItem value="__loading" disabled>Loading...</SelectItem>
-                  )}
-                  {runs?.map((r) => (
-                    <SelectItem key={r.run_id} value={r.run_id}>
-                      {r.workflow_name} — {r.run_id.slice(0, 8)} ({r.status})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <RunSelect
+              label="Run B" value={runB} onChange={setRunB} testId="diff-run-b-select"
+              runs={runs} loading={runsLoading} className="flex-1 w-full"
+            />
 
             <Button
               onClick={handleCompare}
