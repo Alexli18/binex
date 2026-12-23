@@ -26,10 +26,11 @@ from typing import Any
 
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
+from binex.stores.run_artifacts import RunArtifacts
 
 _TRUNCATE_AT = 4_000
 _TRUNCATE_SUFFIX = (
-    "... [truncated {remaining} chars — use get_artifact('{art_id}') for full content]"
+    "... [truncated {remaining} chars — use get_artifact({args}) for full content]"
 )
 
 
@@ -37,12 +38,14 @@ _TRUNCATE_SUFFIX = (
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _truncate(content: str, art_id: str = "") -> str:
+def _truncate(content: str, art_id: str = "", run_id: str | None = None) -> str:
     """Truncate *content* at ``_TRUNCATE_AT`` chars with a pointer suffix."""
     if len(content) <= _TRUNCATE_AT:
         return content
     remaining = len(content) - _TRUNCATE_AT
-    suffix = _TRUNCATE_SUFFIX.format(remaining=remaining, art_id=art_id)
+    # The id alone is not enough: several runs can have the same one (#235)
+    args = f"'{art_id}'" + (f", run_id='{run_id}'" if run_id else "")
+    suffix = _TRUNCATE_SUFFIX.format(remaining=remaining, args=args)
     return content[:_TRUNCATE_AT] + suffix
 
 
@@ -53,7 +56,7 @@ def _artifact_dict(art: Any, truncate: bool = True) -> dict[str, Any]:
         import json as _json
         content = _json.dumps(content)
     if truncate:
-        content = _truncate(str(content), art.id)
+        content = _truncate(str(content), art.id, art.run_id)
     return {
         "id": art.id,
         "type": art.type,
@@ -496,14 +499,19 @@ async def eval_run(
 
 
 async def get_artifact(
-    exec_store: ExecutionStore,  # noqa: ARG001
+    exec_store: ExecutionStore,
     art_store: ArtifactStore,
     artifact_id: str,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Return full (untruncated) artifact content."""
-    art = await art_store.get(artifact_id)
+    if run_id is None:
+        art = await art_store.get(artifact_id)
+    else:
+        art = await RunArtifacts(exec_store, art_store).find(run_id, artifact_id)
     if art is None:
-        return {"error": f"Artifact '{artifact_id}' not found", "code": "not_found"}
+        where = f" in run '{run_id}'" if run_id is not None else ""
+        return {"error": f"Artifact '{artifact_id}' not found{where}", "code": "not_found"}
 
     content = art.content or ""
     if isinstance(content, (dict, list)):

@@ -39,6 +39,7 @@ Artifacts are stored as JSON files in `.binex/artifacts/` and are keyed by artif
 | Option | Type | Description |
 |---|---|---|
 | `ARTIFACT_ID` | `string` | Artifact to display |
+| `--run` | `string` | Run that made or reused the artifact. Framework, CAO and `local://echo` nodes name artifacts after the node, so several runs can have the same ID |
 | `--json-output` / `--json` | flag | Output full artifact model as JSON |
 
 ### artifacts lineage

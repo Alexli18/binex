@@ -1250,6 +1250,7 @@ class Orchestrator:
                 entry.run_id,
             ),
             assertions=await self._cached_assertions(entry),
+            output_run_id=entry.run_id,
         )
 
     async def _cached_assertions(self, entry: CacheEntry) -> list[AssertionResult] | None:

@@ -22,6 +22,8 @@ class ExecutionRecord(BaseModel):
     status: TaskStatus
     input_artifact_refs: list[str] = Field(default_factory=list)
     output_artifact_refs: list[str] = Field(default_factory=list)
+    # The run that stored the outputs, when they came from the node cache (#235)
+    output_run_id: str | None = None
     prompt: str | None = None
     model: str | None = None
     requested_model: str | None = None  # model the node asked for

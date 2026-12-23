@@ -11,6 +11,7 @@ import click
 
 from binex.cli import get_stores
 from binex.cli.run_id import RUN_ID
+from binex.stores.run_artifacts import RunArtifacts
 from binex.trace.lineage import build_lineage_tree, format_lineage_tree
 
 
@@ -56,18 +57,24 @@ async def _list(run_id: str, json_out: bool) -> None:
 
 @artifacts_cmd.command("show")
 @click.argument("artifact_id")
+@click.option("--run", "run_id", default=None,
+              help="Run the artifact belongs to; several runs can have the same artifact id")
 @click.option("--json-output", "--json", "json_out", is_flag=True, help="Output as JSON")
-def artifacts_show_cmd(artifact_id: str, json_out: bool) -> None:
+def artifacts_show_cmd(artifact_id: str, run_id: str | None, json_out: bool) -> None:
     """Display artifact content."""
-    asyncio.run(_show(artifact_id, json_out))
+    asyncio.run(_show(artifact_id, run_id, json_out))
 
 
-async def _show(artifact_id: str, json_out: bool) -> None:
+async def _show(artifact_id: str, run_id: str | None, json_out: bool) -> None:
     exec_store, art_store = _get_stores()
     try:
-        artifact = await art_store.get(artifact_id)
+        if run_id is None:
+            artifact = await art_store.get(artifact_id)
+        else:
+            artifact = await RunArtifacts(exec_store, art_store).find(run_id, artifact_id)
         if artifact is None:
-            click.echo(f"Error: Artifact '{artifact_id}' not found.", err=True)
+            where = f" in run '{run_id}'" if run_id is not None else ""
+            click.echo(f"Error: Artifact '{artifact_id}' not found{where}.", err=True)
             click.echo(
                 "Tip: use 'binex artifacts list <run_id>' to see available artifacts.",
                 err=True,
