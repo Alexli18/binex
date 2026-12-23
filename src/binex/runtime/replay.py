@@ -32,6 +32,17 @@ class ImportedRunError(ValueError):
     """Raised when an operation is not supported for OTel-imported runs."""
 
 
+class MissingArtifactsError(ValueError):
+    """The output of a node to reuse is not stored any more."""
+
+    def __init__(self, nodes: list[str], run_id: str) -> None:
+        self.nodes = nodes
+        super().__init__(
+            f"Cannot reuse {', '.join(repr(n) for n in nodes)} from run '{run_id}': "
+            "the output is no longer stored. Start from an earlier node to run it again."
+        )
+
+
 class WorkflowDriftError(ValueError):
     """Raised when a node replay would cache has changed since the original run.
 
@@ -174,49 +185,83 @@ class ReplayEngine:
         await self.restore_variables(run_id, spec)
         return dict(self._variables)
 
-    async def _cache_upstream_steps(
+    async def _load_reused(
         self,
-        original_run_id: str,
-        run_id: str,
-        trace_id: str,
-        topo_order: list[str],
+        original: RunSummary,
         cached_steps: set[str],
-        node_artifacts: dict[str, list[Artifact]],
-        foreach_nodes: set[str] | None = None,
-    ) -> None:
-        """Copy execution records and artifacts from the original run for cached steps.
+        spec: WorkflowSpec,
+    ) -> dict[str, tuple[ExecutionRecord, list[Artifact]]]:
+        """Record and output of every step to reuse from the run *original*.
 
         A cached foreach template is seeded with its aggregator's output — that
         is what its dependents consumed in the original run.
+
+        Raises:
+            MissingArtifactsError: An output is not stored any more. Call this
+                before creating the new run, so that a refusal leaves none behind.
         """
-        foreach_nodes = foreach_nodes or set()
-        original_records = await self.execution_store.list_records(original_run_id)
-        original_by_task: dict[str, ExecutionRecord] = {
-            r.task_id: r for r in original_records
+        by_task = {
+            r.task_id: r
+            for r in await self.execution_store.list_records(original.run_id)
+        }
+        records: dict[str, ExecutionRecord] = {}
+        for step in cached_steps:
+            source = f"{step}::aggregate" if spec.nodes[step].foreach else step
+            if source in by_task:
+                records[step] = by_task[source]
+
+        found = await self._find_artifacts(
+            original, {ref for rec in records.values() for ref in rec.output_artifact_refs},
+        )
+        missing = sorted(
+            step for step, rec in records.items()
+            if any(ref not in found for ref in rec.output_artifact_refs)
+        )
+        if missing:
+            raise MissingArtifactsError(missing, original.run_id)
+        return {
+            step: (rec, [found[ref] for ref in rec.output_artifact_refs])
+            for step, rec in records.items()
         }
 
-        # Batch-fetch all artifacts for the original run to avoid N+1 queries
-        all_artifacts = await self.artifact_store.list_by_run(original_run_id)
-        artifacts_by_id: dict[str, Artifact] = {a.id: a for a in all_artifacts}
+    async def _find_artifacts(
+        self, run: RunSummary, wanted: set[str],
+    ) -> dict[str, Artifact]:
+        """Artifacts *run* refers to: its own and those it took from other runs (#227).
 
+        The runs it was replayed or resumed from are searched first, nearest
+        first: some adapters give every run the same artifact ids. Only a node
+        cache hit refers to a run outside that chain.
+        """
+        found: dict[str, Artifact] = {}
+        source: RunSummary | None = run
+        visited: set[str] = set()
+        while source is not None and source.run_id not in visited and wanted - found.keys():
+            visited.add(source.run_id)
+            for art in await self.artifact_store.list_by_run(source.run_id):
+                if art.id in wanted:
+                    found.setdefault(art.id, art)
+            parent_id = source.forked_from or source.resumed_from
+            source = await self.execution_store.get_run(parent_id) if parent_id else None
+        for art_id in wanted - found.keys():
+            cached = await self.artifact_store.get(art_id)
+            if cached is not None:
+                found[art_id] = cached
+        return found
+
+    async def _record_reused(
+        self,
+        reused: dict[str, tuple[ExecutionRecord, list[Artifact]]],
+        topo_order: list[str],
+        run_id: str,
+        trace_id: str,
+    ) -> dict[str, list[Artifact]]:
+        """Record the reused steps in the new run; returns their outputs."""
         for step in topo_order:
-            if step not in cached_steps:
+            if step not in reused:
                 continue
-
-            source = f"{step}::aggregate" if step in foreach_nodes else step
-            orig_rec = original_by_task.get(source)
-            if orig_rec is None:
-                continue
-
-            cached_artifacts: list[Artifact] = [
-                artifacts_by_id[art_id]
-                for art_id in orig_rec.output_artifact_refs
-                if art_id in artifacts_by_id
-            ]
-
-            node_artifacts[step] = cached_artifacts
-
-            cached_record = ExecutionRecord(
+            orig_rec, _ = reused[step]
+            await self.execution_store.record(ExecutionRecord(
                 id=f"rec_{uuid.uuid4().hex[:12]}",
                 run_id=run_id,
                 task_id=step,
@@ -228,8 +273,8 @@ class ReplayEngine:
                 trace_id=trace_id,
                 tool_calls=reused_tool_calls(orig_rec.tool_calls, orig_rec.run_id),
                 assertions=reused_assertions(orig_rec),
-            )
-            await self.execution_store.record(cached_record)
+            ))
+        return {step: artifacts for step, (_, artifacts) in reused.items()}
 
     async def snapshot_spec(self, run: RunSummary) -> WorkflowSpec | None:
         """The workflow spec *run* was executed with, or None if unavailable.
@@ -357,6 +402,7 @@ class ReplayEngine:
         check_no_missing_vars(
             run_spec, await self.snapshot_spec(original_run), re_execute_steps,
         )
+        reused = await self._load_reused(original_run, cached_steps, spec)
 
         run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
@@ -379,13 +425,8 @@ class ReplayEngine:
         )
         await self.execution_store.create_run(summary)
 
-        node_artifacts: dict[str, list[Artifact]] = {}
-        await self._cache_upstream_steps(
-            original_run_id, run_id, trace_id,
-            topo_order, cached_steps, node_artifacts,
-            foreach_nodes={n for n, ns in spec.nodes.items() if ns.foreach},
-        )
-        return PreparedRun(run_id=run_id, spec=run_spec, seeded=node_artifacts)
+        seeded = await self._record_reused(reused, topo_order, run_id, trace_id)
+        return PreparedRun(run_id=run_id, spec=run_spec, seeded=seeded)
 
     def _with_swaps(
         self, spec: WorkflowSpec, re_execute_steps: set[str],
