@@ -192,13 +192,18 @@ async def _replay_execute(
     """Step 5: execute the replay and display results."""
     try:
         from binex.cli.adapter_registry import register_workflow_adapters
+        from binex.plugins import PluginRegistry
         from binex.runtime.replay import ReplayEngine
         from binex.workflow_spec.loader import load_workflow
 
         spec = load_workflow(workflow_path)
         engine = ReplayEngine(execution_store=exec_store, artifact_store=art_store)
         spec = await engine.restore_variables(run_id, spec)
-        register_workflow_adapters(engine.dispatcher, spec, agent_swaps=agent_swaps)
+        plugins = PluginRegistry()
+        plugins.discover()
+        register_workflow_adapters(
+            engine.dispatcher, spec, agent_swaps=agent_swaps, plugin_registry=plugins,
+        )
         summary = await engine.replay(
             original_run_id=run_id, workflow=spec,
             from_step=from_step, agent_swaps=agent_swaps,

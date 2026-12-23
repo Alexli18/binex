@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from binex.adapters.scripted_input import ScriptedInputAdapter
 from binex.eval.compare import compare_case
@@ -22,6 +23,9 @@ from binex.eval.suite_asserts import evaluate_asserts
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
 from binex.workflow_spec.loader import load_workflow
+
+if TYPE_CHECKING:
+    from binex.plugins import PluginRegistry
 
 
 async def run_suite(
@@ -44,12 +48,16 @@ async def run_suite(
         raise ValueError("trials must be >= 1")
     if not 0.0 <= min_pass_rate <= 1.0:
         raise ValueError("min_pass_rate must be between 0 and 1")
+    from binex.plugins import PluginRegistry
+
+    plugins = PluginRegistry()
+    plugins.discover()
     sem = asyncio.Semaphore(max(1, parallel))
 
     async def _run_trial(case: EvalCase) -> EvalCaseResult:
         async with sem:
             return await _execute_case(
-                case, suite, exec_store, art_store, no_cache=trials > 1,
+                case, suite, exec_store, art_store, plugins, no_cache=trials > 1,
             )
 
     started_at = datetime.now(UTC)
@@ -168,6 +176,7 @@ async def _execute_case(
     suite: EvalSuite,
     exec_store: ExecutionStore,
     art_store: ArtifactStore,
+    plugins: PluginRegistry,
     *,
     no_cache: bool = False,
 ) -> EvalCaseResult:
@@ -192,6 +201,7 @@ async def _execute_case(
             orch.dispatcher,
             spec,
             workflow_dir=str(Path(suite.workflow).parent),
+            plugin_registry=plugins,
         )
 
         # Override human:// nodes with ScriptedInputAdapter
