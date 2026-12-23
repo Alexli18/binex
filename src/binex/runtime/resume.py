@@ -15,12 +15,12 @@ from dataclasses import dataclass, field
 import yaml
 
 from binex.graph.dag import DAG
-from binex.models.artifact import Artifact
 from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 from binex.models.workflow import WorkflowSpec
 from binex.runtime.replay import (
     ImportedRunError,
+    MissingArtifactsError,
     PreparedRun,
     ReplayEngine,
     ensure_replayable,
@@ -305,6 +305,10 @@ class ResumeEngine(ReplayEngine):
         child_id: str | None,
     ) -> PreparedRun:
         """Create the child run and copy the cached steps into it."""
+        try:
+            reused = await self._load_reused(parent, cached, spec)
+        except MissingArtifactsError as exc:
+            raise ResumeError(str(exc)) from exc
         child_id = child_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
 
@@ -329,17 +333,13 @@ class ResumeEngine(ReplayEngine):
         )
         await self.execution_store.create_run(summary)
 
-        node_artifacts: dict[str, list[Artifact]] = {}
-        await self._cache_upstream_steps(
-            parent.run_id, child_id, trace_id, topo, cached, node_artifacts,
-            foreach_nodes={n for n, ns in spec.nodes.items() if ns.foreach},
-        )
+        seeded = await self._record_reused(reused, topo, child_id, trace_id)
 
         # Budget is cumulative across the resume lineage.
         return PreparedRun(
             run_id=child_id,
             spec=spec,
-            seeded=node_artifacts,
+            seeded=seeded,
             prior_cost=prior_cost,
             resumed_nodes=len(re_run),
             cached_nodes=len(cached),

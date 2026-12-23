@@ -16,6 +16,8 @@ Replay a previous run starting from a specific step. Artifacts produced **before
 
 The replayed run is stored as a new run with its own `run_id`, linked to the original via `forked_from` metadata.
 
+You can replay a replay, a resumed run, or a run that took nodes from the cache: the reused outputs are read from the run that produced them. If one of them is no longer stored, the replay is refused before a new run is created; start from an earlier node to produce it again.
+
 Supported agent prefixes: `local://`, `llm://`, `a2a://`, `human://input`, `human://approve`.
 
 Exits `0` on success, `1` on failure, `2` when the run cannot be replayed (imported trace, or workflow drift — see below).
