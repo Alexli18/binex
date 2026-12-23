@@ -15,6 +15,7 @@ from binex.eval.models import AssertResult, EvalAssert, EvalCase
 from binex.models.judge_options import JudgeOptions
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
+from binex.stores.run_artifacts import RunArtifacts
 
 
 async def evaluate_asserts(
@@ -37,6 +38,7 @@ async def evaluate_asserts(
 
     terminal_nodes = _find_terminal_nodes(records)
 
+    artifacts = RunArtifacts(exec_store, art_store)
     results: list[AssertResult] = []
     for idx, assert_def in enumerate(case.asserts):
         if assert_def.type in ("tool_called", "tool_not_called"):
@@ -46,7 +48,7 @@ async def evaluate_asserts(
             results.append(await _eval_command(idx, assert_def, run_id, cwd))
             continue
         result = await _evaluate_one(
-            idx, assert_def, run_id, record_by_node, terminal_nodes, art_store, ledger,
+            idx, assert_def, run_id, record_by_node, terminal_nodes, artifacts, ledger,
         )
         results.append(result)
     return results
@@ -170,20 +172,15 @@ async def _get_content_for_node(
     node_id: str,
     run_id: str,
     record_by_node: dict[str, Any],
-    art_store: ArtifactStore,
+    artifacts: RunArtifacts,
 ) -> str | None:
     """Get concatenated output artifact content for a node."""
     record = record_by_node.get(node_id)
     if record is None:
         return None
-    parts: list[str] = []
-    for art_id in record.output_artifact_refs:
-        art = await art_store.get(art_id)
-        if art is not None:
-            # Shared renderer: a check must see the same text here as it would
-            # as a per-node assertion.
-            parts.append(checks.stringify(art.content))
-    return "\n".join(parts) if parts else ""
+    # Shared renderer: a check must see the same text here as it would as a
+    # per-node assertion.
+    return "\n".join(checks.stringify(a.content) for a in await artifacts.outputs(record))
 
 
 async def _evaluate_one(
@@ -192,7 +189,7 @@ async def _evaluate_one(
     run_id: str,
     record_by_node: dict[str, Any],
     terminal_nodes: list[str],
-    art_store: ArtifactStore,
+    artifacts: RunArtifacts,
     ledger: JudgeLedger | None = None,
 ) -> AssertResult:
     t = assert_def.type
@@ -206,7 +203,7 @@ async def _evaluate_one(
     # Gather content from target nodes
     contents: list[str] = []
     for node_id in target_nodes:
-        content = await _get_content_for_node(node_id, run_id, record_by_node, art_store)
+        content = await _get_content_for_node(node_id, run_id, record_by_node, artifacts)
         if content is None:
             if assert_def.node is not None:
                 return AssertResult(

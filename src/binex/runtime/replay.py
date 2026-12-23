@@ -23,6 +23,7 @@ from binex.runtime.user_vars import (
 )
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
+from binex.stores.run_artifacts import RunArtifacts
 
 if TYPE_CHECKING:
     from binex.runtime.orchestrator import Orchestrator
@@ -210,44 +211,17 @@ class ReplayEngine:
             if source in by_task:
                 records[step] = by_task[source]
 
-        found = await self._find_artifacts(
-            original, {ref for rec in records.values() for ref in rec.output_artifact_refs},
-        )
+        artifacts = RunArtifacts(self.execution_store, self.artifact_store)
+        reused = {
+            step: (rec, await artifacts.outputs(rec)) for step, rec in records.items()
+        }
         missing = sorted(
-            step for step, rec in records.items()
-            if any(ref not in found for ref in rec.output_artifact_refs)
+            step for step, (rec, found) in reused.items()
+            if len(found) < len(rec.output_artifact_refs)
         )
         if missing:
             raise MissingArtifactsError(missing, original.run_id)
-        return {
-            step: (rec, [found[ref] for ref in rec.output_artifact_refs])
-            for step, rec in records.items()
-        }
-
-    async def _find_artifacts(
-        self, run: RunSummary, wanted: set[str],
-    ) -> dict[str, Artifact]:
-        """Artifacts *run* refers to: its own and those it took from other runs (#227).
-
-        The runs it was replayed or resumed from are searched first, nearest
-        first: some adapters give every run the same artifact ids. Only a node
-        cache hit refers to a run outside that chain.
-        """
-        found: dict[str, Artifact] = {}
-        source: RunSummary | None = run
-        visited: set[str] = set()
-        while source is not None and source.run_id not in visited and wanted - found.keys():
-            visited.add(source.run_id)
-            for art in await self.artifact_store.list_by_run(source.run_id):
-                if art.id in wanted:
-                    found.setdefault(art.id, art)
-            parent_id = source.forked_from or source.resumed_from
-            source = await self.execution_store.get_run(parent_id) if parent_id else None
-        for art_id in wanted - found.keys():
-            cached = await self.artifact_store.get(art_id)
-            if cached is not None:
-                found[art_id] = cached
-        return found
+        return reused
 
     async def _record_reused(
         self,

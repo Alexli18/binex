@@ -4,7 +4,7 @@ from __future__ import annotations
 import difflib
 from typing import Any
 
-from binex.stores.artifact_store import ArtifactStore
+from binex.stores.run_artifacts import RunArtifacts
 from binex.trace._compare import (
     FieldChange,
     compare_contents,
@@ -62,7 +62,7 @@ async def judge_text_pair(
 
 
 async def _content_verdict(
-    art_store: ArtifactStore,
+    artifacts: RunArtifacts,
     good_rec: Any,
     bad_rec: Any,
     threshold: float,
@@ -73,8 +73,8 @@ async def _content_verdict(
     Returns ``(similarity, is_divergence, field changes, judge summary)``.
     Structured content is settled field-wise and never reaches the judge.
     """
-    content_a = await get_artifact_contents(art_store, good_rec.output_artifact_refs)
-    content_b = await get_artifact_contents(art_store, bad_rec.output_artifact_refs)
+    content_a = get_artifact_contents(await artifacts.outputs(good_rec))
+    content_b = get_artifact_contents(await artifacts.outputs(bad_rec))
     if content_a is None or content_b is None:
         return None, False, None, None
 
@@ -97,7 +97,7 @@ async def _check_content_divergence(
     task_id: str,
     good_by_task: dict[str, Any],
     bad_by_task: dict[str, Any],
-    art_store: ArtifactStore,
+    artifacts: RunArtifacts,
     threshold: float,
     semantic_judge: Any | None = None,
 ) -> DivergencePoint | None:
@@ -114,7 +114,7 @@ async def _check_content_divergence(
         return None
 
     similarity, is_divergence, _changes, summary = await _content_verdict(
-        art_store, good_rec, bad_rec, threshold, semantic_judge,
+        artifacts, good_rec, bad_rec, threshold, semantic_judge,
     )
     if is_divergence:
         return DivergencePoint(
@@ -130,7 +130,7 @@ async def _check_content_divergence(
 
 
 async def _compare_node(
-    art_store: ArtifactStore,
+    artifacts: RunArtifacts,
     task_id: str,
     good_rec: Any,
     bad_rec: Any,
@@ -144,12 +144,12 @@ async def _compare_node(
     comp_status = _determine_comp_status(good_rec, bad_rec, g_status, b_status)
 
     similarity, comp_status, changes, summary = await _check_content_similarity(
-        art_store, comp_status, g_status, good_rec, bad_rec, threshold,
+        artifacts, comp_status, g_status, good_rec, bad_rec, threshold,
         semantic_judge,
     )
 
     node_diff = await _generate_content_diff(
-        art_store, comp_status, good_rec, bad_rec, changes,
+        artifacts, comp_status, good_rec, bad_rec, changes,
     )
 
     return NodeComparison(
@@ -181,7 +181,7 @@ def _determine_comp_status(
 
 
 async def _check_content_similarity(
-    art_store: ArtifactStore,
+    artifacts: RunArtifacts,
     comp_status: str,
     g_status: str | None,
     good_rec: Any,
@@ -200,7 +200,7 @@ async def _check_content_similarity(
         return None, comp_status, None, None
 
     similarity, is_divergence, changes, summary = await _content_verdict(
-        art_store, good_rec, bad_rec, threshold, semantic_judge,
+        artifacts, good_rec, bad_rec, threshold, semantic_judge,
     )
     if similarity is None:
         return None, comp_status, None, None
@@ -210,7 +210,7 @@ async def _check_content_similarity(
 
 
 async def _generate_content_diff(
-    art_store: ArtifactStore,
+    artifacts: RunArtifacts,
     comp_status: str,
     good_rec: Any,
     bad_rec: Any,
@@ -227,8 +227,8 @@ async def _generate_content_diff(
     if changes:
         return [c.render() for c in changes]
 
-    ca = await get_artifact_content(art_store, good_rec.output_artifact_refs) if good_rec else None
-    cb = await get_artifact_content(art_store, bad_rec.output_artifact_refs) if bad_rec else None
+    ca = get_artifact_content(await artifacts.outputs(good_rec))
+    cb = get_artifact_content(await artifacts.outputs(bad_rec))
 
     if ca is None and cb is None:
         return None
