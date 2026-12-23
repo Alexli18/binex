@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import uuid
 from typing import Any
 
-from binex.agents.common.llm_client import LLMClient
-from binex.models.artifact import Artifact, Lineage
+from binex.agents.common.agent import ReferenceAgent
+from binex.models.artifact import Artifact
 
 SYSTEM_PROMPT = (
     "You are a research validator. Given multiple sets of research findings, "
@@ -18,11 +17,8 @@ SYSTEM_PROMPT = (
 )
 
 
-class ValidatorAgent:
+class ValidatorAgent(ReferenceAgent):
     """Reference agent that validates and deduplicates research results."""
-
-    def __init__(self, client: LLMClient | None = None) -> None:
-        self._client = client or LLMClient()
 
     async def execute(
         self,
@@ -37,18 +33,7 @@ class ValidatorAgent:
         )
         content = self._parse_validation(raw)
 
-        return [
-            Artifact(
-                id=f"art_{uuid.uuid4().hex[:12]}",
-                run_id=run_id,
-                type="validated_results",
-                content=content,
-                lineage=Lineage(
-                    produced_by=task_id,
-                    derived_from=[a.id for a in input_artifacts],
-                ),
-            )
-        ]
+        return self._result("validated_results", content, task_id, run_id, input_artifacts)
 
     def _combine_findings(self, artifacts: list[Artifact]) -> list[dict[str, Any]]:
         results = []
