@@ -68,6 +68,12 @@ class _NodeOutcome:
     tool_calls: list[dict[str, Any]] | None = None
 
 
+def _warn_over_budget(spent: float, limit: float) -> None:
+    msg = f"Budget exceeded: ${spent:.2f} / ${limit:.2f} (policy: warn, continuing)"
+    logger.warning(msg)
+    click.echo(f"\u26a0 {msg}", err=True)
+
+
 class Orchestrator:
     """Runs a workflow: parse -> DAG -> schedule -> dispatch -> collect."""
 
@@ -347,12 +353,7 @@ class Orchestrator:
                     skip_all_remaining(scheduler, scheduler.ready_nodes())
                 elif budget_action == "warn" and spec.budget and not budget_warned:
                     budget_warned = True
-                    msg = (
-                        f"Budget exceeded: ${accumulated_cost:.2f} / "
-                        f"${spec.budget.max_cost:.2f} (policy: warn, continuing)"
-                    )
-                    logger.warning(msg)
-                    click.echo(f"\u26a0 {msg}", err=True)
+                    _warn_over_budget(accumulated_cost, spec.budget.max_cost)
 
             # Dispatch the whole ready frontier. Re-check after each batch
             # because when-skips synchronously unblock further nodes.
@@ -408,16 +409,35 @@ class Orchestrator:
                 budget_exceeded = True
                 skip_all_remaining(scheduler, scheduler.ready_nodes())
 
+        await self._store_run_end(
+            summary, scheduler, span, accumulated_cost, budget_exceeded=budget_exceeded,
+        )
+        # Fire webhook if configured
+        webhook_url = (
+            spec.webhook.url if spec.webhook
+            else os.environ.get("BINEX_WEBHOOK_URL")
+        )
+        sender = WebhookSender.from_config(url=webhook_url)
+        if sender is not None:
+            await self._fire_webhook(sender, spec, summary)
+
+        return summary
+
+    async def _store_run_end(
+        self, summary: RunSummary, scheduler: Scheduler, span: Any, total_cost: float,
+        *, budget_exceeded: bool,
+    ) -> None:
+        """Complete *summary* with the outcome of the run and store it."""
         # `binex cancel` in another process marks the run without stopping it;
         # finishing must not turn that terminal status into "completed" (#182).
-        stored = await self.execution_store.get_run(run_id)
+        stored = await self.execution_store.get_run(summary.run_id)
         marked_cancelled = stored is not None and stored.status == "cancelled"
 
         summary.completed_at = datetime.now(UTC)
         summary.completed_nodes = len(scheduler.completed)
         summary.failed_nodes = len(scheduler.failed)
         summary.skipped_nodes = len(scheduler.skipped)
-        summary.total_cost = accumulated_cost
+        summary.total_cost = total_cost
         summary.status = "cancelled" if marked_cancelled else self._determine_final_status(
             budget_exceeded, scheduler, self._tolerated_failures,
         )
@@ -429,17 +449,6 @@ class Orchestrator:
 
         await self.execution_store.update_run(summary)
         self._unfinished = None
-
-        # Fire webhook if configured
-        webhook_url = (
-            spec.webhook.url if spec.webhook
-            else os.environ.get("BINEX_WEBHOOK_URL")
-        )
-        sender = WebhookSender.from_config(url=webhook_url)
-        if sender is not None:
-            await self._fire_webhook(sender, spec, summary)
-
-        return summary
 
     def _workspace_access(self, node_spec: NodeSpec) -> Any:
         """Return the read/write workspace lock for a node, or a no-op context."""
