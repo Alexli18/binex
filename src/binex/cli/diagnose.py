@@ -44,7 +44,7 @@ def diagnose_cmd(run_id: str, json_out: bool, rich_out: bool | None) -> None:
     if json_out:
         click.echo(json.dumps(result, default=str, indent=2))
     elif rich_out:
-        _print_rich(report)
+        render_rich(report)
     else:
         _print_plain(report)
 
@@ -79,7 +79,7 @@ def _print_plain(report: Any) -> None:
             click.echo(f"  - {r}")
 
 
-def _print_rich(report: Any) -> None:
+def render_rich(report: Any) -> None:
     """Print rich formatted diagnose output."""
     from rich.table import Table
 
