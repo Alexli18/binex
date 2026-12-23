@@ -1161,13 +1161,13 @@ class Orchestrator:
         entry = await self.execution_store.get_cache_entry(cache_key)
         if entry is None:
             return None
-        artifacts: list[Artifact] = []
-        for art_id in entry.artifact_ids:
-            art = await self.artifact_store.get(art_id)
-            if art is None:
-                return None  # artifact was pruned — treat as a miss
-            artifacts.append(art)
-        return entry, artifacts
+        # From that run only: some adapters give every run the same ids (#230)
+        stored = {
+            a.id: a for a in await self.artifact_store.list_by_run(entry.run_id)
+        }
+        if any(art_id not in stored for art_id in entry.artifact_ids):
+            return None  # artifact was pruned — treat as a miss
+        return entry, [stored[art_id] for art_id in entry.artifact_ids]
 
     async def _store_cache(
         self, cache_key: str, run_id: str, node_id: str,
