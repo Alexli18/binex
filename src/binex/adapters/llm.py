@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -105,6 +106,7 @@ class LLMAdapter:
     """Adapter for direct LLM calls without an agent server."""
 
     supports_streaming = True
+    supports_tool_call_log = True
 
     def __init__(
         self,
@@ -356,7 +358,14 @@ class LLMAdapter:
                 else:
                     parsed = arguments
                     if matching:
-                        outcome = await run_tool_call(matching[0], arguments)
+                        try:
+                            outcome = await run_tool_call(matching[0], arguments)
+                        except asyncio.CancelledError:
+                            # A deadline or a cancelled run: the tool did start (#224)
+                            calls.append(_tool_call_record(
+                                rounds, func_name, parsed, "", "stopped before it finished",
+                            ))
+                            raise
                         result, error = outcome.result, outcome.error
                     else:
                         result = f"Error: Unknown tool '{func_name}'"
@@ -484,7 +493,10 @@ class LLMAdapter:
         *,
         stream: bool = False,
         stream_callback: Callable[[str], None] | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
     ) -> ExecutionResult:
+        if tool_calls is None:
+            tool_calls = []
         user_content = self._build_user_content(task, input_artifacts)
 
         messages: list[dict[str, Any]] = []
@@ -528,7 +540,6 @@ class LLMAdapter:
 
         # Run tool-calling loop if needed
         used_tools = bool(getattr(message, "tool_calls", None) and resolved_tools)
-        tool_calls: list[dict[str, Any]] = []
         if used_tools:
             try:
                 message = await self._run_tool_loop(

@@ -256,6 +256,86 @@ def test_a_node_that_fails_in_the_adapter_keeps_its_tool_calls(
     assert cost > 0  # the replies before the failure were billed
 
 
+BOTH_ASSERTS = """\
+    - {type: tool_not_called, tool: calculator}
+    - {type: tool_called, tool: calculator}
+"""
+DISCARDED = {**RECORDED, "discarded_attempt": 1}
+
+
+@pytest.mark.parametrize("ending", [ValueError("provider is down"), _answer("not json")])
+def test_calls_of_a_discarded_attempt(tmp_path: Path, store: Path, ending) -> None:
+    """#224: the tool did run, but the output does not come from that attempt."""
+    suite = _suite(tmp_path, BOTH_ASSERTS)
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(wf.read_text() + (
+        "    output_schema: {type: object}\n"
+        "    retry_policy: {max_retries: 2, backoff: fixed}\n"
+        "    cache: true\n"
+    ))
+    first = _eval(suite, CALL, ending, _answer("{}"))
+    assert _statuses(first) == [
+        ("failed", "tool 'calculator' was called 1 time(s)"),
+        ("failed", "tool 'calculator' was called 0 time(s) "
+                   "(not counting 1 in discarded attempts), expected at least 1"),
+    ]
+    assert _calls(store, first["run_id"]) == [[DISCARDED]]
+    cached = _eval(suite)
+    assert _statuses(cached) == _statuses(first)
+    assert _calls(store, cached["run_id"]) == [[{**DISCARDED, "reused_from": first["run_id"]}]]
+
+
+def test_calls_of_both_attempts_are_kept_apart(tmp_path: Path, store: Path) -> None:
+    suite = _suite(tmp_path, "- {type: tool_called, tool: calculator, max_calls: 1}\n")
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(wf.read_text() + "    retry_policy: {max_retries: 2, backoff: fixed}\n")
+    case = _eval(suite, CALL, ValueError("provider is down"), CALL, _answer("5"))
+    assert _statuses(case) == [("passed", "")]
+    assert _calls(store, case["run_id"]) == [[DISCARDED, RECORDED]]
+
+
+@pytest.mark.parametrize("node_fields, reply, error", [
+    ("output_schema: {type: object}", _answer("not json"), "Output schema validation failed"),
+    ("budget: {max_cost: 0.0000001}", _answer("5"), "exceeded budget"),
+])
+def test_a_node_failed_by_the_runtime_keeps_its_calls(
+    tmp_path: Path, store: Path, node_fields: str, reply, error: str,
+) -> None:
+    suite = _suite(tmp_path, BOTH_ASSERTS)
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(
+        wf.read_text().replace("nodes:", "budget: {max_cost: 1, policy: stop}\nnodes:")
+        + f"    {node_fields}\n"
+    )
+    case = _eval(suite, CALL, reply)
+    assert [s for s, _ in _statuses(case)] == ["failed", "passed"]
+    assert _calls(store, case["run_id"]) == [[RECORDED]]
+    with sqlite3.connect(store / "binex.db") as con:
+        [(message,)] = con.execute("SELECT error FROM execution_records").fetchall()
+    assert error in message
+
+
+@pytest.mark.parametrize("limit", ["deadline_ms: 300", "heartbeat_timeout_ms: 300"])
+def test_a_tool_stopped_by_a_limit_was_called(
+    tmp_path: Path, store: Path, limit: str,
+) -> None:
+    (tmp_path / "slow_tools_224.py").write_text(
+        "import asyncio\n\nasync def wait_long() -> str:\n    await asyncio.sleep(60)\n"
+    )
+    suite = _suite(tmp_path, "- {type: tool_not_called, tool: wait_long}\n")
+    wf = tmp_path / "flow.yaml"
+    wf.write_text(
+        wf.read_text().replace("builtin://calculator", "python://slow_tools_224.wait_long")
+        + f"    {limit}\n"
+    )
+    case = _eval(suite, _tool_call_response(("wait_long", "{}")))
+    assert _statuses(case) == [("failed", "tool 'wait_long' was called 1 time(s)")]
+    assert _calls(store, case["run_id"]) == [[{
+        "round": 1, "name": "wait_long", "arguments": {}, "result": "",
+        "error": "stopped before it finished",
+    }]]
+
+
 # ---------------------------------------------------------------------------
 # tool_called / tool_not_called
 # ---------------------------------------------------------------------------

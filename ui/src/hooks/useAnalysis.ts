@@ -39,6 +39,8 @@ export interface ToolCall {
   error?: string;
   /** The run that really made the call, when the node reused its output (#223). */
   reused_from?: string;
+  /** Number of the attempt that made the call, when the node was retried after it (#224). */
+  discarded_attempt?: number;
 }
 
 export interface DebugNode {

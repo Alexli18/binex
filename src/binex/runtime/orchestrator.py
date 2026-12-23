@@ -1352,6 +1352,7 @@ class Orchestrator:
         through the dispatcher's ``before_retry`` hook.
         """
         recorded: set[str] = set()
+        calls: list[dict[str, Any]] = []  # of every attempt (#224)
 
         async def record(cost: CostRecord) -> None:
             if node_max is not None:
@@ -1370,11 +1371,12 @@ class Orchestrator:
                 stream_callback=self._stream_callback,
                 before_retry=budget_gate if node_max is not None else None,
                 on_cost=record,
+                tool_calls=calls,
             )
         except ChargedAdapterError as exc:
-            return _NodeOutcome(error=str(exc), tool_calls=exc.tool_calls)  # #223
+            return _NodeOutcome(error=str(exc), tool_calls=calls or exc.tool_calls)  # #223
         except Exception as exc:  # incl. RetryAbortedError (budget veto)
-            return _NodeOutcome(error=str(exc))
+            return _NodeOutcome(error=str(exc), tool_calls=calls or None)
 
         # A dispatcher that doesn't report through on_cost (a replacement or
         # plugin) still gets its final cost recorded.
@@ -1385,13 +1387,18 @@ class Orchestrator:
             if await self._budget_post_check(spec, run_id, node_id, node_max):
                 return _NodeOutcome(
                     error=f"Node '{node_id}': exceeded budget (stop policy)",
+                    tool_calls=calls or None,
                 )
 
+        if calls and result.artifacts:
+            # A cache hit takes the calls from here, so discarded attempts too
+            first = result.artifacts[0]
+            first.metadata = {**(first.metadata or {}), "tool_calls": calls}
         for art in result.artifacts:
             await self.artifact_store.store(art)
         node_artifacts[node_id] = result.artifacts
         meta = result.artifacts[0].metadata if result.artifacts else None
         return _NodeOutcome(
             artifacts=result.artifacts,
-            tool_calls=(meta or {}).get("tool_calls"),  # #155
+            tool_calls=calls or (meta or {}).get("tool_calls"),  # #155
         )

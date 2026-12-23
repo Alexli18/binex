@@ -55,22 +55,23 @@ class Dispatcher:
         stream: bool,
         stream_callback: Callable[[str], None] | None,
         progress: ProgressReporter | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
     ) -> ExecutionResult | list[Artifact]:
-        """Call adapter.execute, forwarding stream/progress to adapters that declare
+        """Call adapter.execute, forwarding the extras to adapters that declare
         the capability (see :class:`~binex.adapters.base.AgentAdapter`)."""
         # The protocol's execute() takes no extras; capable adapters accept them.
         # `is True`, not truthiness: a mock or proxy answers any getattr().
         execute: Any = adapter.execute
-        result: ExecutionResult | list[Artifact]
+        extras: dict[str, Any] = {}
         if stream and getattr(adapter, "supports_streaming", False) is True:
-            result = await execute(
-                task, input_artifacts, trace_id,
-                stream=stream, stream_callback=stream_callback,
-            )
+            extras.update(stream=stream, stream_callback=stream_callback)
         elif progress is not None and getattr(adapter, "supports_progress", False) is True:
-            result = await execute(task, input_artifacts, trace_id, progress=progress)
-        else:
-            result = await adapter.execute(task, input_artifacts, trace_id)
+            extras["progress"] = progress
+        if tool_calls is not None and getattr(adapter, "supports_tool_call_log", False) is True:
+            extras["tool_calls"] = tool_calls
+        result: ExecutionResult | list[Artifact] = await execute(
+            task, input_artifacts, trace_id, **extras,
+        )
         return result
 
     async def dispatch(
@@ -83,6 +84,7 @@ class Dispatcher:
         stream_callback: Callable[[str], None] | None = None,
         before_retry: BeforeRetry | None = None,
         on_cost: OnCost | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
     ) -> ExecutionResult:
         """Run a task with the node's retry policy — the single retry loop.
 
@@ -91,6 +93,10 @@ class Dispatcher:
         *every* attempt as it happens, including attempts discarded for an
         invalid schema; without it those costs are folded into the returned
         result so they are never silently dropped.
+
+        ``tool_calls`` is filled with the tool calls of every attempt, also when
+        this raises (#224). A call of an attempt that was followed by another one
+        has ``discarded_attempt``, the number of its attempt.
         """
         tracer = get_tracer()
         with tracer.start_as_current_span(f"binex.node.{task.node_id}") as span:
@@ -101,6 +107,7 @@ class Dispatcher:
                     task, input_artifacts, trace_id,
                     stream=stream, stream_callback=stream_callback,
                     before_retry=before_retry, on_cost=on_cost,
+                    tool_calls=[] if tool_calls is None else tool_calls,
                 )
                 span.set_attribute("node.status", "completed")
                 return result
@@ -119,6 +126,7 @@ class Dispatcher:
         stream_callback: Callable[[str], None] | None = None,
         before_retry: BeforeRetry | None = None,
         on_cost: OnCost | None = None,
+        tool_calls: list[dict[str, Any]],
     ) -> ExecutionResult:
         adapter = self.get_adapter(task.agent)
         # 0 retries is still one attempt (#191)
@@ -143,21 +151,28 @@ class Dispatcher:
                     veto = await before_retry(attempt)
                     if veto:
                         raise RetryAbortedError(veto)
+                for call in tool_calls:
+                    call.setdefault("discarded_attempt", attempt - 1)
+            made: list[dict[str, Any]] = []
             try:
                 result = await self._execute_with_timeout(
                     adapter, task, input_artifacts, trace_id,
-                    stream, stream_callback,
+                    stream, stream_callback, made,
                 )
+                made = made or _reported_tool_calls(result)
             except (TimeoutError, SchemaValidationError):
                 raise
             except ChargedAdapterError as exc:
                 # Failed, but billed (#157): record the spend, then retry.
                 last_error = exc
+                made = made or exc.tool_calls or []
                 await report(exc.cost)
                 continue
             except Exception as exc:
                 last_error = exc
                 continue
+            finally:
+                tool_calls.extend(dict(call) for call in made)
 
             await report(result.cost)
 
@@ -202,12 +217,13 @@ class Dispatcher:
         trace_id: str,
         stream: bool,
         stream_callback: Callable[[str], None] | None,
+        tool_calls: list[dict[str, Any]] | None = None,
     ) -> ExecutionResult:
         """Execute adapter call with a deadline and/or heartbeat, normalizing type."""
         reporter = self._make_progress_reporter(task)
         coro = self._call_adapter(
             adapter, task, input_artifacts, trace_id,
-            stream, stream_callback, reporter,
+            stream, stream_callback, reporter, tool_calls,
         )
 
         # A TimeoutError of the adapter's own (a slow HTTP call, say) is not our
@@ -247,6 +263,12 @@ class Dispatcher:
         if not isinstance(result, ExecutionResult):
             result = ExecutionResult(artifacts=result)
         return result
+
+
+def _reported_tool_calls(result: ExecutionResult) -> list[dict[str, Any]]:
+    """The calls an adapter without ``supports_tool_call_log`` put on its output."""
+    metadata = result.artifacts[0].metadata if result.artifacts else None
+    return (metadata or {}).get("tool_calls") or []
 
 
 def _validate_schema(
