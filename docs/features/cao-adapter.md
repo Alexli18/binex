@@ -95,7 +95,7 @@ CaoConfig is a nested block under `cao:` on a node (similar to `LoopSpec` on `lo
 | `output_format` | `auto` / `json` / `text` | `auto` | How to parse agent stdout. `auto` tries JSON first, falls back to text. `json` requires valid JSON (fails otherwise). `text` returns raw stdout. |
 | `output_field` | string or null | `null` | JSONPath expression (must start with `$.`) to extract a specific field from JSON output. Only valid when `output_format` is `json`. |
 | `timeout_minutes` | integer | `60` | Maximum execution time in minutes before `CAOTimeoutError`. Must be >= 1. |
-| `max_human_prompts` | integer | `3` | Maximum number of human-in-the-loop prompts per node execution. Prevents infinite prompt loops when agent repeatedly asks for input. |
+| `max_human_prompts` | integer | `10` | Maximum number of human-in-the-loop prompts per node execution. Prevents infinite prompt loops when agent repeatedly asks for input. |
 
 ### Validation Rules
 
@@ -192,7 +192,8 @@ When a CAO agent reaches `waiting_user_answer` status, Binex prompts the user fo
 
 - **CLI**: falls back to `click.prompt()` for interactive input
 - **Web UI**: emits a `cao:waiting_input` SSE event, which opens `CaoInputModal` in the browser
-- **Limit**: `max_human_prompts` (default 3) per node execution — prevents infinite prompt loops
+- **Limit**: `max_human_prompts` (default 10) questions per node execution — prevents infinite prompt loops
+- **Timeout**: in the Web UI, the time a question waits for its answer counts towards `timeout_minutes`
 - **API**: `POST /api/v1/cao/terminals/{id}/input` forwards the user's response to the CAO terminal
 
 After receiving input, the adapter resumes polling until the agent completes or asks again (up to the limit).

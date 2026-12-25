@@ -129,8 +129,8 @@ Artifact(
 
 Cost is computed with a best-effort cascade:
 
-1. **Explicit span attribute**: `llm.token_count.total_cost` or `gen_ai.usage.total_cost` → use directly.
-2. **Token counts + model**: pass to `litellm.completion_cost(model, prompt_tokens, completion_tokens)`.  If litellm does not recognise the model, this returns 0 and the source is set accordingly.
+1. **Explicit span attribute**: `llm.token_count.total_cost` or `gen_ai.usage.total_cost` → use directly, `source="agent_report"`.
+2. **Token counts + model**: priced with `cost_simulation.price_tokens()` (litellm's price list, then the OpenRouter catalog) → `source="llm_tokens"`. Without a known price the cost is 0 and `source="llm_tokens_unavailable"`.
 3. **No attributes**: no `CostRecord` is created for this span.
 
 ```python
@@ -139,13 +139,13 @@ CostRecord(
     node_id=task_id,
     model=model_name,
     cost=computed_cost,
-    source="otel-import" | "llm_tokens_unavailable",
+    source="agent_report" | "llm_tokens" | "llm_tokens_unavailable",
     prompt_tokens=...,
     completion_tokens=...,
 )
 ```
 
-`source="llm_tokens_unavailable"` follows the pattern established in the native cost tracker when `litellm.completion_cost()` cannot determine a price.
+`source="llm_tokens_unavailable"` follows the pattern established in the native cost tracker when no price is known.
 
 ---
 

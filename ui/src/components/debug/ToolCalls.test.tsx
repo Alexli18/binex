@@ -57,6 +57,13 @@ describe('ToolCalls', () => {
     expect(screen.getByText(/Only the first 2000 characters/)).toBeInTheDocument();
   });
 
+  it('marks the calls of a discarded attempt', () => {
+    show([call({ discarded_attempt: 1 }), call()]);
+    const [discarded, final] = within(screen.getByTestId('tool-calls')).getAllByRole('listitem');
+    expect(within(discarded).getByText('Attempt 1, discarded')).toBeInTheDocument();
+    expect(within(final).queryByText(/discarded/)).not.toBeInTheDocument();
+  });
+
   it('links a reused call to the run that made it', () => {
     show([call({ reused_from: 'run_1' }), call()]);
     expect(screen.getAllByText(/Not called again/)).toHaveLength(1);

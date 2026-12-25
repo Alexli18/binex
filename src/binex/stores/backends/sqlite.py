@@ -50,6 +50,7 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     # The table itself is created in initialize(); the entry makes its arrival a
     # version of the schema, so that an existing database is backed up first.
     ("calibration_reports", "items", "TEXT"),          # #180
+    ("execution_records", "output_run_id", "TEXT"),    # #235
 ]
 
 
@@ -455,8 +456,8 @@ class SqliteExecutionStore:
             """INSERT INTO execution_records (id, run_id, task_id, parent_task_id,
                agent_id, status, input_artifact_refs, output_artifact_refs,
                prompt, model, tool_calls, latency_ms, timestamp, trace_id, error,
-               trace_events, requested_model, actual_model, assertions)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               trace_events, requested_model, actual_model, assertions, output_run_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 execution_record.id,
                 execution_record.run_id,
@@ -481,6 +482,7 @@ class SqliteExecutionStore:
                 json.dumps([a.model_dump(mode="json") for a in execution_record.assertions])
                 if execution_record.assertions is not None
                 else None,
+                execution_record.output_run_id,
             ),
         )
         await db.commit()
@@ -721,6 +723,7 @@ class SqliteExecutionStore:
             requested_model=row[16] if len(row) > 16 else None,
             actual_model=row[17] if len(row) > 17 else None,
             assertions=json.loads(row[18]) if len(row) > 18 and row[18] else None,
+            output_run_id=row[19] if len(row) > 19 else None,
         )
 
     # ------------------------------------------------------------------

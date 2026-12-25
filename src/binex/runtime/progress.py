@@ -12,6 +12,8 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
+CANCEL_WAIT_S = 1.0
+
 
 class ProgressReporter:
     """Handed to a node's handler as ``report_progress(fraction, message)``.
@@ -45,6 +47,12 @@ class HeartbeatTimeoutError(TimeoutError):
     """Raised when a node produces no progress within its heartbeat window."""
 
 
+async def _cancel(task: asyncio.Future[Any]) -> None:
+    """Cancel *task* and give it a moment to unwind, but do not hang on it."""
+    task.cancel()
+    await asyncio.wait({task}, timeout=CANCEL_WAIT_S)
+
+
 async def run_with_heartbeat(
     coro: asyncio.Future[Any] | asyncio.Task[Any],
     reporter: ProgressReporter,
@@ -75,11 +83,11 @@ async def run_with_heartbeat(
         except TimeoutError:
             idle = loop.time() - reporter.last_beat
             if idle >= heartbeat_timeout_s:
-                task.cancel()
+                await _cancel(task)
                 raise HeartbeatTimeoutError(
                     f"no progress for {heartbeat_timeout_s:.0f}s"
                 ) from None
             if deadline is not None and loop.time() >= deadline:
-                task.cancel()
+                await _cancel(task)
                 raise TimeoutError("deadline exceeded") from None
             # A recent heartbeat kept it alive — keep waiting.

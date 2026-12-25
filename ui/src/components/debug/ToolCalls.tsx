@@ -26,6 +26,9 @@ function Call({ call }: { call: ToolCall }) {
         <span className="shrink-0 text-[#80808a]">Round {call.round}</span>
         <span className="min-w-0 break-all font-mono font-semibold">{call.name}</span>
         {call.error != null && <VerdictBadge value="error" />}
+        {call.discarded_attempt != null && (
+          <span className="shrink-0 text-[#80808a]">Attempt {call.discarded_attempt}, discarded</span>
+        )}
       </div>
       {call.error != null && (
         <p className="whitespace-pre-wrap break-words font-mono text-red-400">{call.error}</p>

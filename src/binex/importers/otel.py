@@ -11,7 +11,7 @@ Supported semantic conventions:
 - OpenLLMetry / Traceloop (``gen_ai.*``) — standard OTLP AI semconv
 
 No new runtime dependencies — uses ``json`` (stdlib) only.
-``litellm.completion_cost`` is imported lazily and degrades gracefully.
+litellm (prices) is imported lazily; an unknown price is recorded as such.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 from binex.models.artifact import Artifact, Lineage
-from binex.models.cost import CostRecord
+from binex.models.cost import CostRecord, CostSource
 from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 from binex.stores.artifact_store import ArtifactStore
@@ -235,32 +235,23 @@ def _cost_record(call: _LlmCall, run_id: str, task_id: str) -> CostRecord | None
     """Spend of *call*; None when the span says nothing about it."""
     if call.cost is None and call.prompt_tokens is None and call.model is None:
         return None
-    cost = 0.0
-    source = "otel-import"
-    if call.cost is not None:
-        cost = call.cost
-    elif call.prompt_tokens is not None and call.model is not None:
-        try:
-            import litellm
+    cost = call.cost
+    source: CostSource = "agent_report"
+    if cost is None:
+        source = "llm_tokens"
+        if call.prompt_tokens is not None and call.model is not None:
+            from binex.cost_simulation import price_tokens  # imports litellm
 
-            from binex.llm_runtime import quiet_litellm
-            quiet_litellm()
-            cost = litellm.completion_cost(
-                model=call.model,
-                prompt_tokens=call.prompt_tokens,
-                completion_tokens=call.completion_tokens or 0,
-            )
-        except Exception:  # noqa: BLE001
-            source = "llm_tokens_unavailable"
-    else:
-        source = "llm_tokens_unavailable"
+            cost = price_tokens(call.model, call.prompt_tokens, call.completion_tokens or 0)
+        if cost is None:
+            cost, source = 0.0, "llm_tokens_unavailable"
     return CostRecord(
         id=f"{run_id}-cost-{task_id}",
         run_id=run_id,
         task_id=task_id,
         model=call.model,
         cost=cost,
-        source=source,  # type: ignore[arg-type]
+        source=source,
         prompt_tokens=call.prompt_tokens,
         completion_tokens=call.completion_tokens,
     )

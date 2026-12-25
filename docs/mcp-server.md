@@ -164,13 +164,14 @@ Returns the full `EvalResult` dict including per-case verdicts, assert results, 
 ```
 Parameters:
   artifact_id     The artifact ID to fetch (visible in debug_node output)
+  run_id          Optional. The run that made or reused it; several runs can have the same artifact ID
 ```
 
 Returns `{"id", "run_id", "type", "content", "lineage"}`. Content is **not truncated** — use this tool when other tools show a truncation notice.
 
 ## Notes
 
-- **Response truncation**: all tools except `get_artifact` truncate artifact content at 4 000 characters. Truncated values include a suffix of the form `... [truncated N chars — use get_artifact('<id>') for full content]`.
+- **Response truncation**: all tools except `get_artifact` truncate artifact content at 4 000 characters. Truncated values include a suffix of the form `... [truncated N chars — use get_artifact('<id>', run_id='<run>') for full content]`.
 - **Error shape**: on failure, tools return `{"error": "<human message>", "code": "<error_code>"}` with the MCP result's `isError` flag set, where `code` is one of: `not_found`, `invalid_input`, `unsupported`, `workflow_drift` (`replay_node` on a changed workflow — see `allow_drift`), `execution_error`.
 - **Store isolation**: the server reads and writes the same `.binex/` directory as the CLI. Run the server from your project root so it finds the correct stores.
 - **Logging**: all server-side logs go to stderr and do not interfere with the JSON-RPC framing on stdout.

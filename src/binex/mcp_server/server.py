@@ -241,15 +241,16 @@ async def eval_run(suite_path: str) -> CallToolResult:
 
 
 @mcp.tool()
-async def get_artifact(artifact_id: str) -> CallToolResult:
+async def get_artifact(artifact_id: str, run_id: str | None = None) -> CallToolResult:
     """Return the full (untruncated) content of an artifact.
 
     This is the only tool that returns content without the 4 000-char limit.
     Use this when a ``debug_node`` response shows a ``[truncated ...]`` suffix.
+    Pass ``run_id`` too: several runs can have the same artifact id.
     """
     exec_store, art_store = _get_stores()
     try:
-        return _result(await _t.get_artifact(exec_store, art_store, artifact_id))
+        return _result(await _t.get_artifact(exec_store, art_store, artifact_id, run_id))
     finally:
         try:
             await exec_store.close()

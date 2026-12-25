@@ -243,6 +243,7 @@ class ReplayEngine:
                 status=TaskStatus.COMPLETED,
                 input_artifact_refs=orig_rec.input_artifact_refs,
                 output_artifact_refs=orig_rec.output_artifact_refs,
+                output_run_id=orig_rec.output_run_id,
                 latency_ms=0,
                 trace_id=trace_id,
                 tool_calls=reused_tool_calls(orig_rec.tool_calls, orig_rec.run_id),

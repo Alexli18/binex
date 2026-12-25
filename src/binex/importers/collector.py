@@ -8,6 +8,7 @@ HTTP endpoints:
 Finalisation triggers (per trace buffer):
   - Root span received AND quiet period (default 10 s) since last span arrival
   - Hard timeout (default 300 s) regardless — status set to "partial"
+  - Shutdown — status set to "partial" unless the root span was received
 """
 
 from __future__ import annotations
@@ -42,7 +43,10 @@ class TraceBuffer:
     scope_name: str = ""
     last_activity: float = field(default_factory=time.monotonic)
     created_at: float = field(default_factory=time.monotonic)
-    finalized: bool = False
+
+
+# Late spans of a finalised trace are refused by its id; so many ids are kept
+_KNOWN_TRACES = 10_000
 
 
 class TraceCollector:
@@ -56,6 +60,9 @@ class TraceCollector:
         self._quiet_period = quiet_period
         self._hard_timeout = hard_timeout
         self._buffers: dict[str, TraceBuffer] = {}
+        self._finalized: dict[str, None] = {}  # ids of the latest ones, oldest first
+        self._finalized_count = 0
+        self._stopping = asyncio.Event()
         self._lock = asyncio.Lock()
 
     async def add(self, resource_spans: list[dict[str, Any]]) -> int:
@@ -75,13 +82,13 @@ class TraceCollector:
     ) -> bool:
         """Buffer one span; False if its trace is already finalised."""
         trace_id = span.get("traceId", "unknown")
+        if trace_id in self._finalized:
+            return False
         if trace_id not in self._buffers:
             self._buffers[trace_id] = TraceBuffer(
                 trace_id=trace_id, resource_attrs=resource_attrs, scope_name=scope_name,
             )
         buf = self._buffers[trace_id]
-        if buf.finalized:
-            return False
         buf.spans.append(span)
         buf.last_activity = time.monotonic()
         parent = span.get("parentSpanId", "")
@@ -92,16 +99,25 @@ class TraceCollector:
     async def counts(self) -> tuple[int, int]:
         """Number of pending and of finalised traces."""
         async with self._lock:
-            finalized = sum(1 for b in self._buffers.values() if b.finalized)
-            return len(self._buffers) - finalized, finalized
+            return len(self._buffers), self._finalized_count
 
     async def watch(self) -> None:
-        """Finalise traces as they become due; runs until cancelled."""
+        """Finalise traces as they become due, and the pending ones after :meth:`stop`."""
         poll_interval = min(1.0, self._quiet_period / 2) if self._quiet_period > 0 else 0.05
         while True:
-            await asyncio.sleep(poll_interval)
+            stopping = self._stopping.is_set()  # then this is the last pass
             for trace_id, partial in await self._due():
                 await self._finalise(trace_id, partial=partial)
+            if stopping:
+                return
+            try:
+                await asyncio.wait_for(self._stopping.wait(), poll_interval)
+            except TimeoutError:
+                pass
+
+    def stop(self) -> None:
+        """Let :meth:`watch` store what is pending and return."""
+        self._stopping.set()
 
     async def _due(self) -> list[tuple[str, bool]]:
         """Traces to finalise now, each with whether it is only partial."""
@@ -109,9 +125,9 @@ class TraceCollector:
         due: list[tuple[str, bool]] = []
         async with self._lock:
             for trace_id, buf in self._buffers.items():
-                if buf.finalized:
-                    continue
-                if now - buf.created_at >= self._hard_timeout:
+                if self._stopping.is_set():
+                    due.append((trace_id, not buf.root_seen))
+                elif now - buf.created_at >= self._hard_timeout:
                     due.append((trace_id, True))
                 elif buf.root_seen and now - buf.last_activity >= self._quiet_period:
                     due.append((trace_id, False))
@@ -120,13 +136,13 @@ class TraceCollector:
     async def _finalise(self, trace_id: str, partial: bool = False) -> None:
         """Convert the buffered spans and write them to the stores."""
         async with self._lock:
-            buf = self._buffers.get(trace_id)
-            if buf is None or buf.finalized:
+            buf = self._buffers.pop(trace_id, None)
+            if buf is None:
                 return
-            buf.finalized = True
-
-        if not buf.spans:
-            return
+            self._finalized[trace_id] = None
+            self._finalized_count += 1
+            if len(self._finalized) > _KNOWN_TRACES:
+                del self._finalized[next(iter(self._finalized))]
 
         from binex.importers.otel import convert_trace, save_trace
 
@@ -135,14 +151,16 @@ class TraceCollector:
             "scopeSpans": [{"scope": {"name": buf.scope_name}, "spans": buf.spans}],
         }]
         try:
-            result = convert_trace(
-                resource_spans, source="otel-collector-partial" if partial else "otel-import",
+            # In a thread: pricing may import litellm and fetch a price list
+            result = await asyncio.to_thread(
+                convert_trace, resource_spans,
+                source="otel-collector-partial" if partial else "otel-import",
             )
             if partial:
                 result.run_summary = result.run_summary.model_copy(
                     update={"status": "partial"}
                 )
-                result.warnings.append("Trace finalised by hard timeout (partial).")
+                result.warnings.append("Trace finalised by hard timeout or shutdown (partial).")
 
             await save_trace(result, self._exec_store, self._art_store)
 
@@ -201,6 +219,8 @@ def create_collector_app(
 ) -> Any:
     """Return a FastAPI app that collects OTLP spans and finalises traces.
 
+    On shutdown it stores the pending traces and closes *exec_store*.
+
     Args:
         exec_store: ExecutionStore instance for persisting runs/records.
         art_store: ArtifactStore instance for persisting artifacts.
@@ -212,8 +232,14 @@ def create_collector_app(
     @asynccontextmanager
     async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         task = asyncio.create_task(collector.watch())
-        yield
-        task.cancel()
+        try:
+            yield
+        finally:
+            collector.stop()
+            try:
+                await task
+            finally:
+                await exec_store.close()
 
     app = FastAPI(title="Binex OTel Collector", version="1.0.0", lifespan=_lifespan)
 
@@ -234,4 +260,4 @@ def create_collector_app(
     return app
 
 
-__all__ = ["TraceBuffer", "create_collector_app"]
+__all__ = ["TraceBuffer", "TraceCollector", "create_collector_app"]

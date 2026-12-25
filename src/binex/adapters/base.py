@@ -45,7 +45,10 @@ class AgentAdapter(Protocol):
     * ``supports_streaming`` — ``execute`` accepts ``stream=`` and
       ``stream_callback=`` keyword arguments;
     * ``supports_progress`` — ``execute`` accepts a ``progress=``
-      :class:`~binex.runtime.progress.ProgressReporter`.
+      :class:`~binex.runtime.progress.ProgressReporter`;
+    * ``supports_tool_call_log`` — ``execute`` accepts a ``tool_calls=`` list and
+      adds every tool call to it as it happens, so that the calls are known even
+      when the attempt is stopped halfway (#224).
     """
 
     async def execute(

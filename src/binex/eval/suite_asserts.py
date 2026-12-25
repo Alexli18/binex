@@ -67,6 +67,9 @@ def _eval_tool(
 
     Without ``node`` every node of the run is searched: tools are usually
     called by intermediate nodes, not by the terminal ones content asserts use.
+
+    A tool that ran in a discarded attempt was called, so ``tool_not_called``
+    counts it; it did not lead to the output, so ``tool_called`` does not (#224).
     """
     t = assert_def.type
     if assert_def.node is not None:
@@ -85,8 +88,9 @@ def _eval_tool(
             assert_index=idx, type=t, status="passed" if ok else "failed",
             reason="" if ok else f"tool '{assert_def.tool}' was called {len(named)} time(s)",
         )
+    final = [c for c in named if c.get("discarded_attempt") is None]
     matching = [
-        c for c in named
+        c for c in final
         if (assert_def.args is None or _args_match(assert_def.args, c.get("arguments")))
         and (assert_def.result_contains is None
              or assert_def.result_contains in str(c.get("result", "")))
@@ -99,6 +103,8 @@ def _eval_tool(
     low = 1 if assert_def.min_calls is None else assert_def.min_calls
     count = len(matching)
     called = f"tool '{assert_def.tool}' was called {count} time(s){qualifier}"
+    if len(named) > len(final):
+        called += f" (not counting {len(named) - len(final)} in discarded attempts)"
     if count < low:
         return AssertResult(assert_index=idx, type=t, status="failed",
                             reason=f"{called}, expected at least {low}")

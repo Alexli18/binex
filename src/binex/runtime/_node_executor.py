@@ -50,6 +50,7 @@ async def record_execution(
     actual_model: str | None = None,
     tool_calls: list[dict[str, Any]] | None = None,
     assertions: list[AssertionResult] | None = None,
+    output_run_id: str | None = None,
 ) -> None:
     """Create and store an ExecutionRecord."""
     record = ExecutionRecord(
@@ -60,6 +61,7 @@ async def record_execution(
         status=status,
         input_artifact_refs=[a.id for a in input_artifacts],
         output_artifact_refs=[a.id for a in output_artifacts],
+        output_run_id=output_run_id,
         latency_ms=latency_ms,
         trace_id=trace_id,
         error=error,
