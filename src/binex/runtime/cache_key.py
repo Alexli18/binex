@@ -37,8 +37,13 @@ def compute_cache_key(
     input_artifacts: list[Artifact],
     *,
     version: int = CACHE_VERSION,
+    occurrence: int = 1,
 ) -> str:
-    """Deterministic hash over everything that determines a node's output."""
+    """Deterministic hash over everything that determines a node's output.
+
+    *occurrence*: which time the node asks for exactly this in one run. A loop that
+    repeats a node wants another answer, not the one it just rejected (#247).
+    """
     material = {
         "version": version,
         "agent": task.agent,
@@ -50,5 +55,7 @@ def compute_cache_key(
         "tools": task.tools,
         "input_artifacts": [_artifact_fingerprint(a) for a in input_artifacts],
     }
+    if occurrence > 1:  # the first one keeps the key it had before #247
+        material["occurrence"] = occurrence
     blob = json.dumps(material, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()
