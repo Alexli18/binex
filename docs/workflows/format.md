@@ -296,6 +296,10 @@ binex run pipeline.yaml --cache      # iteration mode: cache every node this run
 binex run pipeline.yaml --offline    # run ONLY from cache; a miss fails the node
 ```
 
+In a loop, a node may ask for exactly the same thing again. Such a repeat is not
+served from the round before: each one has its own cache entry, and the next run
+takes every round from the cache.
+
 `--offline` (implies `--cache`) is the VCR-style mode: record once, then iterate
 on downstream logic for free and without network access. Clear the cache with
 [`binex clean cache`](../cli/clean.md).

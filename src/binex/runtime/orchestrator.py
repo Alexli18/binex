@@ -7,6 +7,7 @@ import contextlib
 import logging
 import os
 import uuid
+from collections import Counter
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -102,6 +103,7 @@ class Orchestrator:
         self.dispatcher = dispatcher
         self._pending_feedback: dict[str, list[Artifact]] = {}
         self._used_artifact_ids: dict[str, set[str]] = {}  # node_id -> ids (#235)
+        self._cache_requests: Counter[tuple[str, str]] = Counter()  # (node_id, key) (#247)
         self._active_run = False
         # Dynamic fan-out (#77): per-run foreach bookkeeping.
         self._foreach_groups: dict[str, Any] = {}  # aggregator_id -> ForeachGroup
@@ -245,6 +247,7 @@ class Orchestrator:
         self._tolerated_failures = set()
         self._pending_feedback = {}
         self._used_artifact_ids = {}
+        self._cache_requests = Counter()
 
         # Judge spend (#147): recorded, and checked against the budget per call.
         # Only built when a node has a judge — it pulls in litellm (slow import).
@@ -962,7 +965,11 @@ class Orchestrator:
         if cacheable:
             from binex.runtime.cache_key import compute_cache_key
 
-            cache_key = compute_cache_key(task, input_artifacts)
+            request = (node_id, compute_cache_key(task, input_artifacts))
+            self._cache_requests[request] += 1
+            cache_key = compute_cache_key(
+                task, input_artifacts, occurrence=self._cache_requests[request],
+            )
             hit = await self._load_cache(cache_key)
             if hit is not None:
                 await self._apply_cache_hit(
@@ -1264,7 +1271,10 @@ class Orchestrator:
             r for r in await self.execution_store.list_records(entry.run_id)
             if r.task_id == entry.node_id and r.status == TaskStatus.COMPLETED
         ]
-        return reused_assertions(source[-1]) if source else None
+        # A looping node has several records (#247). The last step of a pattern
+        # records the pattern's result, not its own reply: then take the last one.
+        own = [r for r in source if r.output_artifact_refs == entry.artifact_ids]
+        return reused_assertions((own or source)[-1]) if source else None
 
     async def _fail_cache_offline(
         self,
