@@ -123,7 +123,7 @@ def create_app(config: Any) -> Any:
 
 @gateway.command("status")
 @click.option(
-    "--gateway", "gateway_url", default="http://localhost:8420",
+    "--gateway", "gateway_url", default="http://localhost:8421",
     help="Gateway URL to query.",
 )
 @click.option("--json", "json_out", is_flag=True, help="Output as JSON.")
@@ -163,7 +163,7 @@ def status_cmd(gateway_url: str, json_out: bool) -> None:
 
 @gateway.command("agents")
 @click.option(
-    "--gateway", "gateway_url", default="http://localhost:8420",
+    "--gateway", "gateway_url", default="http://localhost:8421",
     help="Gateway URL to query.",
 )
 @click.option("--json", "json_out", is_flag=True, help="Output as JSON.")

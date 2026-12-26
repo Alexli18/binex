@@ -162,7 +162,7 @@ class TestGatewayStatus:
             result = runner.invoke(cli, ["gateway", "status"])
 
         assert result.exit_code == 0, result.output
-        assert "http://localhost:8420" in result.output
+        assert "http://localhost:8421" in result.output
         assert "healthy" in result.output
         assert "3 total" in result.output
 
@@ -180,7 +180,7 @@ class TestGatewayStatus:
 
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)
-        assert data["gateway"] == "http://localhost:8420"
+        assert data["gateway"] == "http://localhost:8421"
         assert data["status"] == "healthy"
         assert data["agents_total"] == 2
 
@@ -207,7 +207,7 @@ class TestGatewayStatus:
 
         assert result.exit_code == 1
         assert "Cannot connect" in result.output
-        assert "http://localhost:8420" in result.output
+        assert "http://localhost:8421" in result.output
 
 
 # ---------------------------------------------------------------------------

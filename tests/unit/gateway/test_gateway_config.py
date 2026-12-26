@@ -25,7 +25,7 @@ class TestGatewayConfigDefaults:
     def test_minimal_config(self):
         cfg = GatewayConfig()
         assert cfg.host == "127.0.0.1"
-        assert cfg.port == 8420
+        assert cfg.port == 8421
         assert cfg.auth is None
         assert cfg.agents == []
         assert cfg.fallback is not None

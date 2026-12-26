@@ -1,11 +1,13 @@
-"""Tests for the gateway API endpoints (subprocess start/stop/process-status)."""
+"""Tests for the gateway API endpoints (stop/process-status).
+
+Starting is tested with a real process: tests/integration/test_ui_gateway_page.py.
+"""
 
 from __future__ import annotations
 
 import signal
 import subprocess
-import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -44,38 +46,6 @@ async def test_process_status_running(client):
     resp = await client.get("/api/v1/gateway/process-status")
 
     assert resp.json() == {"running": True, "pid": 8421}
-
-
-@pytest.mark.asyncio
-async def test_start_spawns_subprocess_with_options(client):
-    proc = _mock_proc(pid=321)
-    with patch(
-        "binex.ui.api.gateway.subprocess.Popen", return_value=proc
-    ) as popen:
-        resp = await client.post(
-            "/api/v1/gateway/start",
-            json={"config": "gw.yaml", "host": "0.0.0.0", "port": 9000},
-        )
-
-    assert resp.json() == {"status": "started", "pid": 321}
-    assert popen.call_args[0][0] == [
-        sys.executable, "-m", "binex", "gateway",
-        "--config", "gw.yaml", "--host", "0.0.0.0", "--port", "9000",
-    ]
-
-
-@pytest.mark.asyncio
-async def test_start_twice_reports_already_running(client):
-    proc = _mock_proc(pid=321)
-    with patch(
-        "binex.ui.api.gateway.subprocess.Popen", return_value=proc
-    ) as popen:
-        first = await client.post("/api/v1/gateway/start", json={})
-        second = await client.post("/api/v1/gateway/start", json={})
-
-    assert first.json()["status"] == "started"
-    assert second.json() == {"status": "already_running", "pid": 321}
-    assert popen.call_count == 1
 
 
 @pytest.mark.asyncio

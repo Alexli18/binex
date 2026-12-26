@@ -10,6 +10,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+DEFAULT_PORT = 8421  # next to `binex ui` (8420), so that both can run with their defaults
+
 
 class ApiKeyEntry(BaseModel):
     """A single API key credential."""
@@ -98,7 +100,7 @@ class GatewayConfig(BaseModel):
     """Central gateway configuration loaded from gateway.yaml."""
 
     host: str = "127.0.0.1"
-    port: int = 8420
+    port: int = DEFAULT_PORT
     auth: AuthConfig | None = None
     agents: list[AgentEntry] = Field(default_factory=list)
     fallback: FallbackConfig = Field(default_factory=FallbackConfig)

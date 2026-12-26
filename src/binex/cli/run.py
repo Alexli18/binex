@@ -40,7 +40,7 @@ Examples:
 @click.option("--stream/--no-stream", "stream_out", default=None,
               help="Stream LLM output tokens (auto-enabled in TTY, use --no-stream to disable)")
 @click.option("--gateway", "gateway_url", default=None,
-              help="A2A Gateway URL for routing a2a:// agents (e.g. http://localhost:8420)")
+              help="A2A Gateway URL for routing a2a:// agents (e.g. http://localhost:8421)")
 @click.option("--cache", is_flag=True,
               help="Reuse cached results for unchanged nodes (iteration mode)")
 @click.option("--offline", is_flag=True,

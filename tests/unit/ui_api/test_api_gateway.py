@@ -21,54 +21,6 @@ def client():
 
 
 class TestGatewayStart:
-    def test_start_launches_subprocess(self):
-        mock_proc = MagicMock()
-        mock_proc.pid = 12345
-        mock_proc.poll.return_value = None
-
-        with (
-            patch("binex.ui.api.gateway._gateway_process", None),
-            patch("binex.ui.api.gateway.subprocess.Popen", return_value=mock_proc) as mock_popen,
-        ):
-            app = FastAPI()
-            app.include_router(router, prefix="/api/v1")
-            client = TestClient(app)
-
-            resp = client.post("/api/v1/gateway/start", json={})
-            assert resp.status_code == 200
-            data = resp.json()
-            assert data["status"] == "started"
-            assert data["pid"] == 12345
-            mock_popen.assert_called_once()
-
-    def test_start_with_config_options(self):
-        mock_proc = MagicMock()
-        mock_proc.pid = 99
-        mock_proc.poll.return_value = None
-
-        with (
-            patch("binex.ui.api.gateway._gateway_process", None),
-            patch("binex.ui.api.gateway.subprocess.Popen", return_value=mock_proc) as mock_popen,
-        ):
-            app = FastAPI()
-            app.include_router(router, prefix="/api/v1")
-            client = TestClient(app)
-
-            resp = client.post("/api/v1/gateway/start", json={
-                "config": "gw.yaml",
-                "host": "0.0.0.0",
-                "port": 9000,
-            })
-            assert resp.status_code == 200
-
-            cmd = mock_popen.call_args[0][0]
-            assert "--config" in cmd
-            assert "gw.yaml" in cmd
-            assert "--host" in cmd
-            assert "0.0.0.0" in cmd
-            assert "--port" in cmd
-            assert "9000" in cmd
-
     def test_start_already_running(self):
         mock_proc = MagicMock()
         mock_proc.pid = 555

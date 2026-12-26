@@ -8,8 +8,13 @@
 - The Debug view of a run shows the tool calls an LLM node made: round, name, arguments, result and error. `GET /api/v1/runs/{id}/debug` returns them as `tool_calls`. (#179)
 - `defaults.deadline_ms: null` switches the deadline off. `binex run` and `binex validate` warn when a `defaults` block without `deadline_ms` brings the built-in 120 s with it. The limits themselves have not changed. (#217)
 
+### Changes
+
+- **`binex gateway` listens on port 8421 by default, no longer on 8420.** 8420 is also the default of `binex ui`, so the two could not run side by side. `binex gateway status` and `binex gateway agents` ask 8421 as well. If you rely on the old port, set `port: 8420` in `gateway.yaml`. (#250)
+
 ### Fixes
 
+- The Gateway page of the web UI works. It looked for the gateway on a fixed port that the gateway did not use, "Start Gateway" started it on the port of the UI itself, where it stopped at once without a word, and the list of agents was always empty. The page now takes the address and the API key from the project's `gateway.yaml`, lists the agents, and says why a gateway cannot be reached or started. Its example of a `gateway.yaml` had fields that the gateway does not read. (#250)
 - Binex can use its own gateway when API keys are on. A project with a `gateway.yaml` that has an `auth` block failed on every `a2a://` node; the gateway embedded in `binex run` no longer asks for a key. For a standalone gateway, `binex run --gateway` and `binex gateway agents` send the key from the new variable `BINEX_GATEWAY_API_KEY`. (#244)
 - A loop makes progress with the node cache on. If the repeated node had the same prompt and inputs as in the round before, `--cache` and `cache: true` gave it the answer that had just been rejected, until `max_iterations` accepted that answer and the run ended as `completed`. Each repeat now has its own cache entry, so the next run takes every round from the cache. Existing entries stay valid for the first round; `--offline` needs one new recording of such a loop. A cached round also shows its own assertion results, not those of the last round. (#247)
 - Every round of a loop keeps its output. With adapters that name an artifact after its node (LangChain, CrewAI, AutoGen, CAO), the next round overwrote the last one, so the Debug view, lineage and the node cache showed the final output for every round. From the second round on, the id gets the round: `writer_output`, `writer_output-r2`, `writer_output-r3`. Runs without loops are unchanged. **If a chain or plugin looks up its inputs by artifact id inside a loop, expect the new ids.** (#235)

@@ -91,7 +91,7 @@ for more:
 | Web UI in Docker (`docker-compose.webui.yml`) | 8420 | none | `BINEX_BIND_ADDRESS=0.0.0.0` |
 | Reference agents (`binex dev`) | 8001–8004 | optional token | `BINEX_BIND_ADDRESS=0.0.0.0` |
 | Ollama, LiteLLM proxy, registry (`binex dev`) | 11434, 4000, 8000 | none | not supported |
-| `binex gateway` | 8420 | optional API keys | `host` in `gateway.yaml` or `--host` |
+| `binex gateway` | 8421 | optional API keys | `host` in `gateway.yaml` or `--host` |
 | `binex collect` | 4318 | none | `--host 0.0.0.0` |
 
 Whoever reaches the Web UI can create and run workflows with your API keys. If

@@ -33,20 +33,20 @@ When invoked without a subcommand, `binex gateway` starts the server. Use `statu
 |---|---|---|
 | `--config` | `Path` | Path to `gateway.yaml` config file. If omitted, searches `.binex/gateway.yaml` then `./gateway.yaml`. |
 | `--host` | `string` | Override bind host (default from config: `127.0.0.1`). |
-| `--port` | `int` | Override bind port (default from config: `8420`). |
+| `--port` | `int` | Override bind port (default from config: `8421`). |
 
 ### status
 
 | Option | Type | Description |
 |---|---|---|
-| `--gateway` | `URL` | Gateway URL to query (default: `http://localhost:8420`). |
+| `--gateway` | `URL` | Gateway URL to query (default: `http://localhost:8421`). |
 | `--json` | flag | Output as JSON. |
 
 ### agents
 
 | Option | Type | Description |
 |---|---|---|
-| `--gateway` | `URL` | Gateway URL to query (default: `http://localhost:8420`). |
+| `--gateway` | `URL` | Gateway URL to query (default: `http://localhost:8421`). |
 | `--json` | flag | Output as JSON. |
 
 ## Starting the Gateway
@@ -54,7 +54,7 @@ When invoked without a subcommand, `binex gateway` starts the server. Use `statu
 ```bash
 $ binex gateway --config gateway.yaml
 
-A2A Gateway starting on 127.0.0.1:8420
+A2A Gateway starting on 127.0.0.1:8421
   Auth: api_key (2 keys configured)
   Agents: 3 registered
   Health check: every 30s
@@ -81,7 +81,7 @@ Error: No gateway config found. Provide --config or create gateway.yaml.
 
 ```yaml
 host: "127.0.0.1"   # "0.0.0.0" opens the gateway to the network; keep the auth block then
-port: 8420
+port: 8421
 
 auth:
   type: api_key
@@ -128,7 +128,7 @@ the `X-API-Key` header. Binex sends the key from `BINEX_GATEWAY_API_KEY`:
 
 ```bash
 export BINEX_GATEWAY_API_KEY="$GATEWAY_DEV_KEY"
-binex run workflow.yaml --gateway http://localhost:8420
+binex run workflow.yaml --gateway http://localhost:8421
 binex gateway agents
 ```
 
@@ -144,7 +144,7 @@ for no key: it runs inside `binex run` itself and is not reachable from outside.
 ```bash
 $ binex gateway status
 
-Gateway: http://localhost:8420
+Gateway: http://localhost:8421
 Status: healthy
 Agents: 3 total (3 alive, 0 degraded, 0 down)
 ```
@@ -157,7 +157,7 @@ $ binex gateway status --json
 
 ```json
 {
-  "gateway": "http://localhost:8420",
+  "gateway": "http://localhost:8421",
   "status": "healthy",
   "agents_total": 3,
   "agents_alive": 3,
@@ -262,7 +262,7 @@ The gateway classifies agent and overall health as follows:
 - Use `binex gateway status --json` in CI scripts to check gateway readiness before running workflows.
 - The gateway is stateless -- agent registry is loaded from `gateway.yaml` at startup and health status is kept in-memory. Restart the server to pick up config changes.
 - Use `${ENV_VAR}` syntax in `gateway.yaml` for secrets (API keys, endpoints). Never commit secrets to version control.
-- The default port is `8420`. Override with `--port` or set `port` in `gateway.yaml`.
+- The default port is `8421`. Override with `--port` or set `port` in `gateway.yaml`.
 - Auth is optional, see [API Keys](#api-keys).
 
 ## See Also

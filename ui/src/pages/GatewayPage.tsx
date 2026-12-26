@@ -8,13 +8,21 @@ import { LoadingState } from '@/components/layout/LoadingState';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/common/StatusBadge';
 
+const GATEWAY_YAML = `agents:
+  - name: researcher
+    endpoint: http://localhost:8001
+    capabilities: [research, summarize]
+  - name: writer
+    endpoint: http://localhost:8002
+    capabilities: [write, edit]`;
+
 /**
  * Maps agent health strings to the canonical status keys used by design-tokens
  * so that StatusBadge can apply the correct colour token set.
  */
 function normalizeAgentStatus(status: string): string {
-  if (status === 'healthy' || status === 'online') return 'completed';
-  if (status === 'unhealthy' || status === 'offline') return 'failed';
+  if (status === 'alive') return 'completed';
+  if (status === 'down') return 'failed';
   return status;
 }
 
@@ -94,7 +102,14 @@ export default function GatewayPage() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
                   <div className="w-4 h-4 rounded-full bg-[#4a4a52]" />
-                  <h2 className="text-lg font-semibold text-[#f0f0f0]">Gateway Offline</h2>
+                  <div>
+                    <h2 className="text-lg font-semibold text-[#f0f0f0]">
+                      {data?.status === 'error' ? 'Gateway Problem' : 'Gateway Offline'}
+                    </h2>
+                    {data?.message && (
+                      <p className="text-sm text-[#80808a] mt-0.5">{data.message}</p>
+                    )}
+                  </div>
                 </div>
                 <Button
                   size="sm"
@@ -107,6 +122,10 @@ export default function GatewayPage() {
                 </Button>
               </div>
             </div>
+
+            {startMut.error && (
+              <p role="alert" className="text-sm text-red-400">{startMut.error.message}</p>
+            )}
 
             {/* Getting Started — 3 steps */}
             <div className="rounded-lg border border-[#252528] bg-[#1a1a1d]/50 p-6">
@@ -125,13 +144,7 @@ export default function GatewayPage() {
                   <div className="flex-1">
                     <p className="text-sm font-medium text-[#80808a]">Create gateway.yaml</p>
                     <pre className="mt-2 text-xs font-mono text-[#80808a] bg-[#131315] rounded p-3 overflow-x-auto">
-{`agents:
-  - name: researcher
-    url: http://localhost:8001
-    skills: [research, summarize]
-  - name: writer
-    url: http://localhost:8002
-    skills: [write, edit]`}
+{GATEWAY_YAML}
                     </pre>
                   </div>
                 </div>
@@ -221,6 +234,7 @@ export default function GatewayPage() {
                     <td className="px-4 py-3">
                       <StatusBadge
                         status={normalizeAgentStatus(agent.status)}
+                        label={agent.status}
                         dot
                       />
                     </td>
@@ -258,13 +272,7 @@ export default function GatewayPage() {
               </p>
             </div>
             <pre className="text-xs font-mono text-[#80808a] bg-[#131315] rounded p-3 overflow-x-auto">
-{`agents:
-  - name: researcher
-    url: http://localhost:8001
-    skills: [research, summarize]
-  - name: writer
-    url: http://localhost:8002
-    skills: [write, edit]`}
+{GATEWAY_YAML}
             </pre>
           </div>
         )}
