@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import httpx
 
+from binex.agent_tokens import endpoint_tokens
 from binex.gateway.auth import GatewayAuth, NoAuth, create_auth
 from binex.gateway.config import (
     AgentEntry,
@@ -25,6 +26,7 @@ class Gateway:
     """
 
     def __init__(self, config: GatewayConfig | None) -> None:
+        endpoint_tokens()  # a malformed BINEX_A2A_TOKENS fails here, not on a request
         self._config = config
         self._client: httpx.AsyncClient | None = None
         self._registry: AgentRegistry | None

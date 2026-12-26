@@ -5,6 +5,10 @@
 # Data (runs, artifacts, workspaces) persists in the named volume `binex-data`.
 # Pass API keys through the environment (or a .env file next to this compose):
 #   OPENAI_API_KEY=... docker compose -f docker/docker-compose.webui.yml up
+#
+# The port is published on this computer only: the Web UI has no login, and whoever
+# opens it can run workflows with your API keys. BINEX_BIND_ADDRESS=0.0.0.0 opens it
+# to the network; put a proxy with authentication in front of it then.
 
 services:
   binex:
@@ -12,7 +16,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.webui
     ports:
-      - "8420:8420"
+      - "${BINEX_BIND_ADDRESS:-127.0.0.1}:8420:8420"
     volumes:
       - binex-data:/data
     environment:
@@ -33,7 +37,7 @@ services:
     image: ollama/ollama:latest
     profiles: ["local"]
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama-data:/root/.ollama
 

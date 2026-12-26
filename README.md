@@ -139,6 +139,8 @@ docker compose -f docker/docker-compose.webui.yml up --build
 # → open http://localhost:8420
 ```
 
+The port is published on your computer only: the Web UI has no login.
+
 Runs, artifacts, and workspaces persist in the `binex-data` volume. Pass API keys
 via the environment (or a `.env` file), e.g. `OPENAI_API_KEY=… docker compose …`.
 For a fully-local setup, add the bundled Ollama sidecar with `--profile local`.
@@ -580,6 +582,9 @@ Binex can be configured via environment variables:
 | `BINEX_STORE_PATH` | `.binex` | Directory for SQLite database and artifacts |
 | `BINEX_MAX_CONCURRENCY` | `8` | How many nodes run at once |
 | `BINEX_JUDGE_MAX_CHARS` | `8000` | How much of an output an LLM judge reads |
+| `BINEX_AGENT_TOKEN` | — | Token the reference agents require |
+| `BINEX_A2A_TOKENS` | — | Tokens to send to `a2a://` agents: `http://host:port=token,…` |
+| `BINEX_BIND_ADDRESS` | `127.0.0.1` | Address on which the Docker Compose files publish the Web UI and the agents |
 | `BINEX_PRICING_OFFLINE` | — | `1`: do not download model prices from OpenRouter |
 
 All data is stored in `.binex/` (gitignored by default):

@@ -5,8 +5,9 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
+from binex.agents.common.auth import check_token
 from binex.agents.common.llm_client import LLMClient
 from binex.agents.common.llm_config import LLMConfig
 from binex.agents.planner.agent import PlannerAgent
@@ -16,7 +17,7 @@ app = FastAPI(title="Binex Planner Agent")
 _agent = PlannerAgent(LLMClient(LLMConfig()))
 
 
-@app.post("/execute")
+@app.post("/execute", dependencies=[Depends(check_token)])
 async def execute(payload: dict[str, Any]) -> dict[str, Any]:
     task_id = payload.get("task_id", "unknown")
     run_id = payload.get("run_id", f"run_{uuid.uuid4().hex[:8]}")
@@ -40,7 +41,7 @@ async def execute(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@app.post("/cancel")
+@app.post("/cancel", dependencies=[Depends(check_token)])
 async def cancel(payload: dict[str, Any]) -> dict[str, Any]:
     return {"status": "acknowledged"}
 

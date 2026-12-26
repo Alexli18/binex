@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from binex.agent_tokens import auth_headers
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord, CostSource, ExecutionResult
@@ -35,6 +36,7 @@ class A2AAgentAdapter:
     ) -> None:
         self._endpoint = endpoint.rstrip("/")
         self._gateway = gateway
+        self._auth_headers = auth_headers(self._endpoint)
         self._routing_hints = routing_hints
         self._client = httpx.AsyncClient()
 
@@ -80,6 +82,7 @@ class A2AAgentAdapter:
         response = await self._client.post(
             f"{self._endpoint}/execute",
             json=payload,
+            headers=self._auth_headers,
             timeout=30.0,
         )
         response.raise_for_status()
@@ -141,6 +144,7 @@ class A2AAgentAdapter:
         await self._client.post(
             f"{self._endpoint}/cancel",
             json={"task_id": task_id},
+            headers=self._auth_headers,
             timeout=10.0,
         )
 

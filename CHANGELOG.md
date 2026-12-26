@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.11.2
+
+*2026-12-26 — Security release: Binex no longer opens ports to the network by default. If you use the Docker Compose files, `binex dev` or `binex gateway`, please upgrade. The database schema does not change.*
+
+### Security
+
+- `docker/docker-compose.yml` (`binex dev`) and `docker/docker-compose.webui.yml` publish their ports on `127.0.0.1` only. Until now every port was open on all interfaces of the host without authentication, among them the Web UI and the LiteLLM proxy, which use your provider keys. `BINEX_BIND_ADDRESS=0.0.0.0` opens the Web UI and the agents again. If you ran one of these files on a host that others can reach, check your provider accounts and consider replacing the keys.
+- `binex gateway` and `python -m binex.registry` listen on `127.0.0.1` by default instead of `0.0.0.0`. **If other hosts use your gateway, set `host` in `gateway.yaml` or pass `--host`.** The gateway warns when it is open to the network without `auth`.
+- The reference agents can require a bearer token (`BINEX_AGENT_TOKEN`). `a2a://` nodes and the gateway send the tokens listed in `BINEX_A2A_TOKENS`, each only to its own agent.
+
 ## v0.11.1
 
 *2026-12-22 — Fixes `binex eval run --parallel`, which could fail cases that never ran, or hang. If you use `--parallel`, in CI above all, please upgrade. The database schema does not change.*
