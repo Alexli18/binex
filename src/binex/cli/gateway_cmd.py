@@ -8,6 +8,8 @@ from typing import Any
 
 import click
 
+from binex.agent_tokens import gateway_headers, gateway_refusal
+
 
 def _import_httpx() -> Any:
     """Lazy import httpx. Extracted for test patching."""
@@ -23,6 +25,8 @@ def _gateway_error_message(httpx_mod: Any, exc: Exception, url: str) -> str:
         if isinstance(exc, httpx_mod.TimeoutException):
             return f"Error: Timeout connecting to gateway at {url}"
         if isinstance(exc, httpx_mod.HTTPStatusError):
+            if exc.response.status_code == 401:
+                return f"Error: {gateway_refusal(url)}"
             return f"Error: Gateway returned HTTP {exc.response.status_code}"
     except (AttributeError, TypeError):
         pass
@@ -168,7 +172,9 @@ def agents_cmd(gateway_url: str, json_out: bool) -> None:
     httpx = _import_httpx()
 
     try:
-        response = httpx.get(f"{gateway_url}/agents", timeout=10.0)
+        response = httpx.get(
+            f"{gateway_url}/agents", headers=gateway_headers(), timeout=10.0,
+        )
         response.raise_for_status()
         data = response.json()
     except Exception as exc:

@@ -256,7 +256,7 @@ Streaming works with all LLM providers supported by LiteLLM. Non-LLM adapters (`
 The `--gateway` option controls how `a2a://` agents are routed:
 
 - **Without `--gateway`:** Binex auto-detects a `gateway.yaml` file in the project directory. If found, A2A agents are routed through an embedded Gateway running in-process. If no `gateway.yaml` exists, A2A agents connect directly to their endpoints.
-- **With `--gateway URL`:** A2A agents are routed through an external standalone Gateway via HTTP. The URL should point to a running `binex gateway serve` instance (e.g., `--gateway http://localhost:9100`).
+- **With `--gateway URL`:** A2A agents are routed through an external standalone Gateway via HTTP. The URL should point to a running `binex gateway` instance (e.g., `--gateway http://localhost:8420`). If it requires an API key, set `BINEX_GATEWAY_API_KEY`, see [binex gateway](gateway.md#api-keys).
 
 Per-node routing behavior can be customized using the `routing:` field in workflow YAML. See [Workflow Format — Routing Overrides](../workflows/format.md#routing-overrides) for details.
 

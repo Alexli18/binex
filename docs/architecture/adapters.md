@@ -185,7 +185,8 @@ The Gateway provides:
 
 - **Capability-based routing** — select agents based on declared skills and routing strategy
 - **Retry and failover** — automatic retries with configurable failover to alternative agents
-- **API key authentication** — forward per-agent credentials from Gateway configuration
+- **API key authentication** — a standalone Gateway can require an API key, which Binex sends from `BINEX_GATEWAY_API_KEY`; the embedded one asks for none
+- **Agent tokens** — requests to agents carry the matching token from `BINEX_A2A_TOKENS`
 - **Health checking** — periodic health probes with automatic agent deregistration on failure
 
 See [binex gateway](../cli/gateway.md) for Gateway CLI and configuration details.

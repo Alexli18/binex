@@ -160,10 +160,8 @@ class TestPostRoute:
     ) -> None:
         """POST /route without API key returns 401 when auth is configured."""
         with patch(
-            "binex.gateway.app.Gateway.route",
-            new_callable=AsyncMock,
-            side_effect=PermissionError("Invalid or missing API key"),
-        ):
+            "binex.gateway.app.Gateway.route", new_callable=AsyncMock,
+        ) as mock_route:
             resp = client_with_auth.post(
                 "/route",
                 json={
@@ -176,6 +174,7 @@ class TestPostRoute:
             )
         assert resp.status_code == 401
         assert "API key" in resp.json()["error"]
+        mock_route.assert_not_called()
 
     def test_route_with_valid_api_key(
         self, client_with_auth: TestClient,
@@ -205,37 +204,6 @@ class TestPostRoute:
                 headers={"X-API-Key": "secret-key-123"},
             )
         assert resp.status_code == 200
-
-    def test_route_passes_headers_to_gateway(
-        self, client_no_auth: TestClient,
-    ) -> None:
-        """X-API-Key header is forwarded to Gateway.route()."""
-        mock_result = RoutingResult(
-            artifacts=[],
-            cost=None,
-            routed_to="summarizer",
-            endpoint="http://agent1:8000",
-            attempts=1,
-        )
-        with patch(
-            "binex.gateway.app.Gateway.route",
-            new_callable=AsyncMock,
-            return_value=mock_result,
-        ) as mock_route:
-            client_no_auth.post(
-                "/route",
-                json={
-                    "agent_uri": "a2a://summarize",
-                    "task_id": "t1",
-                    "skill": "summarize",
-                    "trace_id": "tr1",
-                    "artifacts": [],
-                },
-                headers={"X-API-Key": "my-key"},
-            )
-            call_kwargs = mock_route.call_args
-            headers_arg = call_kwargs.kwargs.get("headers", {})
-            assert headers_arg.get("x-api-key") == "my-key"
 
 
 # ── GET /health ─────────────────────────────────────────────────────

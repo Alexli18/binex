@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from binex.agent_tokens import auth_headers
+from binex.agent_tokens import auth_headers, gateway_headers, gateway_refusal
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord, CostSource, ExecutionResult
@@ -206,8 +206,12 @@ class A2AExternalGatewayAdapter(_A2ABase):
         response = await self._client.post(
             f"{self._gateway_url}/route",
             json=req.model_dump(),
+            headers=gateway_headers(),
             timeout=30.0,
         )
+        # The gateway's own answer: a 401 from an agent arrives as 502.
+        if response.status_code == 401:
+            raise PermissionError(gateway_refusal(self._gateway_url))
         response.raise_for_status()
         data = response.json()
 

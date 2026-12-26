@@ -584,6 +584,7 @@ Binex can be configured via environment variables:
 | `BINEX_JUDGE_MAX_CHARS` | `8000` | How much of an output an LLM judge reads |
 | `BINEX_AGENT_TOKEN` | — | Token the reference agents require |
 | `BINEX_A2A_TOKENS` | — | Tokens to send to `a2a://` agents: `http://host:port=token,…` |
+| `BINEX_GATEWAY_API_KEY` | — | API key for the gateway given with `--gateway` |
 | `BINEX_BIND_ADDRESS` | `127.0.0.1` | Address on which the Docker Compose files publish the Web UI and the agents |
 | `BINEX_PRICING_OFFLINE` | — | `1`: do not download model prices from OpenRouter |
 

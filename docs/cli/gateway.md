@@ -121,6 +121,24 @@ Environment variables referenced as `${VAR}` are resolved at load time. If a ref
 Agents that require a token get it from `BINEX_A2A_TOKENS`, see
 [Tokens for A2A agents](../features/security.md#tokens-for-a2a-agents).
 
+### API Keys
+
+With an `auth` block, every endpoint except `/health` requires one of the keys in
+the `X-API-Key` header. Binex sends the key from `BINEX_GATEWAY_API_KEY`:
+
+```bash
+export BINEX_GATEWAY_API_KEY="$GATEWAY_DEV_KEY"
+binex run workflow.yaml --gateway http://localhost:8420
+binex gateway agents
+```
+
+The key goes only to the address given with `--gateway` (for `binex gateway agents`
+also to its default), never to an agent. It is sent as plain text over `http://`;
+use `https://` outside your own computer.
+
+The embedded gateway, which `binex run` uses when it finds a `gateway.yaml`, asks
+for no key: it runs inside `binex run` itself and is not reachable from outside.
+
 ## Gateway Status
 
 ```bash
@@ -245,7 +263,7 @@ The gateway classifies agent and overall health as follows:
 - The gateway is stateless -- agent registry is loaded from `gateway.yaml` at startup and health status is kept in-memory. Restart the server to pick up config changes.
 - Use `${ENV_VAR}` syntax in `gateway.yaml` for secrets (API keys, endpoints). Never commit secrets to version control.
 - The default port is `8420`. Override with `--port` or set `port` in `gateway.yaml`.
-- Auth is optional. When configured, the `/agents` and `/agents/refresh` endpoints require a valid API key in the request headers.
+- Auth is optional, see [API Keys](#api-keys).
 
 ## See Also
 

@@ -77,23 +77,15 @@ class Gateway:
             await self._client.aclose()
             self._client = None
 
-    async def route(
-        self,
-        request: RoutingRequest,
-        *,
-        headers: dict[str, str] | None = None,
-    ) -> RoutingResult:
+    async def route(self, request: RoutingRequest) -> RoutingResult:
         """Resolve the agent URI and execute the request.
 
         Returns a ``RoutingResult`` with artifacts, cost, and metadata.
-        Raises ``PermissionError`` if authentication fails.
         Raises ``RuntimeError`` if all candidate agents fail.
-        """
-        # ── Auth gate ────────────────────────────────────────────────
-        auth_result = await self._auth.authenticate(headers or {})
-        if not auth_result.authenticated:
-            raise PermissionError(auth_result.error or "Authentication failed")
 
+        API keys are checked by the HTTP server (``gateway/app.py``), not here:
+        a caller in this process has read them from the config itself.
+        """
         hints = request.routing
 
         # ── Determine candidate agents ───────────────────────────────

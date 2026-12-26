@@ -90,18 +90,13 @@ def create_app(config: GatewayConfig) -> FastAPI:
 
     # ── POST /route ─────────────────────────────────────────────────
 
-    @app.post("/route")
+    @app.post("/route", dependencies=[Depends(_require_auth)])
     async def route(request: Request) -> JSONResponse:
         body = await request.json()
         routing_request = RoutingRequest(**body)
 
-        # Forward headers to gateway.route() for auth
-        headers = {k.lower(): v for k, v in request.headers.items()}
-
         try:
-            result = await gateway.route(routing_request, headers=headers)
-        except PermissionError as exc:
-            return _error(401, str(exc))
+            result = await gateway.route(routing_request)
         except ValueError as exc:
             return _error(404, str(exc))
         except RuntimeError as exc:

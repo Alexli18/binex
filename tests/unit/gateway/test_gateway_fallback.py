@@ -9,8 +9,6 @@ import pytest
 
 from binex.gateway.config import (
     AgentEntry,
-    ApiKeyEntry,
-    AuthConfig,
     FallbackConfig,
     GatewayConfig,
 )
@@ -547,79 +545,15 @@ class TestGatewayFallbackIntegration:
         assert result.endpoint == "http://explicit:9000"
 
 
-# ── Gateway auth integration tests ──────────────────────────────────
+# ── Gateway.route() in the same process ─────────────────────────────
 
 
-class TestGatewayAuthIntegration:
-    """Gateway.route() integrates auth from T013."""
-
-    @pytest.mark.asyncio
-    async def test_auth_pass_allows_routing(self, httpx_mock):
-        from binex.gateway import Gateway
-
-        config = GatewayConfig(
-            agents=[
-                AgentEntry(
-                    name="a",
-                    endpoint="http://a:9000",
-                    capabilities=["cap"],
-                ),
-            ],
-            auth=AuthConfig(
-                type="api_key",
-                keys=[ApiKeyEntry(name="client1", key="secret123")],
-            ),
-            fallback=FallbackConfig(retry_count=0),
-        )
-
-        httpx_mock.add_response(
-            url="http://a:9000/execute",
-            json={"artifacts": []},
-        )
-
-        gw = Gateway(config=config)
-        req = RoutingRequest(
-            agent_uri="a2a://cap",
-            task_id="t1",
-            skill="cap",
-            trace_id="tr1",
-            artifacts=[],
-        )
-        result = await gw.route(req, headers={"X-API-Key": "secret123"})
-        assert result.routed_to == "a"
-
-    @pytest.mark.asyncio
-    async def test_auth_fail_raises_permission_error(self):
-        from binex.gateway import Gateway
-
-        config = GatewayConfig(
-            agents=[
-                AgentEntry(
-                    name="a",
-                    endpoint="http://a:9000",
-                    capabilities=["cap"],
-                ),
-            ],
-            auth=AuthConfig(
-                type="api_key",
-                keys=[ApiKeyEntry(name="client1", key="secret123")],
-            ),
-        )
-
-        gw = Gateway(config=config)
-        req = RoutingRequest(
-            agent_uri="a2a://cap",
-            task_id="t1",
-            skill="cap",
-            trace_id="tr1",
-            artifacts=[],
-        )
-        with pytest.raises(PermissionError, match="Invalid or missing API key"):
-            await gw.route(req, headers={"X-API-Key": "wrong-key"})
+class TestGatewayRouteInProcess:
+    """Gateway.route() asks no key: the HTTP server does (test_gateway_app.py)."""
 
     @pytest.mark.asyncio
     async def test_no_auth_config_allows_all(self, httpx_mock):
-        """When auth config is None, NoAuth allows all requests."""
+        """Routing works without an auth block."""
         from binex.gateway import Gateway
 
         httpx_mock.add_response(
@@ -642,13 +576,12 @@ class TestGatewayAuthIntegration:
             trace_id="tr1",
             artifacts=[],
         )
-        # No headers needed — NoAuth allows all
         result = await gw.route(req)
         assert result.routed_to == "a"
 
     @pytest.mark.asyncio
-    async def test_route_without_headers_param_backwards_compat(self, httpx_mock):
-        """Existing code that calls route(request) without headers still works."""
+    async def test_route_without_config(self, httpx_mock):
+        """Without a config an explicit URL is proxied directly."""
         from binex.gateway import Gateway
 
         httpx_mock.add_response(
