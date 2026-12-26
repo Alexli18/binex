@@ -1,7 +1,7 @@
 """E2E: Visual Editor — mode toggle, drag & drop, scaffold flow."""
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 from tests.e2e_playwright.pages.editor_page import EditorMode, EditorPage, PaletteNode
 from tests.e2e_playwright.pages.scaffold_page import ScaffoldPage
 
@@ -26,6 +26,35 @@ def test_editor_mode_toggle_yaml(page: Page, editor_page: EditorPage) -> None:
     expect(editor_page.mode_button(EditorMode.YAML)).to_be_visible()
     expect(editor_page.monaco_locator).to_be_visible()
     expect(editor_page.yaml_mode_editor_locator).to_be_visible()
+
+def test_editor_makes_no_requests_to_other_hosts(
+    page: Page, scaffold_page: ScaffoldPage, editor_page: EditorPage, base_url: str,
+) -> None:
+    """Monaco (#242) and the font (#251) come from the Binex server."""
+    foreign: list[str] = []
+
+    def refuse(route: Route) -> None:
+        foreign.append(route.request.url)
+        route.abort()
+
+    page.route(lambda url: url.startswith("http") and not url.startswith(base_url), refuse)
+    with page.expect_worker() as worker:
+        scaffold_page.goto()
+        scaffold_page.generate_from_dsl("A -> B")
+        scaffold_page.open_in_editor()
+        expect(editor_page.monaco_locator).to_contain_text("nodes:")
+    assert worker.value.url.startswith(base_url)
+    # The YAML grammar is loaded: a key and its value have different colours.
+    line = page.locator(".view-line").filter(has_text="nodes:").first
+    expect(line.locator("span > span.mtk1")).not_to_have_text("nodes:")
+    page.locator(".monaco-editor .view-lines").click()
+    page.keyboard.press("ControlOrMeta+Home")
+    page.keyboard.type("# typed offline ")
+    expect(editor_page.monaco_locator).to_contain_text("# typed offline")
+    # With a text: without one the check wants every subset, Greek included.
+    assert page.evaluate("document.fonts.check('16px \"JetBrains Mono Variable\"', 'Abc')")
+    assert foreign == []
+
 
 def test_scaffold_to_editor_flow(
     page: Page, scaffold_page: ScaffoldPage, editor_page: EditorPage

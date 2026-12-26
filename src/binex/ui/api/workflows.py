@@ -44,7 +44,12 @@ async def get_workflow(path: str) -> JSONResponse:
             404, "workflow_not_found",
             f"Workflow '{path}' not found",
         )
-    content = resolved.read_text()
+    try:
+        content = resolved.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise APIError(422, "not_utf8", f"'{path}' is not a UTF-8 text file") from None
+    except OSError as exc:
+        raise APIError(422, "unreadable", f"Cannot read '{path}': {exc.strerror}") from None
     return JSONResponse({"path": path, "content": content})
 
 
@@ -58,12 +63,15 @@ async def save_workflow(path: str, body: SaveWorkflowRequest) -> JSONResponse:
     base = _get_workflows_dir()
     # Path traversal protection
     resolved = (base / path).resolve()
-    if not str(resolved).startswith(str(base.resolve())):
+    if not resolved.is_relative_to(base.resolve()):
         raise APIError(
             400, "path_traversal",
             "Path traversal not allowed",
         )
     # Ensure parent directories exist
-    resolved.parent.mkdir(parents=True, exist_ok=True)
-    resolved.write_text(body.content)
+    try:
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_text(body.content, encoding="utf-8")
+    except OSError as exc:
+        raise APIError(422, "not_writable", f"Cannot write '{path}': {exc.strerror}") from None
     return JSONResponse({"path": path, "saved": True})

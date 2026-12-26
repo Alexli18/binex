@@ -58,8 +58,27 @@ class RunArtifacts:
         """Output artifacts of *record* that are still stored."""
         if record is None:
             return []
-        run_id = record.output_run_id or record.run_id
-        found = [await self.get(run_id, ref) for ref in record.output_artifact_refs]
+        return await self._get_all(
+            record.output_run_id or record.run_id, record.output_artifact_refs,
+        )
+
+    async def inputs(self, record: ExecutionRecord) -> list[Artifact]:
+        """Input artifacts of *record* that are still stored."""
+        return await self._get_all(record.run_id, record.input_artifact_refs)
+
+    async def of_run(self, run_id: str) -> list[Artifact]:
+        """Everything the nodes of a run put out, also the outputs it reused (#265)."""
+        artifacts = list((await self._stored_by(run_id)).values())
+        seen = {(a.run_id, a.id) for a in artifacts}
+        for record in await self._execution_store.list_records(run_id):
+            for artifact in await self.outputs(record):
+                if (artifact.run_id, artifact.id) not in seen:
+                    seen.add((artifact.run_id, artifact.id))
+                    artifacts.append(artifact)
+        return artifacts
+
+    async def _get_all(self, run_id: str, refs: list[str]) -> list[Artifact]:
+        found = [await self.get(run_id, ref) for ref in refs]
         return [artifact for artifact in found if artifact is not None]
 
     async def _stored_by(self, run_id: str) -> dict[str, Artifact]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Any
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
@@ -56,7 +57,7 @@ async def format_trace_rich(store: ExecutionStore, run_id: str) -> None:
         if rec.output_artifact_refs:
             details_parts.append(f"out: {len(rec.output_artifact_refs)}")
         if rec.error:
-            details_parts.append(f"[red]{rec.error[:40]}[/red]")
+            details_parts.append(f"[red]{escape(rec.error[:40])}[/red]")
 
         table.add_row(
             str(i),
@@ -97,9 +98,9 @@ async def format_trace_node_rich(record: Any) -> None:
             f"[bold]Outputs:[/bold] {', '.join(record.output_artifact_refs)}"
         )
     if record.prompt:
-        lines.append(f"[bold]Prompt:[/bold] {record.prompt[:200]}")
+        lines.append(f"[bold]Prompt:[/bold] {escape(record.prompt[:200])}")
     if record.error:
-        lines.append(f"[bold red]Error:[/bold red] {record.error}")
+        lines.append(f"[bold red]Error:[/bold red] {escape(record.error)}")
 
     console.print(Panel(
         "\n".join(lines),

@@ -9,9 +9,11 @@ from pathlib import Path
 from typing import Any
 
 import click
+from pydantic import ValidationError
 
 from binex.cli import get_stores
-from binex.eval.loader import load_suite
+from binex.eval.baselines import BlessRefusedError, bless_run, latest_passing_trial
+from binex.eval.loader import format_validation_error, load_suite
 from binex.eval.models import EvalResult
 from binex.eval.runner import run_suite
 
@@ -75,6 +77,8 @@ def eval_run(
 
     if json_out:
         click.echo(result.model_dump_json(indent=2))
+        if output_format == "github":  # GitHub reads stderr too, and stdout stays JSON
+            _print_github_annotations(result, Path(suite), err=True)
         _exit_from_result(result, strict_baseline)
         return
 
@@ -207,16 +211,21 @@ def _print_reliability(result: EvalResult) -> None:
     click.echo()
 
 
-def _print_github_annotations(result: EvalResult, suite_path: Path) -> None:
+def _print_github_annotations(
+    result: EvalResult, suite_path: Path, *, err: bool = False,
+) -> None:
     for case_result in result.cases:
         if case_result.verdict == "fail":
             reasons = case_result.violated_thresholds or [case_result.error or "assertion failed"]
             reason_str = "; ".join(str(r) for r in reasons)
-            click.echo(f"::error file={suite_path},title={case_result.case_id}::{reason_str}")
+            click.echo(
+                f"::error file={suite_path},title={case_result.case_id}::{reason_str}", err=err,
+            )
         elif case_result.verdict == "no_baseline":
             click.echo(
                 f"::warning file={suite_path},title={case_result.case_id}"
-                f"::No baseline set — run `binex eval bless` to bless this case"
+                f"::No baseline set — run `binex eval bless` to bless this case",
+                err=err,
             )
 
 
@@ -246,7 +255,7 @@ def eval_calibrate(
     in the local database and shown in the web UI (Eval, Calibration).
     """
     from binex.eval.calibration import (
-        compute_metrics,
+        build_report,
         estimate,
         file_hash,
         judged_items,
@@ -296,10 +305,7 @@ def eval_calibrate(
         f"{retried}",
         err=True,
     )
-    report = {
-        "name": cal.name, "judge_kind": cal.kind, "model": cal.model, "split": split,
-        **compute_metrics(verdicts), "spend": spend,
-    }
+    report = build_report(cal, split, verdicts, spend, planned=len(items))
     if not no_save:
         asyncio.run(_save_calibration(
             stored_report(cal, report, path=Path(calibration_file), digest=digest),
@@ -507,39 +513,6 @@ def eval_bless(suite: str, case_id: str | None, run_id: str | None, force: bool)
         asyncio.run(exec_store.close())
 
 
-async def latest_passing_trial(
-    exec_store: Any, suite_name: str, case_id: str,
-) -> str | None:
-    """Run to bless for a case, from the latest suite execution that ran it.
-
-    Returns the run id of that execution's last passing trial (#151), ``""``
-    when it had no passing trial, or ``None`` when no stored result covers the
-    case. Results saved before #151 have no ``trials`` and count as one trial:
-    the case run, passing when its verdict was not ``fail``.
-    """
-    for record in await exec_store.list_eval_results(limit=50, suite_name=suite_name):
-        if record["payload"] is None:
-            click.echo(
-                f"Warning: skipping eval execution '{record['id']}': "
-                "its stored result is damaged",
-                err=True,
-            )
-            continue
-        case = next(
-            (c for c in record["payload"].get("cases", []) if c.get("case_id") == case_id),
-            None,
-        )
-        if case is None:
-            continue
-        trials = case.get("trials") or [{
-            "run_id": case.get("run_id"),
-            "outcome": "fail" if case.get("verdict") == "fail" else "pass",
-        }]
-        passing = [t["run_id"] for t in trials if t.get("outcome") == "pass" and t.get("run_id")]
-        return passing[-1] if passing else ""
-    return None
-
-
 async def _bless_async(
     eval_suite: Any,
     case_id: str | None,
@@ -548,33 +521,33 @@ async def _bless_async(
     exec_store: Any,
 ) -> None:
     # Get runs tagged to this suite
-    all_runs = await exec_store.list_runs(limit=500)
-    suite_runs = [
-        r for r in all_runs
-        if r.eval_suite_id == eval_suite.name
-    ]
+    suite_runs = sorted(
+        (r for r in await exec_store.list_runs() if r.eval_suite_id == eval_suite.name),
+        key=lambda r: r.started_at,
+    )
 
     target_cases = [c for c in eval_suite.cases if case_id is None or c.id == case_id]
+    if not target_cases:
+        click.echo(
+            f"Error: suite '{eval_suite.name}' has no case '{case_id}'. "
+            f"Cases: {', '.join(c.id for c in eval_suite.cases)}",
+            err=True,
+        )
+        sys.exit(2)
 
     for case in target_cases:
         case_runs = [r for r in suite_runs if r.eval_case_id == case.id]
 
         if run_id:
-            # Find the specific run
-            match = next((r for r in case_runs if r.run_id == run_id), None)
-            if match is None and not force:
-                click.echo(
-                    f"Error: Run '{run_id}' is not tagged with suite='{eval_suite.name}' "
-                    f"case='{case.id}'. Use --force to override.",
-                    err=True,
-                )
-                sys.exit(2)
             chosen_run_id = run_id
         else:
             if not case_runs:
                 click.echo(f"  {case.id}: no tagged runs found, skipping")
                 continue
-            latest = await latest_passing_trial(exec_store, eval_suite.name, case.id)
+            latest = await latest_passing_trial(
+                exec_store, eval_suite.name, case.id,
+                warn=lambda message: click.echo(f"Warning: {message}", err=True),
+            )
             if latest == "":
                 click.echo(
                     f"  {case.id}: no passing run in the latest execution, skipping "
@@ -584,7 +557,14 @@ async def _bless_async(
             # No eval result recorded for this case: the latest run, as before.
             chosen_run_id = latest or case_runs[-1].run_id
 
-        await exec_store.set_baseline(eval_suite.name, case.id, chosen_run_id)
+        try:
+            # Only a run named by the user is checked; the other was chosen by its tags.
+            await bless_run(
+                exec_store, eval_suite.name, case.id, chosen_run_id, force=force or not run_id,
+            )
+        except BlessRefusedError as exc:
+            click.echo(f"Error: {exc}. Use --force to override.", err=True)
+            sys.exit(2)
         click.echo(f"  Blessed {case.id} → {chosen_run_id}")
 
 
@@ -687,11 +667,14 @@ def eval_golden(
     from binex.eval.golden import EvalError, EvalThresholds, run_eval
 
     user_vars = _parse_vars(var)
-    thresholds = EvalThresholds(
-        min_similarity=min_similarity,
-        max_latency_delta_ms=max_latency_delta_ms,
-        max_cost_delta=max_cost_delta,
-    )
+    try:
+        thresholds = EvalThresholds(
+            min_similarity=min_similarity,
+            max_latency_delta_ms=max_latency_delta_ms,
+            max_cost_delta=max_cost_delta,
+        )
+    except ValidationError as exc:
+        raise click.UsageError(format_validation_error(exc)) from exc
 
     if baseline is not None:
         # A blessed suite baseline and a golden run are the same thing; accept

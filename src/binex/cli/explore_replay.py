@@ -204,10 +204,13 @@ async def _replay_execute(
         register_workflow_adapters(
             engine.dispatcher, spec, agent_swaps=agent_swaps, plugin_registry=plugins,
         )
-        summary = await engine.replay(
+        prepared = await engine.prepare_replay(
             original_run_id=run_id, workflow=spec,
             from_step=from_step, agent_swaps=agent_swaps,
         )
+        for warning in prepared.warnings:
+            click.echo(f"  ⚠ {warning}")
+        summary = await engine.execute(prepared)
         if has_rich():
             from rich.text import Text as RText
 

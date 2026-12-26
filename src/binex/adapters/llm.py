@@ -7,11 +7,12 @@ import json
 import logging
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 import litellm
 
-from binex.adapters.base import ChargedAdapterError
+from binex.adapters.base import ChargedAdapterError, literal_inputs
 from binex.llm_retry import call_with_retry, no_sdk_retry
 from binex.llm_retry import fallback_reason as _fallback_reason
 from binex.llm_runtime import quiet_litellm
@@ -19,6 +20,7 @@ from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord, CostSource, ExecutionResult
 from binex.models.task import TaskNode
+from binex.models.workflow import CREDENTIALS_OF
 from binex.tools import resolve_tools, run_tool_call
 
 quiet_litellm()
@@ -42,7 +44,15 @@ def _final_finish_reason(response: Any) -> str | None:
     return str(reason) if reason else None
 
 
+def _provider(model: str) -> str:
+    try:
+        return str(litellm.get_llm_provider(model)[1])
+    except Exception:  # litellm does not know the model
+        return model.partition("/")[0]
+
+
 TOOL_RESULT_RECORD_CHARS = 2000
+_CREDENTIALS = ("api_key", "api_base")
 
 
 def _tool_call_record(
@@ -82,6 +92,14 @@ def _check_not_empty(
     )
 
 
+@dataclass
+class _Spent:
+    """What an execution has received so far: kept when it is stopped halfway."""
+
+    model: str  # that answered last
+    responses: list[Any] = field(default_factory=list)
+
+
 MAX_RETRIES = 3
 RETRY_BACKOFF = 2  # seconds, doubles each attempt
 
@@ -107,6 +125,7 @@ class LLMAdapter:
 
     supports_streaming = True
     supports_tool_call_log = True
+    supports_cost_log = True
 
     def __init__(
         self,
@@ -154,13 +173,15 @@ class LLMAdapter:
 
     def _build_completion_kwargs(
         self, messages: list[dict[str, Any]], config: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Build kwargs dict for litellm.acompletion, including optional params.
 
         *config* is that of the node being executed. It wins over the adapter's
         own values: nodes with the same model share one adapter (#206).
         """
-        kwargs: dict[str, Any] = {"model": self._model, "messages": messages}
+        model = model or self._model
+        kwargs: dict[str, Any] = {"model": model, "messages": messages}
         optional = {
             "api_base": self._api_base,
             "api_key": self._api_key,
@@ -173,7 +194,27 @@ class LLMAdapter:
                 value = default
             if value is not None:
                 kwargs[key] = value
+        # The model may have been replaced, by a replay or a step of a pattern
+        owner = (config or {}).get(CREDENTIALS_OF, self._model).removeprefix("llm://")
+        if any(name in kwargs for name in _CREDENTIALS) and _provider(model) != _provider(owner):
+            for name in _CREDENTIALS:
+                kwargs.pop(name, None)
         return kwargs
+
+    def _switch_model(
+        self, kwargs: dict[str, Any], model: str, config: dict[str, Any],
+    ) -> None:
+        """Point *kwargs* at *model*, one of the node's fallback chain.
+
+        The node's ``api_key`` and ``api_base`` belong to the provider of its own
+        model. Another provider must not see that key; it uses its environment.
+        """
+        own = self._build_completion_kwargs([], config, model)
+        kwargs["model"] = model
+        for name in _CREDENTIALS:
+            kwargs.pop(name, None)
+            if name in own:
+                kwargs[name] = own[name]
 
     def _maybe_add_structured_output(
         self, kwargs: dict[str, Any], output_schema: dict[str, Any] | None,
@@ -202,24 +243,24 @@ class LLMAdapter:
         content: Any,
         output_schema: dict[str, Any],
         max_attempts: int,
-    ) -> tuple[Any, list[Any], dict[str, Any] | None]:
+        responses: list[Any],
+    ) -> tuple[Any, dict[str, Any] | None]:
         """Step 3: re-ask the model to fix schema-invalid output, in context.
 
-        Returns (final_content, extra_responses, repair_metadata). Deterministic
-        repair runs first (0 tokens); only genuinely invalid output triggers a
-        model call. Every attempt's response is returned so its cost is counted.
+        Returns (final_content, repair_metadata). Deterministic repair runs first
+        (0 tokens); only genuinely invalid output triggers a model call. Every
+        reply is added to ``responses`` at once so its cost is counted.
         """
         from binex.runtime.schema_validator import validate_output
 
-        extra_responses: list[Any] = []
         validation = validate_output(content, output_schema)
         if validation.valid:
             if validation.repaired and isinstance(content, str):
                 return (
-                    json.dumps(validation.normalized), extra_responses,
+                    json.dumps(validation.normalized),
                     {"repair_attempts": 0, "repair_step": "deterministic"},
                 )
-            return content, extra_responses, None
+            return content, None
 
         convo = [*messages, {"role": "assistant", "content": content}]
         for attempt in range(1, max_attempts + 1):
@@ -233,7 +274,7 @@ class LLMAdapter:
             })
             kwargs = {**base_kwargs, "messages": convo}
             response = await self._completion_with_retry(**kwargs)
-            extra_responses.append(response)
+            responses.append(response)
             content = response.choices[0].message.content
             convo.append({"role": "assistant", "content": content})
 
@@ -243,11 +284,11 @@ class LLMAdapter:
                     json.dumps(validation.normalized)
                     if isinstance(content, str) else content
                 )
-                return final, extra_responses, {
+                return final, {
                     "repair_attempts": attempt, "repair_step": "feedback",
                 }
 
-        return content, extra_responses, {
+        return content, {
             "repair_attempts": max_attempts, "repair_step": "feedback",
             "repaired": False, "validation_errors": validation.errors,
         }
@@ -259,12 +300,11 @@ class LLMAdapter:
         output_schema: dict[str, Any],
         repair_attempts: int,
         task: TaskNode,
-        actual_model: str,
-        all_responses: list[Any],
-    ) -> tuple[Any, str, dict[str, Any]] | None:
+        spent: _Spent,
+    ) -> tuple[Any, dict[str, Any]] | None:
         """On repair exhaustion, retry the repair ladder on later chain models.
 
-        Returns (content, model, metadata) from the first model that repairs
+        Returns (content, metadata) from the first model that repairs
         successfully — or the last model's result if all are exhausted. Returns
         None when there is nothing further to escalate to. ``BINEX_NO_FALLBACK``
         disables escalation, like ordinary fallback.
@@ -275,15 +315,16 @@ class LLMAdapter:
             return None
         chain = [self._model, *(task.config.get("fallbacks") or [])]
         try:
-            start = chain.index(actual_model) + 1
+            start = chain.index(spent.model) + 1
         except ValueError:
             return None
         if start >= len(chain):
             return None
 
-        last: tuple[Any, str, dict[str, Any]] | None = None
+        exhausted = spent.model
+        last: tuple[Any, dict[str, Any]] | None = None
         for model in chain[start:]:
-            kwargs["model"] = model
+            self._switch_model(kwargs, model, task.config)
             try:
                 response = await self._completion_with_retry(**kwargs)
             except Exception as exc:
@@ -291,12 +332,12 @@ class LLMAdapter:
                 if _fallback_reason(exc) is not None:
                     continue
                 raise
-            all_responses.append(response)
+            spent.responses.append(response)
+            spent.model = model
             content = response.choices[0].message.content
-            content, extra, meta = await self._repair_feedback_loop(
-                messages, kwargs, content, output_schema, repair_attempts,
+            content, meta = await self._repair_feedback_loop(
+                messages, kwargs, content, output_schema, repair_attempts, spent.responses,
             )
-            all_responses.extend(extra)
             result_meta: dict[str, Any] = {
                 **(meta or {}),
                 "escalated": "schema_repair_exhausted",
@@ -304,9 +345,9 @@ class LLMAdapter:
             }
             logger.warning(
                 "Repair escalation: %s → %s (schema repair exhausted)",
-                actual_model, model,
+                exhausted, model,
             )
-            last = (content, model, result_meta)
+            last = (content, result_meta)
             if not (meta and meta.get("repaired") is False):
                 return last  # this model repaired successfully
         return last
@@ -494,9 +535,31 @@ class LLMAdapter:
         stream: bool = False,
         stream_callback: Callable[[str], None] | None = None,
         tool_calls: list[dict[str, Any]] | None = None,
+        cost_log: list[CostRecord] | None = None,
     ) -> ExecutionResult:
-        if tool_calls is None:
-            tool_calls = []
+        spent = _Spent(self._model)
+        try:
+            return await self._execute(
+                task, input_artifacts, spent, [] if tool_calls is None else tool_calls,
+                stream=stream, stream_callback=stream_callback,
+            )
+        except ChargedAdapterError:
+            raise  # says itself what it has cost
+        except BaseException:  # a cancellation is how a deadline arrives
+            if cost_log is not None and spent.responses:
+                cost_log.append(self._accumulate_cost(spent.responses, task, spent.model))
+            raise
+
+    async def _execute(
+        self,
+        task: TaskNode,
+        input_artifacts: list[Artifact],
+        spent: _Spent,
+        tool_calls: list[dict[str, Any]],
+        *,
+        stream: bool,
+        stream_callback: Callable[[str], None] | None,
+    ) -> ExecutionResult:
         user_content = self._build_user_content(task, input_artifacts)
 
         messages: list[dict[str, Any]] = []
@@ -519,24 +582,23 @@ class LLMAdapter:
             kwargs["tools"] = [t.to_openai_schema() for t in resolved_tools]
 
         # Streaming mode (only for non-tool-calling initial request)
+        message: Any = None
+        fallback_events: list[dict[str, str]] = []
         if stream and not resolved_tools:
             try:
                 response, content = await self._streaming_completion(kwargs, stream_callback)
-                cost_record = self._accumulate_cost([response], task, self._model)
-                _check_not_empty(content, response, cost_record)
-                artifact = self._reply_artifact(task, input_artifacts, content)
-                return ExecutionResult(artifacts=[artifact], cost=cost_record)
-            except EmptyModelOutputError:
-                raise  # a reply arrived (and was billed): no second, non-streaming call
+                spent.responses.append(response)
             except Exception as exc:
                 logger.warning("Streaming failed, falling back to non-streaming: %s", exc)
 
         # Non-streaming path, with model fallback (issue #66).
-        response, actual_model, fallback_events = await self._complete_with_fallback(
-            kwargs, task,
-        )
-        message = response.choices[0].message
-        all_responses = [response]
+        if not spent.responses:
+            response, spent.model, fallback_events = await self._complete_with_fallback(
+                kwargs, task,
+            )
+            spent.responses.append(response)
+            message = response.choices[0].message
+            content = message.content
 
         # Run tool-calling loop if needed
         used_tools = bool(getattr(message, "tool_calls", None) and resolved_tools)
@@ -544,26 +606,25 @@ class LLMAdapter:
             try:
                 message = await self._run_tool_loop(
                     messages, kwargs, message, resolved_tools, max_tool_rounds,
-                    all_responses, tool_calls,
+                    spent.responses, tool_calls,
                 )
+                content = message.content
             except TimeoutError:
                 raise  # the dispatcher does not retry it
             except Exception as exc:
                 raise ToolLoopError(
                     str(exc),
-                    cost=self._accumulate_cost(all_responses, task, actual_model),
+                    cost=self._accumulate_cost(spent.responses, task, spent.model),
                     tool_calls=tool_calls or None,
                 ) from exc
 
-        content = message.content
         repair_metadata: dict[str, Any] | None = None
 
         # Step 3: schema-repair feedback loop (structured-output nodes without tools).
         if output_schema and repair_attempts > 0 and not used_tools:
-            content, repair_responses, repair_metadata = await self._repair_feedback_loop(
-                messages, kwargs, content, output_schema, repair_attempts,
+            content, repair_metadata = await self._repair_feedback_loop(
+                messages, kwargs, content, output_schema, repair_attempts, spent.responses,
             )
-            all_responses.extend(repair_responses)
 
             # Escalation (#67): repair exhausted on this model, and the node opted
             # in — promote to the next model in the fallback chain and retry the
@@ -574,18 +635,17 @@ class LLMAdapter:
                 and repair_cfg.get("escalate")
             ):
                 escalated = await self._escalate_repair(
-                    messages, kwargs, output_schema, repair_attempts,
-                    task, actual_model, all_responses,
+                    messages, kwargs, output_schema, repair_attempts, task, spent,
                 )
                 if escalated is not None:
-                    content, actual_model, repair_metadata = escalated
+                    content, repair_metadata = escalated
 
-        cost_record = self._accumulate_cost(all_responses, task, actual_model)
-        _check_not_empty(content, all_responses[-1], cost_record, tool_calls)
+        cost_record = self._accumulate_cost(spent.responses, task, spent.model)
+        _check_not_empty(content, spent.responses[-1], cost_record, tool_calls)
 
         metadata: dict[str, Any] = dict(repair_metadata or {})
         metadata["requested_model"] = self._model
-        metadata["actual_model"] = actual_model
+        metadata["actual_model"] = spent.model
         if fallback_events:
             metadata["fallbacks"] = fallback_events
         if tool_calls:
@@ -616,7 +676,7 @@ class LLMAdapter:
         last_exc: Exception | None = None
 
         for i, model in enumerate(models):
-            kwargs["model"] = model
+            self._switch_model(kwargs, model, task.config)
             try:
                 return await self._completion_with_retry(**kwargs), model, events
             except Exception as exc:
@@ -652,12 +712,8 @@ class LLMAdapter:
             return self._prompt_template
 
         parts: list[str] = []
-        if task.inputs:
-            for key, value in task.inputs.items():
-                # Skip unresolved ${node.output} references
-                if isinstance(value, str) and "${" in value:
-                    continue
-                parts.append(f"{key}: {value}")
+        for key, value in literal_inputs(task).items():
+            parts.append(f"{key}: {value}")
         for art in input_artifacts:
             if _is_binary(art):
                 # Binaries are routed by _build_user_content; a descriptor stands

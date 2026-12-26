@@ -229,7 +229,7 @@ class TestEngineTickAndRecord:
         engine._execute_workflow = AsyncMock()
 
         # Mark as running to trigger skip
-        engine._running_tasks["test-wf"] = AsyncMock()
+        engine._running_tasks[wf.path] = AsyncMock()
         await engine._tick()
 
         assert len(state.history) == 1
@@ -261,7 +261,7 @@ class TestEngineTickAndRecord:
         state = SchedulerState()
         engine = SchedulerEngine(workflows=[wf], state=state)
         engine._execute_workflow = AsyncMock()
-        engine._running_tasks["adv-wf"] = AsyncMock()
+        engine._running_tasks[wf.path] = AsyncMock()
 
         await engine._tick()
 
@@ -317,7 +317,7 @@ class TestEngineTickAndRecord:
         state = SchedulerState()
         engine = SchedulerEngine(workflows=[wf], state=state)
         engine._execute_workflow = AsyncMock()
-        engine._running_tasks["skip-wf"] = AsyncMock()
+        engine._running_tasks[wf.path] = AsyncMock()
 
         await engine._tick()
 

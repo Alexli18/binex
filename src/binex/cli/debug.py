@@ -77,8 +77,17 @@ async def _debug_async(
         report = await build_debug_report(exec_store, art_store, run_id)
         if report is None:
             return None
+        if node_filter and all(n.node_id != node_filter for n in report.nodes):
+            click.echo(
+                f"Error: Run '{run_id}' has no node '{node_filter}'. "
+                f"Nodes: {', '.join(n.node_id for n in report.nodes)}",
+                err=True,
+            )
+            sys.exit(1)
         if json_out:
-            data = format_debug_report_json(report)
+            data = format_debug_report_json(
+                report, node_filter=node_filter, errors_only=errors_only,
+            )
             return json.dumps(data, indent=2)
         if rich_out:
             try:

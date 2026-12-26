@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
+import type { Edge, Node } from 'reactflow';
 import { EditorCanvas, type EditorCanvasProps } from './EditorCanvas';
 
 // Partially mock ReactFlow: only the components that need browser APIs jsdom
@@ -59,9 +60,9 @@ describe('EditorCanvas', () => {
   });
 
   it('passes nodes and edges to ReactFlow', () => {
-    const nodes = [{ id: 'a', position: { x: 0, y: 0 }, data: {} }];
-    const edges = [{ id: 'e1', source: 'a', target: 'b' }];
-    render(<EditorCanvas {...makeProps({ rfNodes: nodes as any, rfEdges: edges as any })} />);
+    const nodes: Node[] = [{ id: 'a', position: { x: 0, y: 0 }, data: {} }];
+    const edges: Edge[] = [{ id: 'e1', source: 'a', target: 'b' }];
+    render(<EditorCanvas {...makeProps({ rfNodes: nodes, rfEdges: edges })} />);
     expect(screen.getByTestId('node-count').textContent).toBe('1');
     expect(screen.getByTestId('edge-count').textContent).toBe('1');
   });

@@ -41,7 +41,7 @@ def artifacts_list_cmd(run_id: str, json_out: bool) -> None:
 async def _list(run_id: str, json_out: bool) -> None:
     exec_store, art_store = _get_stores()
     try:
-        artifacts = await art_store.list_by_run(run_id)
+        artifacts = await RunArtifacts(exec_store, art_store).of_run(run_id)
         if json_out:
             data = [a.model_dump() for a in artifacts]
             click.echo(json.dumps(data, default=str, indent=2))

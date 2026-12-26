@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
+
+import anyio
 
 from binex.models.workflow import McpServerConfig
 from binex.tools._core import ToolDefinition
@@ -19,7 +22,12 @@ StdioServerParameters: Any = None
 logger = logging.getLogger(__name__)
 
 CONNECT_TIMEOUT = 30  # seconds — max wait for session.initialize()
+CONNECTION_CLOSED = -32000  # the SDK's error code when the server is gone
 CLOSE_TIMEOUT = 10  # seconds — the SDK itself gives a stdio server 2 s, then kills it
+
+
+class McpToolError(Exception):
+    """The tool ran and reported an error."""
 
 
 @dataclass
@@ -31,6 +39,19 @@ class _Server:
     task: asyncio.Task[None]
 
 
+async def _list_all_tools(session: Any) -> list[Any]:
+    result = await session.list_tools()
+    tools = list(result.tools)
+    seen: set[str] = set()
+    while True:
+        cursor = getattr(result, "nextCursor", None)
+        if not isinstance(cursor, str) or cursor in seen:
+            return tools
+        seen.add(cursor)
+        result = await session.list_tools(cursor=cursor)
+        tools.extend(result.tools)
+
+
 class McpClientManager:
     """Manages connections to MCP servers declared in workflow YAML."""
 
@@ -39,6 +60,7 @@ class McpClientManager:
         self._clients: dict[str, Any] = {}
         self._servers: dict[str, _Server] = {}
         self._tools_cache: dict[str, list[ToolDefinition]] = {}
+        self._gone: set[asyncio.Task[None]] = set()  # of servers that died
 
     @property
     def server_names(self) -> list[str]:
@@ -153,14 +175,8 @@ class McpClientManager:
         if name in self._tools_cache:
             return self._tools_cache[name]
 
-        if name not in self._clients:
-            await self.connect(name)
-
-        session = self._clients[name]["session"]
-        result = await session.list_tools()
-
         tools: list[ToolDefinition] = []
-        for mcp_tool in result.tools:
+        for mcp_tool in await self._request(name, _list_all_tools):
             # CRIT-2 fix: namespace tool names to avoid collisions
             namespaced_name = f"{name}__{mcp_tool.name}"
             tool_def = ToolDefinition(
@@ -187,17 +203,56 @@ class McpClientManager:
         """
 
         async def call_tool(**kwargs: Any) -> str:
-            session = self._clients[server_name]["session"]
-            result = await session.call_tool(tool_name, arguments=kwargs)
+            result = await self._request(
+                server_name, lambda session: session.call_tool(tool_name, arguments=kwargs),
+            )
             parts = []
             for content in result.content:
                 if hasattr(content, "text"):
                     parts.append(content.text)
                 else:
                     parts.append(str(content))
-            return "\n".join(parts)
+            text = "\n".join(parts)
+            if getattr(result, "isError", False) is True:
+                raise McpToolError(text)
+            return text
 
         return call_tool
+
+    async def _request(self, name: str, send: Callable[[Any], Awaitable[Any]]) -> Any:
+        """Send a request to server *name*; one that died is started again.
+
+        A request that the dead server never received is repeated. One during
+        which it died is not: it may have had an effect, or have been the cause.
+        """
+        for last_try in (False, True):
+            if name not in self._clients:
+                await self.connect(name)
+            client = self._clients[name]
+            try:
+                return await send(client["session"])
+            except (anyio.ClosedResourceError, anyio.BrokenResourceError) as exc:
+                self._forget(name, client)
+                if last_try:
+                    raise ConnectionError(f"MCP server '{name}' is not running") from exc
+            except Exception as exc:
+                error = getattr(exc, "error", None)
+                if getattr(error, "code", None) != CONNECTION_CLOSED:
+                    raise
+                self._forget(name, client)
+                raise ConnectionError(f"MCP server '{name}' stopped during the request") from exc
+        raise AssertionError("unreachable")
+
+    def _forget(self, name: str, client: dict[str, Any]) -> None:
+        """Give up a dead connection, unless another node has replaced it already."""
+        if self._clients.get(name) is not client:
+            return
+        logger.warning("MCP server '%s' stopped; it is started again when needed", name)
+        del self._clients[name]
+        server = self._servers.pop(name, None)
+        if server is not None:
+            server.stop.set()
+            self._gone.add(server.task)
 
     async def close_all(self) -> None:
         """Close all MCP server connections and wait until they are closed."""
@@ -208,7 +263,8 @@ class McpClientManager:
             server.stop.set()
             if not server.ready.done():  # still connecting: nothing to wait for
                 server.task.cancel()
-        tasks = {server.task for server in servers.values()}
+        gone, self._gone = self._gone, set()
+        tasks = {server.task for server in servers.values()} | gone
         if not tasks:
             return
         _, late = await asyncio.wait(tasks, timeout=CLOSE_TIMEOUT)

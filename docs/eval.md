@@ -61,7 +61,7 @@ cases:
       min_similarity: 0.90
     asserts:                   # optional — per-case assertions
       - type: contains
-        node: researcher       # optional — default: terminal node(s)
+        node: researcher       # optional — default: terminal node(s), whose output no other node uses
         value: "quantum"
       - type: not_contains
         value: "error"
@@ -175,7 +175,8 @@ The threshold compares the candidate run against its baseline with the same engi
 Options:
   --parallel N          Run N cases (or trials) concurrently (default: 1)
   --json                Output full EvalResult as JSON
-  --format github       Emit GitHub Actions annotations (::error / ::warning)
+  --format github       Emit GitHub Actions annotations (::error / ::warning);
+                        on stderr together with --json
   --strict-baseline     Exit 1 if any case has no baseline
   --trials N            Run each case N times (default: 1)
   --min-pass-rate R     With --trials: share of trials that must pass (0..1, default: 1.0)
@@ -376,7 +377,7 @@ Disagreements:
 - **Saved reports.** Each report is stored in the local database (`.binex/binex.db`) and shown in the web UI:
   **Eval**, tab **Calibration**. There you can read the output next to the human label and the judge's reason for
   every disagreement, and see whether the calibration file has changed since. For this the **judged outputs are
-  stored too**. With sensitive data use `--no-save`. Also as `GET /api/v1/eval/calibrations` and
+  stored too**. With sensitive data use `--no-save`: a calibration started from the web UI is always stored. Also as `GET /api/v1/eval/calibrations` and
   `GET /api/v1/eval/calibrations/{id}`.
 
 ### `binex eval bless <suite.yaml>`
@@ -423,7 +424,18 @@ Navigate to **Analyze → Eval** in the `binex ui` dashboard to:
 - See per-case pass/fail grid
 - Click a case to expand it: every assert with its status and reason (for `llm_judge`, what the judge said), threshold violations, judge cost, a link to the run and to its diff with the baseline
 - With `--trials`, see each trial separately, and pass@k / pass^k for the suite
+- Make a run (or one trial) the baseline of its case with **Make baseline**, with the same rule as `binex eval bless --run`: a run of another suite or case is refused. Also as `POST /api/v1/eval/baselines` with `suite`, `case_id`, `run_id`
 - Filter executions by suite, and compare two of them on the **Compare** tab
+- Read saved judge calibrations and start a new one on the **Calibration** tab
+
+**New calibration** lists the calibration files in the directory of `binex ui`, shows
+the estimated cost and, with `rpm`, the minimum duration, and starts only after you
+confirm. If the file changes after the estimate, you are asked again. The judging runs
+in the server: you can leave or reload the page. **Stop** makes no new calls, waits up
+to 5 seconds for the ones already made, and stores a report on what was judged, marked
+as stopped early. Stopping `binex ui` does the same. API: `GET /api/v1/eval/calibration-files`,
+`POST /api/v1/eval/calibration-estimate`, `GET` and `POST /api/v1/eval/calibration-jobs`,
+`POST /api/v1/eval/calibration-jobs/{id}/stop`.
 
 The header shows the same figures as the CLI: pass rate with its 95% interval (a
 case without a baseline has not failed), assert counts by status, and cost.

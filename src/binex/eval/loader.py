@@ -40,6 +40,8 @@ def load_suite(path: str | Path) -> EvalSuite:
 
     # Resolve workflow path relative to suite directory
     workflow_raw = data["workflow"]
+    if not isinstance(workflow_raw, str):
+        raise ValueError("Eval suite field 'workflow' must be the path of a workflow file")
     workflow_path = Path(workflow_raw)
     if not workflow_path.is_absolute():
         workflow_path = path.parent / workflow_path
@@ -50,6 +52,8 @@ def load_suite(path: str | Path) -> EvalSuite:
 
     # Strip and warn about baseline_run_id in cases (ignored field)
     cases = data.get("cases") or []
+    if not isinstance(cases, list):
+        raise ValueError("Eval suite field 'cases' must be a list")
     for case in cases:
         if isinstance(case, dict) and "baseline_run_id" in case:
             warnings.warn(
@@ -67,7 +71,7 @@ def load_suite(path: str | Path) -> EvalSuite:
         suite = EvalSuite(**data)
     except ValidationError as exc:
         # Translate Pydantic errors into contract-specified messages
-        raise ValueError(_format_validation_error(exc)) from exc
+        raise ValueError(format_validation_error(exc)) from exc
 
     return suite
 
@@ -80,18 +84,21 @@ def _check_assert_types(cases: list[Any]) -> None:
     for case in cases:
         if not isinstance(case, dict):
             continue
-        for assert_dict in case.get("asserts") or []:
+        asserts = case.get("asserts") or []
+        if not isinstance(asserts, list):
+            raise ValueError(f"'asserts' of case '{case.get('id', '?')}' must be a list")
+        for assert_dict in asserts:
             if not isinstance(assert_dict, dict):
                 continue
             t = assert_dict.get("type")
-            if t is not None and t not in valid_types:
+            if t is not None and (not isinstance(t, str) or t not in valid_types):
                 raise ValueError(
                     f"Unknown assert type '{t}' "
                     f"(expected: {', '.join(sorted(valid_types))})"
                 )
 
 
-def _format_validation_error(exc: ValidationError) -> str:
+def format_validation_error(exc: ValidationError) -> str:
     """Map Pydantic validation errors to contract-specified message shapes."""
     errors = exc.errors()
     if not errors:

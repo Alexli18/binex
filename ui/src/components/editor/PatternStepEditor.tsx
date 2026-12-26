@@ -5,7 +5,6 @@ import { ModelSelect } from './ModelSelect';
 import { PromptLibraryPanel } from '../../pages/PromptLibrary';
 
 export interface PatternStepEditorProps {
-  stepKey: string;
   label: string;
   model: string;
   prompt: string;
@@ -14,7 +13,7 @@ export interface PatternStepEditorProps {
   onChange: (model: string, prompt: string, maxRetries: number | undefined) => void;
 }
 
-export function PatternStepEditor({ stepKey: _stepKey, label, model, prompt, maxRetries, defaultPrompt, onChange }: PatternStepEditorProps) {
+export function PatternStepEditor({ label, model, prompt, maxRetries, defaultPrompt, onChange }: PatternStepEditorProps) {
   const [open, setOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
 

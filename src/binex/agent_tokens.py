@@ -1,8 +1,11 @@
-"""Bearer tokens between Binex and A2A agents.
+"""Tokens between Binex and A2A agents, and the key for an external gateway.
 
 ``BINEX_AGENT_TOKEN`` is what a reference agent requires. ``BINEX_A2A_TOKENS`` is
 what Binex sends, and to whom: one token for every endpoint would also reach
 agents that belong to somebody else.
+
+``BINEX_GATEWAY_API_KEY`` goes only to the gateway that the user names on the
+command line (``--gateway``), never to an agent.
 """
 
 from __future__ import annotations
@@ -63,3 +66,20 @@ def auth_headers(endpoint: str) -> dict[str, str]:
     if origin is None or origin not in tokens:
         return {}
     return {"Authorization": f"Bearer {tokens[origin]}"}
+
+
+def _gateway_key() -> str:
+    return os.environ.get("BINEX_GATEWAY_API_KEY", "").strip()
+
+
+def gateway_headers() -> dict[str, str]:
+    """The headers that authorize a request to an external gateway."""
+    key = _gateway_key()
+    return {"X-API-Key": key} if key else {}
+
+
+def gateway_refusal(gateway_url: str) -> str:
+    """What to tell the user when the gateway answers 401."""
+    if _gateway_key():
+        return f"Gateway at {gateway_url} rejected the API key in BINEX_GATEWAY_API_KEY"
+    return f"Gateway at {gateway_url} requires an API key: set BINEX_GATEWAY_API_KEY"

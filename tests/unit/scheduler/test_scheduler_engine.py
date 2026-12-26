@@ -146,7 +146,7 @@ class TestSchedulerEngineTick:
         engine = SchedulerEngine(workflows=[wf], state=SchedulerState())
         engine._execute_workflow = AsyncMock()
         # Simulate already running
-        engine._running_tasks["running-wf"] = AsyncMock()
+        engine._running_tasks[wf.path] = AsyncMock()
 
         await engine._tick()
 

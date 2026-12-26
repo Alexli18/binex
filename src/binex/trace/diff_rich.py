@@ -6,6 +6,7 @@ import difflib
 from typing import Any
 
 from rich.columns import Columns
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -38,7 +39,7 @@ def _detect_error_changes(error_a: str | None, error_b: str | None) -> str | Non
     if error_a and not error_b:
         return "[green]error resolved[/green]"
     if not error_a and error_b:
-        return f"[red]new error: {error_b[:30]}[/red]"
+        return f"[red]new error: {escape(error_b[:30])}[/red]"
     return None
 
 
@@ -48,7 +49,7 @@ def _build_diff_row(step: dict[str, Any]) -> tuple[list[str], str, str, str, str
     row_style = ""
 
     if step["agent_changed"]:
-        changes.append(f"agent: {step['agent_a']} -> {step['agent_b']}")
+        changes.append(escape(f"agent: {step['agent_a']} -> {step['agent_b']}"))
     if step["artifacts_changed"]:
         changes.append("[yellow]artifacts changed[/yellow]")
     if step["status_changed"]:
@@ -105,26 +106,26 @@ def _render_side_by_side(console: Any, step: dict[str, Any]) -> None:
             content_b.splitlines(keepends=True),
         ))
         # Show changed lines highlighted
-        highlighted_b = []
+        content_b_display = Text()
         for line in diff_lines:
             if line.startswith("+ "):
-                highlighted_b.append(f"[green]{line[2:].rstrip()}[/green]")
+                content_b_display.append(f"{line[2:].rstrip()}\n", style="green")
             elif line.startswith("- "):
                 pass  # skip removals in B panel
             elif line.startswith("  "):
-                highlighted_b.append(line[2:].rstrip())
-        content_b_display = "\n".join(highlighted_b) if highlighted_b else content_b
+                content_b_display.append(f"{line[2:].rstrip()}\n")
+        content_b_display.rstrip()
     else:
-        content_b_display = content_b
+        content_b_display = Text(content_b)
 
     sim = step.get("content_similarity", 0)
 
     panels = Columns([
-        Panel(content_a[:500], title="Run A", border_style="blue"),
+        Panel(Text(content_a[:500]), title="Run A", border_style="blue"),
         Panel(content_b_display[:500], title=f"Run B ({sim:.0%} similar)", border_style="yellow"),
     ], equal=True)
 
-    console.print(f"\n[bold]{step['task_id']}[/bold]")
+    console.print(f"\n[bold]{escape(step['task_id'])}[/bold]")
     console.print(panels)
 
 
@@ -141,7 +142,7 @@ def format_diff_rich(diff_result: dict[str, Any]) -> None:
     style_b = _get_status_style(status_b)
 
     console.print(make_panel(
-        f"[bold]Workflow:[/bold] {diff_result['workflow_a']}\n"
+        f"[bold]Workflow:[/bold] {escape(diff_result['workflow_a'])}\n"
         f"[bold]Run A:[/bold] [cyan]{run_a}[/cyan] "
         f"[{style_a}]{status_a}[/{style_a}]\n"
         f"[bold]Run B:[/bold] [cyan]{run_b}[/cyan] "
@@ -165,7 +166,7 @@ def format_diff_rich(diff_result: dict[str, Any]) -> None:
     for step in diff_result["steps"]:
         changes, sa, sb, lat_a, lat_b, row_style = _build_diff_row(step)
         table.add_row(
-            step["task_id"],
+            escape(step["task_id"]),
             Text(sa, style=_get_status_style(sa)),
             Text(sb, style=_get_status_style(sb)),
             lat_a,

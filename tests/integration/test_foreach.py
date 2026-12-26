@@ -9,6 +9,7 @@ from binex.models.artifact import Artifact, Lineage
 from binex.models.task import TaskNode
 from binex.runtime.orchestrator import Orchestrator
 from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
+from binex.trace.debug_report import build_debug_report, run_node_specs
 
 
 def _mapper(items: list) -> object:
@@ -88,6 +89,13 @@ async def test_foreach_expands_and_aggregates() -> None:
     assert agg.content["succeeded"] == 3
     assert agg.content["failed"] == []
     assert len(agg.content["results"]) == 3
+
+    # The fan-out node itself has no record, but it was not skipped (#252).
+    run = await orch.execution_store.get_run(summary.run_id)
+    assert await run_node_specs(orch.execution_store, run)
+    report = await build_debug_report(orch.execution_store, orch.artifact_store, summary.run_id)
+    assert report is not None
+    assert [n.node_id for n in report.nodes if n.status == "skipped"] == []
 
 
 @pytest.mark.asyncio

@@ -84,6 +84,13 @@ def replay_cmd(
     except (ImportedRunError, WorkflowDriftError) as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(2)
+    except FileNotFoundError as e:
+        click.echo(
+            f"Error: workflow file '{e.filename}' not found. "
+            "Give its new place with --workflow.",
+            err=True,
+        )
+        sys.exit(1)
     except ValueError as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
@@ -190,8 +197,6 @@ async def _run_replay(
 
     execution_store, artifact_store = get_stores()
 
-    spec = load_workflow(workflow_path, user_vars=user_vars)
-
     engine = ReplayEngine(
         execution_store=execution_store,
         artifact_store=artifact_store,
@@ -203,18 +208,22 @@ async def _run_replay(
     plugin_registry.discover()
 
     try:
+        spec = load_workflow(workflow_path, user_vars=user_vars)
         spec = await engine.restore_variables(run_id, spec, user_vars)
         register_workflow_adapters(
             engine.dispatcher, spec, agent_swaps=agent_swaps,
             plugin_registry=plugin_registry,
         )
-        return await engine.replay(
+        prepared = await engine.prepare_replay(
             original_run_id=run_id,
             workflow=spec,
             from_step=from_step,
             agent_swaps=agent_swaps,
             allow_drift=allow_drift,
         )
+        for warning in prepared.warnings:
+            click.echo(f"⚠ {warning}", err=True)
+        return await engine.execute(prepared)
     finally:
         await execution_store.close()
 

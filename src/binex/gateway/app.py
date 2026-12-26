@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from binex.browser_guard import RefuseBrowsers
 from binex.gateway import Gateway
 from binex.gateway.config import AgentEntry, GatewayConfig
 from binex.gateway.registry import AgentHealthStatus
@@ -70,6 +71,7 @@ def create_app(config: GatewayConfig) -> FastAPI:
             await gateway.stop()
 
     app = FastAPI(title="Binex A2A Gateway", lifespan=lifespan)
+    app.add_middleware(RefuseBrowsers)
 
     # ── Auth dependency ─────────────────────────────────────────────
 
@@ -90,18 +92,13 @@ def create_app(config: GatewayConfig) -> FastAPI:
 
     # ── POST /route ─────────────────────────────────────────────────
 
-    @app.post("/route")
+    @app.post("/route", dependencies=[Depends(_require_auth)])
     async def route(request: Request) -> JSONResponse:
         body = await request.json()
         routing_request = RoutingRequest(**body)
 
-        # Forward headers to gateway.route() for auth
-        headers = {k.lower(): v for k, v in request.headers.items()}
-
         try:
-            result = await gateway.route(routing_request, headers=headers)
-        except PermissionError as exc:
-            return _error(401, str(exc))
+            result = await gateway.route(routing_request)
         except ValueError as exc:
             return _error(404, str(exc))
         except RuntimeError as exc:

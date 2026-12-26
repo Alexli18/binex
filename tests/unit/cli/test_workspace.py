@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 
 from binex.runtime.rwlock import AsyncRWLock
-from binex.runtime.workspace import Workspace, WorkspaceConfig, WorkspaceError
+from binex.runtime.workspace import (
+    Workspace,
+    WorkspaceConfig,
+    WorkspaceError,
+    find_restore_point,
+)
 from binex.runtime.workspace_tools import make_workspace_tools
 
 
@@ -55,15 +60,19 @@ def test_snapshot_no_change_returns_none(ws: Workspace) -> None:
     assert ws.commits["n2"] == ws.commits["n1"]  # points at same HEAD
 
 
-def test_restore_resets_working_tree(ws: Workspace) -> None:
+def test_restore_from_an_earlier_run(ws: Workspace) -> None:
     ws.write_file("keep.txt", "1")
     ws.snapshot("first")
     ws.write_file("later.txt", "2")
     ws.snapshot("second")
     assert "later.txt" in ws.list_files()
-    ws.restore("first")
-    assert "later.txt" not in ws.list_files()
-    assert "keep.txt" in ws.list_files()
+    base = str(ws.root.parent)
+    point = find_restore_point(ws.run_id, {"first"}, base_dir=base)
+
+    restored = Workspace.restore_from("run_child", point, base_dir=base)
+
+    assert restored.list_files() == ["keep.txt"]
+    assert "later.txt" in ws.list_files()  # the earlier run keeps its files
 
 
 def test_seed_copy(tmp_path: Path) -> None:
@@ -231,3 +240,44 @@ def test_list_node_changes_none_without_workspace(tmp_path: Path) -> None:
     from binex.runtime.workspace import list_node_changes
 
     assert list_node_changes("ghost", base_dir=str(tmp_path)) is None
+
+
+def test_copy_of_a_git_worktree_leaves_the_repository_alone(tmp_path: Path) -> None:
+    """Its ``.git`` is a file that points to the user's repository (#255)."""
+    def git(*args: str, cwd: Path) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=u", "-c", "user.email=u@example.com", *args],
+            cwd=cwd, capture_output=True, text=True, check=True,
+        ).stdout
+
+    repo, tree = tmp_path / "repo", tmp_path / "tree"
+    repo.mkdir()
+    git("init", cwd=repo)
+    git("commit", "--allow-empty", "-m", "first", cwd=repo)
+    git("worktree", "add", str(tree), cwd=repo)
+    (tree / "draft.txt").write_text("not committed")
+    before = git("log", "--all", "--oneline", cwd=repo), git("config", "-l", "--local", cwd=repo)
+
+    ws = Workspace.create("run_w", WorkspaceConfig.from_obj(str(tree)),
+                          base_dir=str(tmp_path / "ws"))
+    ws.write_file("new.txt", "x")
+    assert ws.snapshot("node")
+
+    assert ws.list_files() == ["draft.txt", "new.txt"]
+    after = git("log", "--all", "--oneline", cwd=repo), git("config", "-l", "--local", cwd=repo)
+    assert after == before
+    assert "draft.txt" in git("status", "--porcelain", cwd=tree)
+
+
+def test_copy_of_the_project_leaves_out_the_stores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``workspace: .`` copied the workspace into itself without end (#255)."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "code.py").write_text("x")
+    (tmp_path / ".binex").mkdir()
+    (tmp_path / ".binex" / "binex.db").write_text("db")
+
+    ws = Workspace.create("run_p", WorkspaceConfig.from_obj("."))
+
+    assert ws.list_files() == ["code.py"]

@@ -94,6 +94,8 @@ async def _run_resume(
 
         try:
             spec = load_workflow(parent.workflow_path, user_vars=user_vars)
+        except FileNotFoundError as exc:
+            raise ResumeError(f"workflow file '{exc.filename}' not found") from exc
         except ValueError as exc:
             raise ResumeError(str(exc)) from exc
 

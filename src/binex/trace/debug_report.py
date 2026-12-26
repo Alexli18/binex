@@ -10,6 +10,7 @@ import yaml
 from binex.models.artifact import Artifact
 from binex.models.assertion import AssertionResult
 from binex.models.task import TaskStatus
+from binex.stores.run_artifacts import RunArtifacts
 
 
 @dataclass
@@ -68,9 +69,9 @@ def declares_assertions(rec: Any, specs: dict[str, dict[str, Any]]) -> bool:
     return bool(spec.get("assertions"))
 
 
-def _build_node_reports(
+async def _build_node_reports(
     records: list[Any],
-    art_index: dict[str, Artifact],
+    artifacts: RunArtifacts,
     specs: dict[str, dict[str, Any]],
 ) -> tuple[list[NodeReport], list[str]]:
     """Build NodeReport list from execution records.
@@ -80,9 +81,6 @@ def _build_node_reports(
     nodes: list[NodeReport] = []
     failed_node_ids: list[str] = []
     for rec in records:
-        input_arts = [art_index[ref] for ref in rec.input_artifact_refs if ref in art_index]
-        output_arts = [art_index[ref] for ref in rec.output_artifact_refs if ref in art_index]
-
         status_str = rec.status.value if isinstance(rec.status, TaskStatus) else str(rec.status)
 
         node = NodeReport(
@@ -93,8 +91,8 @@ def _build_node_reports(
             prompt=rec.prompt,
             model=rec.model,
             error=rec.error,
-            input_artifacts=input_arts,
-            output_artifacts=output_arts,
+            input_artifacts=await artifacts.inputs(rec),
+            output_artifacts=await artifacts.outputs(rec),
             assertions=rec.assertions,
             assertions_declared=declares_assertions(rec, specs),
         )
@@ -110,8 +108,23 @@ def _infer_skipped_nodes(
     recorded_count: int,
     total_nodes: int,
     failed_ids: list[str],
+    recorded: set[str],
+    specs: dict[str, dict[str, Any]],
 ) -> list[NodeReport]:
-    """Infer skipped nodes from the difference between total and recorded counts."""
+    """Nodes without a record, by name if the run's workflow snapshot is stored."""
+    if specs:
+        # A fan-out node has no record of its own, only its workers "<node>::<item>".
+        started = recorded | {node_id.split("::")[0] for node_id in recorded}
+        return [
+            NodeReport(
+                node_id=node_id,
+                agent_id=str((spec or {}).get("agent") or ""),
+                status="skipped",
+                blocked_by=list(failed_ids),
+            )
+            for node_id, spec in specs.items()
+            if node_id not in started
+        ]
     skipped_count = max(0, total_nodes - recorded_count)
     return [
         NodeReport(
@@ -138,8 +151,6 @@ async def build_debug_report(
         return None
 
     records = await exec_store.list_records(run_id)
-    artifacts = await art_store.list_by_run(run_id)
-    art_index: dict[str, Artifact] = {a.id: a for a in artifacts}
 
     # Compute duration
     duration_ms = 0
@@ -147,10 +158,13 @@ async def build_debug_report(
         delta = run.completed_at - run.started_at
         duration_ms = int(delta.total_seconds() * 1000)
 
-    nodes, failed_node_ids = _build_node_reports(
-        records, art_index, await run_node_specs(exec_store, run),
+    specs = await run_node_specs(exec_store, run)
+    nodes, failed_node_ids = await _build_node_reports(
+        records, RunArtifacts(exec_store, art_store), specs,
     )
-    nodes.extend(_infer_skipped_nodes(len(records), run.total_nodes, failed_node_ids))
+    nodes.extend(_infer_skipped_nodes(
+        len(records), run.total_nodes, failed_node_ids, {r.task_id for r in records}, specs,
+    ))
 
     return DebugReport(
         run_id=run.run_id,
@@ -255,7 +269,7 @@ def _format_active_node_plain(node: NodeReport, lines: list[str]) -> None:
     for art in node.input_artifacts:
         lines.append(f"  Input:  {art.id} <- {art.lineage.produced_by}")
     for art in node.output_artifacts:
-        content_str = _truncate(str(art.content)) if art.content else ""
+        content_str = "" if art.content is None else _truncate(str(art.content))
         lines.append(f"  Output: {art.id} ({art.type})")
         if content_str:
             lines.append(f"          {content_str}")
@@ -297,11 +311,16 @@ def _artifact_json(a: Artifact, run_id: str) -> dict[str, Any]:
     return {
         "id": a.id,
         "type": a.type,
-        "content": _truncate(str(a.content)) if a.content else None,
+        "content": None if a.content is None else _truncate(str(a.content)),
     }
 
 
-def format_debug_report_json(report: DebugReport) -> dict[str, Any]:
+def format_debug_report_json(
+    report: DebugReport,
+    *,
+    node_filter: str | None = None,
+    errors_only: bool = False,
+) -> dict[str, Any]:
     """Format a debug report as a JSON-serializable dict."""
     return {
         "run_id": report.run_id,
@@ -333,7 +352,7 @@ def format_debug_report_json(report: DebugReport) -> dict[str, Any]:
                     for a in n.output_artifacts
                 ],
             }
-            for n in report.nodes
+            for n in _filter_nodes(report.nodes, node_filter, errors_only)
         ],
     }
 

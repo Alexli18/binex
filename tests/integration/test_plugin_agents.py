@@ -93,3 +93,26 @@ def test_replay_from_explore(name: str, tmp_path: Path) -> None:
     run_id, contents = asyncio.run(replay())
     assert run_id is not None
     assert contents == [f"from {name}"]
+
+
+def test_each_node_has_its_own_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two nodes of one plugin agent: the config of the first was used for both (#272)."""
+    monkeypatch.setenv("BINEX_STORE_PATH", str(tmp_path / "store"))
+    (tmp_path / "own_config_mod.py").write_text(
+        MODULE.replace('"from the class"', 'config["say"]').replace('"out"', "task.node_id"),
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    node = 'agent: "mine://x", outputs: [out], config: {adapter_class: own_config_mod.Plugin'
+    (tmp_path / "flow.yaml").write_text(
+        f"name: flow\nnodes:\n  a: {{{node}, say: one}}}}\n"
+        f"  b: {{{node}, say: two}}, depends_on: [a]}}\n",
+    )
+    result = CliRunner().invoke(cli, ["run", str(tmp_path / "flow.yaml")])
+    assert result.exit_code == 0, result.output
+    contents = {
+        json.loads(p.read_text())["lineage"]["produced_by"]: json.loads(p.read_text())["content"]
+        for p in (tmp_path / "store").rglob("*.json") if "artifacts" in p.parts
+    }
+    assert contents == {"a": "one", "b": "two"}

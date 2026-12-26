@@ -42,7 +42,7 @@ function VerdictBadge({ verdict }: { verdict: string }) {
   );
 }
 
-function CaseRow({ c }: { c: CaseResult }) {
+function CaseRow({ c, suite }: { c: CaseResult; suite: string }) {
   const [open, setOpen] = useState(false);
   const issues = issuesOf(c);
   const trials = c.trials ?? [];
@@ -92,7 +92,7 @@ function CaseRow({ c }: { c: CaseResult }) {
     </tr>
     {open && (
       <tr style={{ borderBottom: `1px solid ${BORDER}` }}>
-        <td colSpan={6} style={{ padding: '4px 16px 16px 36px' }}><CaseDetails result={c} /></td>
+        <td colSpan={6} style={{ padding: '4px 16px 16px 36px' }}><CaseDetails result={c} suite={suite} /></td>
       </tr>
     )}
     </Fragment>
@@ -137,7 +137,7 @@ function ExecutionDetail({ id }: { id: string }) {
           </tr>
         </thead>
         <tbody>
-          {data.cases.map((c: CaseResult) => <CaseRow key={c.case_id} c={c} />)}
+          {data.cases.map((c: CaseResult) => <CaseRow key={c.case_id} c={c} suite={data.suite_name} />)}
         </tbody>
       </table>
     </div>

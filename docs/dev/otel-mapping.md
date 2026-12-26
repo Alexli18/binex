@@ -25,7 +25,7 @@ One **span** becomes one **`ExecutionRecord`**, plus optional `Artifact`s/`CostR
 
 | OTLP field | Binex field | Notes |
 |---|---|---|
-| `traceId` | `run_id = "otel-" + traceId[:12]` | 12-char hex prefix, prefixed to avoid collisions with native `run_*` IDs |
+| `traceId` | `run_id = "otel-" + traceId[:12]` | 12-char hex prefix (other characters than letters, digits, `-` and `_` become `_`), prefixed to avoid collisions with native `run_*` IDs |
 | root span name or `resource.attributes["service.name"]` | `workflow_name` | Root span name preferred; `service.name` fallback; `"unknown"` as last resort |
 | min(span.startTimeUnixNano) | `started_at` | Earliest span start, UTC |
 | max(span.endTimeUnixNano) | `completed_at` | Latest span end, UTC |
@@ -86,23 +86,33 @@ Used by LangChain, LlamaIndex, and Arize Phoenix instrumentation.
 
 | Attribute | Artifact |
 |---|---|
-| `llm.input_messages` (JSON array) | Input artifact, `type="prompt"` |
-| `llm.output_messages` (JSON array) | Output artifact, `type="llm_output"` |
+| `llm.input_messages.<n>.message.*` | Input artifact, `type="prompt"` |
+| `llm.output_messages.<n>.message.*` | Output artifact, `type="llm_output"` |
 | `llm.model_name` | Stored on `CostRecord.model` |
 | `llm.token_count.prompt` | Prompt token count for cost calc |
 | `llm.token_count.completion` | Completion token count for cost calc |
 
-### 5.2 OpenLLMetry Conventions (`gen_ai.*`)
+One attribute holds one value (`llm.input_messages.0.message.role`,
+`llm.output_messages.0.message.tool_calls.0.tool_call.function.name`, …). The
+importer puts them together again as a list of messages, without the wrappers
+`message`, `message_content` and `tool_call`. A single `llm.input_messages`
+attribute with a JSON array is read as well.
 
-Used by Traceloop and OpenLLMetry instrumentation.
+### 5.2 OpenTelemetry and OpenLLMetry Conventions (`gen_ai.*`)
+
+Used by Traceloop, OpenLLMetry and the instrumentations of OpenTelemetry itself.
+The names changed over time; the first one present wins.
 
 | Attribute | Artifact |
 |---|---|
-| `gen_ai.prompt` (string or JSON) | Input artifact, `type="prompt"` |
-| `gen_ai.completion` (string or JSON) | Output artifact, `type="llm_output"` |
-| `gen_ai.request.model` | Stored on `CostRecord.model` |
-| `gen_ai.usage.prompt_tokens` | Prompt token count |
-| `gen_ai.usage.completion_tokens` | Completion token count |
+| `gen_ai.input.messages` (JSON), `gen_ai.prompt` (string or JSON), `gen_ai.prompt.<n>.*` | Input artifact, `type="prompt"` |
+| `gen_ai.system_instructions` (JSON) | First message of the input artifact, role `system` |
+| `gen_ai.output.messages` (JSON), `gen_ai.completion` (string or JSON), `gen_ai.completion.<n>.*` | Output artifact, `type="llm_output"` |
+| `gen_ai.request.model`, `gen_ai.response.model` | Stored on `CostRecord.model` |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.prompt_tokens` | Prompt token count |
+| `gen_ai.usage.output_tokens`, `gen_ai.usage.completion_tokens` | Completion token count |
+
+`tests/fixtures/otel/real-*.json` are exports of real instrumentations.
 
 Both conventions are checked; OpenInference takes precedence when both are present.
 
@@ -129,7 +139,7 @@ Artifact(
 
 Cost is computed with a best-effort cascade:
 
-1. **Explicit span attribute**: `llm.token_count.total_cost` or `gen_ai.usage.total_cost` → use directly, `source="agent_report"`.
+1. **Explicit span attribute**: `llm.cost.total`, `llm.token_count.total_cost` or `gen_ai.usage.total_cost` → use directly, `source="agent_report"`.
 2. **Token counts + model**: priced with `cost_simulation.price_tokens()` (litellm's price list, then the OpenRouter catalog) → `source="llm_tokens"`. Without a known price the cost is 0 and `source="llm_tokens_unavailable"`.
 3. **No attributes**: no `CostRecord` is created for this span.
 

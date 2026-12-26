@@ -3,7 +3,7 @@ import { api } from '../lib/api';
 
 export interface ScheduledWorkflow {
   name: string;
-  file_path: string;
+  path: string;
   schedule: string;
   next_run: string | null;
   last_run: string | null;
@@ -12,11 +12,11 @@ export interface ScheduledWorkflow {
 
 export interface HistoryEntry {
   timestamp: string;
-  workflow_name: string;
+  workflow: string;
   run_id: string | null;
   status: 'completed' | 'failed' | 'skipped';
-  skip_reason: string | null;
-  duration: number | null;
+  reason: string | null;
+  duration_s: number | null;
   cost: number | null;
 }
 

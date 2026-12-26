@@ -27,8 +27,9 @@ The DAG stays static. `translate` is a single placeholder node that depends on
 `plan` (the dependency is added for you). When `plan` completes and its array
 output exists, `translate` **expands at runtime** into:
 
-- one **worker** per item — a clone of the `foreach` node, receiving that single
-  item as its input artifact; and
+- one **worker** per item — a clone of the `foreach` node with all its settings
+  (`tools`, `workspace`, `cost`, `assertions`, …), receiving that single item as
+  its input artifact; and
 - one **aggregator** (`translate::aggregate`) that collects the workers' outputs.
 
 Any node that depended on `translate` is rewired to depend on the aggregator, so
@@ -52,9 +53,19 @@ worker runs, `foreach`:
 
 - enforces `max_items` (default 100) — over the cap, the node fails with a clear
   message instead of exploding the run; and
-- estimates the batch cost from the node's per-item budget hint and checks it
+- estimates the batch cost from the node's `cost.estimate`, or its `budget`, both
+  per item, and checks it
   against the workflow budget — *"expanding 600 workers (est. $18) would exceed
   budget $10"* stops the run before it starts spending.
+
+`budget` is also the limit of each worker.
+
+## Conditions and loops
+
+With `when`, the node is skipped as a whole if the condition does not hold. If a
+`back_edge` of a later node returns to the mapper, or to the `foreach` node
+itself, the node expands again; feedback for the `foreach` node goes to every
+worker. A `foreach` node cannot have a `back_edge` of its own.
 
 ## Partial failure
 

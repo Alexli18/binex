@@ -24,7 +24,7 @@ schedule: "0 9 * * *"   # every day at 09:00 UTC
 nodes:
   gather:
     agent: llm://openai/gpt-4o
-    inputs: { topic: "${user.topic}" }
+    system_prompt: "Summarize the news about AI safety."
     outputs: [report]
 ```
 
@@ -64,7 +64,7 @@ Starting scheduler with 2 workflow(s):
   hourly-check  [0 * * * *]  next: 2026-03-22 15:00
 ```
 
-Stop with `Ctrl+C` (SIGINT). The scheduler waits for any in-progress workflows to finish before exiting, then saves state.
+Stop with `Ctrl+C` (SIGINT). The scheduler waits for any in-progress workflows to finish before exiting; press it again to cancel them. New, changed and deleted workflow files are noticed within about a minute.
 
 ### `binex scheduler list [DIRECTORY]`
 

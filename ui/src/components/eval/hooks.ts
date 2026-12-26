@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { EvalComparison, EvalExecution, EvalExecutionDetail } from './types';
 
@@ -45,5 +45,24 @@ export function useEvalComparison(a: string | null, b: string | null) {
     ),
     enabled: !!a && !!b && a !== b,
     staleTime: Infinity,
+  });
+}
+
+/** The run each case of a suite is compared with now: case id → run id. */
+export function useBaselines(suite: string) {
+  return useQuery({
+    queryKey: ['eval-baselines', suite],
+    queryFn: () => api.get<{ baselines: { case_id: string; run_id: string }[] }>(
+      `/eval/baselines?suite=${encodeURIComponent(suite)}`,
+    ),
+    select: (d) => new Map(d.baselines.map((b) => [b.case_id, b.run_id])),
+  });
+}
+
+export function useBless(suite: string, caseId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (runId: string) => api.post('/eval/baselines', { suite, case_id: caseId, run_id: runId }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['eval-baselines', suite] }),
   });
 }

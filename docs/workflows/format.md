@@ -260,6 +260,8 @@ that answered but poorly — that's [auto-repair](#auto-repair)'s job.
 - Each execution records both `requested_model` and `actual_model`.
 - A `node:cache_hit`-style fallback event is emitted (`gpt-4o → claude: rate_limited`)
   and stored on the artifact's `metadata.fallbacks`.
+- `api_key` and `api_base` of the node are used only for models of the same
+  provider. A fallback at another provider takes its key from the environment.
 - `binex run --no-fallback` disables the chain entirely, so a model benchmark
   can't be silently contaminated. Also available via `BINEX_NO_FALLBACK=1`.
 - `binex validate` warns if a fallback has a smaller context window than the
@@ -267,6 +269,32 @@ that answered but poorly — that's [auto-repair](#auto-repair)'s job.
 
 Streaming: if a stream dies mid-emission, the node restarts from scratch on the
 fallback model (no partial splicing).
+
+## Loops
+
+`back_edge` sends the run back to an earlier node when a condition holds, for
+example until a review accepts a draft:
+
+```yaml
+nodes:
+  draft:   {agent: "llm://gpt-4o", outputs: [text]}
+  review:
+    agent: "llm://gpt-4o"
+    outputs: [verdict]
+    depends_on: [draft]
+    back_edge:
+      target: draft                       # a node upstream of this one
+      when: "${review.verdict} == REJECTED"
+      max_iterations: 3                   # repetitions, default 5
+  publish: {agent: "llm://gpt-4o", outputs: [post], depends_on: [draft, review]}
+```
+
+- All nodes between `target` and the node with the `back_edge` run again.
+- A node that uses the output of a repeated node but is not part of the loop
+  starts when the loop is over, so it always works on the last round.
+- At the limit, `binex run` on a terminal asks whether to accept the last draft
+  or to fail the workflow. Without a terminal the last draft is accepted.
+- A `foreach` node in the loop expands again in every round.
 
 ## Node Caching
 
@@ -299,6 +327,13 @@ binex run pipeline.yaml --offline    # run ONLY from cache; a miss fails the nod
 In a loop, a node may ask for exactly the same thing again. Such a repeat is not
 served from the round before: each one has its own cache entry, and the next run
 takes every round from the cache.
+
+`--cache` does not reuse the answer of a `human://` node: an approval given to an
+earlier run is not one for this run. Set `cache: true` on the node if you want
+that; `--offline` replays recorded answers too.
+
+An assertion that was added since the output was cached is checked on the cached
+output. If it does not pass, the node fails.
 
 `--offline` (implies `--cache`) is the VCR-style mode: record once, then iterate
 on downstream logic for free and without network access. Clear the cache with
@@ -506,11 +541,11 @@ nodes:
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `prefer` | `str` | `"highest_priority"` | Selection strategy (`highest_priority`, `lowest_latency`, `round_robin`) |
-| `timeout_ms` | `int` | `null` | Override request timeout for this node |
+| `timeout_ms` | `int` | `null` | Limit for one request. Without it the `deadline_ms` of the node applies, else 30 seconds. Works without a Gateway too |
 | `retry_count` | `int` | `null` | Override retry count for this node |
 | `failover` | `bool` | `null` | Override failover setting for this node |
 
-Routing overrides only apply when a Gateway is configured. Without a Gateway, the `routing` field is ignored.
+The other overrides need a Gateway and are ignored without one. Each node keeps its own overrides, also when several nodes use the same agent.
 
 ## Tools
 

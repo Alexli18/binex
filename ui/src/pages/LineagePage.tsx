@@ -103,7 +103,10 @@ async function layoutLineageGraph(
     })),
   };
 
-  const layout = await elk.layout(elkGraph);
+  // Without a layout the nodes still show, one below the other.
+  const layout = await elk.layout(elkGraph).catch(() => ({
+    children: nodes.map((n, i) => ({ id: n.id, x: 0, y: i * 130 })),
+  }));
 
   const rfNodes: Node[] = (layout.children || []).map((child) => {
     const nodeData = nodes.find((n) => n.id === child.id)!;

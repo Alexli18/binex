@@ -8,7 +8,9 @@ Parses an OTLP/JSON ``ExportTraceServiceRequest`` and produces:
 
 Supported semantic conventions:
 - OpenInference (``llm.*``) — LangChain / LlamaIndex / Arize
-- OpenLLMetry / Traceloop (``gen_ai.*``) — standard OTLP AI semconv
+- OpenLLMetry / Traceloop and the OpenTelemetry conventions (``gen_ai.*``)
+
+Messages are read as one JSON attribute or spread over many (``….0.content``).
 
 No new runtime dependencies — uses ``json`` (stdlib) only.
 litellm (prices) is imported lazily; an unknown price is recorded as such.
@@ -33,7 +35,7 @@ from binex.stores.execution_store import ExecutionStore
 
 _T = TypeVar("_T")
 
-_STATUS_CODE_ERROR = 2
+_STATUS_CODE_ERROR = (2, "STATUS_CODE_ERROR")  # exporters write either
 
 # ---------------------------------------------------------------------------
 # OTLP helpers
@@ -98,7 +100,7 @@ class _SpanInfo:
 
     @property
     def failed(self) -> bool:
-        return bool(self.raw.get("status", {}).get("code") == _STATUS_CODE_ERROR)
+        return (self.raw.get("status") or {}).get("code") in _STATUS_CODE_ERROR
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +187,58 @@ def _first(cast: Callable[[Any], _T], *values: Any) -> _T | None:
     return next((cast(v) for v in values if v is not None), None)
 
 
+# What OpenInference wraps every item of a list in
+_WRAPPERS = ("message", "message_content", "tool_call")
+
+
+def _flattened(attrs: list[dict[str, Any]], prefix: str) -> list[Any] | None:
+    """The list that is spread over ``<prefix>.0.role``, ``<prefix>.0.content``, …
+
+    Instrumentations write one attribute per value (#270).
+    """
+    tree: dict[str, Any] = {}
+    for attr in attrs:
+        key = attr.get("key") or ""
+        if not key.startswith(prefix + "."):
+            continue
+        *path, last = key[len(prefix) + 1:].split(".")
+        branch = tree
+        for step in path:
+            child = branch.setdefault(step, {})
+            if not isinstance(child, dict):  # both `a` and `a.b`: keep the first
+                break
+            branch = child
+        else:
+            branch.setdefault(last, _get_attr([attr], key))
+    items = _unwrap(tree)
+    return items if isinstance(items, list) and items else None
+
+
+def _unwrap(node: Any) -> Any:
+    """Dicts with the keys 0, 1, … as lists, without the wrappers of their items."""
+    if not isinstance(node, dict):
+        return node
+    if node and all(key.isdecimal() for key in node):
+        return [_unwrap(node[key]) for key in sorted(node, key=int)]
+    if len(node) == 1:
+        [(key, value)] = node.items()
+        if key in _WRAPPERS and isinstance(value, dict):
+            return _unwrap(value)
+    return {key: _unwrap(value) for key, value in node.items()}
+
+
+def _with_instructions(attrs: list[dict[str, Any]], messages: Any) -> Any:
+    """``gen_ai.input.messages`` after the system prompt, which has an attribute of
+    its own when the client sent it apart from the messages."""
+    if messages is None:
+        return None
+    system = _parse_json_or_str(_get_attr(attrs, "gen_ai.system_instructions"))
+    parsed = _parse_json_or_str(messages)
+    if not system or not isinstance(parsed, list):
+        return messages
+    return [{"role": "system", "parts": system}, *parsed]
+
+
 @dataclass
 class _LlmCall:
     """What the AI attributes of a span say; OpenInference wins over gen_ai."""
@@ -202,31 +256,38 @@ class _LlmCall:
         if not any((a.get("key") or "").startswith(("llm.", "gen_ai.")) for a in attrs):
             return None
 
-        def openinference(key: str) -> Any:
-            # Its model and usage count only next to its input messages
-            return _get_attr(attrs, key) if messages is not None else None
+        def first(cast: Callable[[Any], _T], *keys: str) -> _T | None:
+            return _first(cast, *(_get_attr(attrs, key) for key in keys))
 
-        messages = _get_attr(attrs, "llm.input_messages")
+        input_ = _first(
+            _parse_json_or_str,
+            _get_attr(attrs, "llm.input_messages"), _flattened(attrs, "llm.input_messages"),
+            _with_instructions(attrs, _get_attr(attrs, "gen_ai.input.messages")),
+            _get_attr(attrs, "gen_ai.prompt"), _flattened(attrs, "gen_ai.prompt"),
+        )
+        output = _first(
+            _parse_json_or_str,
+            _get_attr(attrs, "llm.output_messages"), _flattened(attrs, "llm.output_messages"),
+            _get_attr(attrs, "gen_ai.output.messages"),
+            _get_attr(attrs, "gen_ai.completion"), _flattened(attrs, "gen_ai.completion"),
+        )
         return cls(
-            input=_first(_parse_json_or_str, messages, _get_attr(attrs, "gen_ai.prompt")),
-            output=_first(
-                _parse_json_or_str,
-                _get_attr(attrs, "llm.output_messages"), _get_attr(attrs, "gen_ai.completion"),
+            input=input_,
+            output=output,
+            model=first(
+                str, "llm.model_name", "gen_ai.request.model", "gen_ai.response.model",
             ),
-            model=_first(
-                str, openinference("llm.model_name"), _get_attr(attrs, "gen_ai.request.model"),
+            prompt_tokens=first(
+                int, "llm.token_count.prompt",
+                "gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens",
             ),
-            prompt_tokens=_first(
-                int, openinference("llm.token_count.prompt"),
-                _get_attr(attrs, "gen_ai.usage.prompt_tokens"),
+            completion_tokens=first(
+                int, "llm.token_count.completion",
+                "gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens",
             ),
-            completion_tokens=_first(
-                int, openinference("llm.token_count.completion"),
-                _get_attr(attrs, "gen_ai.usage.completion_tokens"),
-            ),
-            cost=_first(
-                float, openinference("llm.token_count.total_cost"),
-                _get_attr(attrs, "gen_ai.usage.total_cost"),
+            cost=first(
+                float, "llm.cost.total", "llm.token_count.total_cost",
+                "gen_ai.usage.total_cost",
             ),
         )
 
@@ -290,7 +351,8 @@ def convert_trace(
         for rs in resource_spans for ss in rs.get("scopeSpans", []) for span in ss.get("spans", [])
     )
     trace_id = first_span.get("traceId", uuid.uuid4().hex)
-    run_id = "otel-" + trace_id[:12]
+    # Part of a path; a client may send ids that are not hexadecimal
+    run_id = "otel-" + re.sub(r"[^0-9A-Za-z_-]", "_", trace_id[:12])
 
     roots = _find_roots(infos, warnings)
     failed = [i for i in infos.values() if i.failed]

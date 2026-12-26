@@ -9,7 +9,7 @@ from pathlib import Path
 
 import click
 
-from binex.scheduler.engine import SchedulerEngine, scan_directory
+from binex.scheduler.engine import SchedulerEngine, collect_workflows
 from binex.scheduler.models import ScheduledWorkflow
 from binex.scheduler.state import DEFAULT_STATE_PATH, load_state, save_state
 
@@ -19,29 +19,11 @@ def _collect_workflows(
     state_path: Path = DEFAULT_STATE_PATH,
 ) -> list[ScheduledWorkflow]:
     """Collect workflows from directory scan + registered paths."""
-    workflows: list[ScheduledWorkflow] = []
-    seen_paths: set[str] = set()
-
-    if directory:
-        for wf in scan_directory(directory):
-            workflows.append(wf)
-            seen_paths.add(wf.path)
-
-    state = load_state(state_path)
-    for path_str in state.registered:
-        if path_str in seen_paths:
-            continue
-        p = Path(path_str)
-        if not p.exists():
-            click.echo(f"Warning: registered file not found: {path_str}", err=True)
-            continue
-        found = scan_directory(p.parent)
-        for wf in found:
-            if wf.path == path_str and wf.path not in seen_paths:
-                workflows.append(wf)
-                seen_paths.add(wf.path)
-
-    return workflows
+    registered = load_state(state_path).registered
+    for path in registered:
+        if not Path(path).exists():
+            click.echo(f"Warning: registered file not found: {path}", err=True)
+    return collect_workflows(directory, registered)
 
 
 @click.group("scheduler", epilog="""\b

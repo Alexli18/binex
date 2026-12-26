@@ -42,10 +42,8 @@ test.describe('Workflow Editor', () => {
       await fileButtons.first().click();
     }
 
-    // Monaco editor should load (wait for Loading... to disappear or editor to appear)
+    // Monaco editor should load
     const monacoEditor = page.locator('.monaco-editor');
-    const loading = page.getByText('Loading...');
-    // Wait for either Monaco to appear or loading to finish
     await expect(monacoEditor.or(page.locator('section.lines-content'))).toBeVisible({ timeout: 15000 });
   });
 

@@ -13,6 +13,7 @@ import click
 
 from binex.cli import get_stores
 from binex.cli.run_id import RUN_ID
+from binex.stores.run_artifacts import RunArtifacts
 
 
 def _get_stores() -> Any:
@@ -22,7 +23,8 @@ def _get_stores() -> Any:
 
 @click.command("export")
 @click.argument("run_id", type=RUN_ID, required=False, default=None)
-@click.option("--last", "last_n", type=int, default=None, help="Export the N most recent runs.")
+@click.option("--last", "last_n", type=click.IntRange(min=1), default=None,
+              help="Export the N most recent runs.")
 @click.option(
     "--format", "fmt", type=click.Choice(["csv", "json"]), default="csv",
     help="Output format (csv or json).",
@@ -50,6 +52,8 @@ def export_cmd(
             err=True,
         )
         sys.exit(1)
+    if run_id is not None and last_n is not None:
+        raise click.UsageError("give a run id or --last, not both")
     asyncio.run(_export(run_id, last_n, fmt, include_artifacts, output_dir))
 
 
@@ -101,9 +105,9 @@ async def _export(
         artifacts = None
         if include_artifacts:
             artifacts = []
+            found = RunArtifacts(execution_store, artifact_store)
             for r in runs:
-                arts = await artifact_store.list_by_run(r.run_id)
-                artifacts.extend(arts)
+                artifacts.extend(await found.of_run(r.run_id))
 
         # Write output
         if fmt == "csv":

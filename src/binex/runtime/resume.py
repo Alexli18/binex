@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import yaml
 
 from binex.graph.dag import DAG
+from binex.models.artifact import Artifact
 from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
 from binex.models.workflow import WorkflowSpec
@@ -26,7 +27,17 @@ from binex.runtime.replay import (
     ensure_replayable,
     node_definition_changed,
 )
+from binex.runtime.reuse import (
+    ReusedState,
+    is_stale,
+    latest_records,
+    loop_state,
+    spent_in_lineage,
+    workspace_state,
+)
 from binex.runtime.user_vars import MissingVariablesError, check_no_missing_vars
+from binex.runtime.workspace import WorkspaceError
+from binex.stores.run_artifacts import RunArtifacts
 
 # Node statuses whose output can be reused (cached) on resume. Skipped nodes
 # leave no execution record, so they fall through to re-run and are re-evaluated
@@ -73,32 +84,6 @@ def _drifted(node_id: str, spec: WorkflowSpec, parent_spec: WorkflowSpec) -> boo
     return node_definition_changed(current, stored)
 
 
-def _node_statuses(
-    spec: WorkflowSpec, records: list[ExecutionRecord],
-) -> dict[str, TaskStatus]:
-    """Per-node status of the parent run, as resume should see it.
-
-    Dynamic fan-out records workers (``<node>::<item>``) and an aggregator
-    (``<node>::aggregate``) that are not in the workflow file. They are folded
-    into their foreach node — which counts as done only if its aggregator
-    completed — instead of being mistaken for removed nodes.
-    """
-    foreach = {nid for nid, ns in spec.nodes.items() if ns.foreach}
-    statuses: dict[str, TaskStatus] = {}
-    aggregates: dict[str, TaskStatus] = {}
-    for rec in records:
-        owner, sep, rest = rec.task_id.partition("::")
-        if sep and owner in foreach:
-            if rest == "aggregate":
-                aggregates[owner] = rec.status
-            continue
-        statuses[rec.task_id] = rec.status
-    for nid in foreach:
-        if nid in statuses:
-            statuses[nid] = aggregates.get(nid, TaskStatus.FAILED)
-    return statuses
-
-
 class ResumeEngine(ReplayEngine):
     """Resumes a failed/interrupted run, reusing cached artifacts of done nodes."""
 
@@ -115,7 +100,7 @@ class ResumeEngine(ReplayEngine):
             run_id, from_node=from_node, force=force, spec=spec,
         )
         return ResumeResult(
-            summary=await self._execute(prepared),
+            summary=await self.execute(prepared),
             resumed_nodes=prepared.resumed_nodes,
             cached_nodes=prepared.cached_nodes,
             warnings=prepared.warnings,
@@ -160,16 +145,26 @@ class ResumeEngine(ReplayEngine):
         dag = DAG.from_workflow(spec)
         topo = dag.topological_order()
 
-        parent_records = await self.execution_store.list_records(run_id)
-        status_by_node = _node_statuses(spec, parent_records)
-
-        self._check_topology_drift(spec, status_by_node, force=force)
+        latest = latest_records(spec, await self.execution_store.list_records(run_id))
+        self._check_topology_drift(spec, latest, force=force)
 
         cached = await self._compute_cached_set(
-            parent, spec, dag, topo, status_by_node, from_node,
+            parent, spec, dag, topo, latest, from_node,
         )
+        try:
+            records = await self._load_reused(parent, cached, spec)
+            workspace = workspace_state(run_id, spec, cached)
+        except (MissingArtifactsError, WorkspaceError) as exc:
+            raise ResumeError(str(exc)) from exc
+        rounds, open_loops = await loop_state(
+            self.execution_store, RunArtifacts(self.execution_store, self.artifact_store),
+            parent, spec, dag, latest, cached,
+        )
+        if from_node is not None:  # a deliberate new start of the loops after it
+            for nid in {from_node} | dag.descendants(from_node):
+                rounds.pop(nid, None)
         re_run = set(spec.nodes) - cached
-        if not re_run:
+        if not re_run and not open_loops:
             raise ResumeError(
                 f"Run '{run_id}' has no failed or pending nodes to resume."
             )
@@ -188,8 +183,13 @@ class ResumeEngine(ReplayEngine):
                 and node_definition_changed(spec.nodes[nid], parent_spec.nodes[nid])
             ]
 
+        state = ReusedState(
+            # Cumulative budget across the resume lineage
+            prior_cost=await spent_in_lineage(self.execution_store, parent),
+            rounds=rounds, open_loops=open_loops, workspace=workspace,
+        )
         return await self._store_child(
-            parent, spec, topo, cached, re_run, warnings, child_id,
+            parent, spec, topo, records, state, re_run, warnings, child_id,
         )
 
     # ------------------------------------------------------------------
@@ -240,12 +240,12 @@ class ResumeEngine(ReplayEngine):
     def _check_topology_drift(
         self,
         spec: WorkflowSpec,
-        status_by_node: dict[str, TaskStatus],
+        latest: dict[str, ExecutionRecord],
         *,
         force: bool,
     ) -> None:
         """Refuse if nodes the parent executed no longer exist in the spec."""
-        removed = sorted(nid for nid in status_by_node if nid not in spec.nodes)
+        removed = sorted(nid for nid in latest if nid not in spec.nodes)
         if removed and not force:
             raise ResumeError(
                 "Workflow topology changed since the run "
@@ -264,7 +264,7 @@ class ResumeEngine(ReplayEngine):
         spec: WorkflowSpec,
         dag: DAG,
         topo: list[str],
-        status_by_node: dict[str, TaskStatus],
+        latest: dict[str, ExecutionRecord],
         from_node: str | None,
     ) -> set[str]:
         """Partition nodes into cached (reused) vs re-run, by status + drift."""
@@ -272,7 +272,10 @@ class ResumeEngine(ReplayEngine):
 
         cached: set[str] = set()
         for nid in topo:  # topological order → upstream decided before downstream
-            if status_by_node.get(nid) not in _CACHEABLE:
+            if nid not in latest or latest[nid].status not in _CACHEABLE:
+                continue
+            # It ran before the last round of its dependencies (#256).
+            if is_stale(nid, spec, dag, latest):
                 continue
             # Per-node drift: a changed definition must be re-run.
             if parent_spec is not None and _drifted(nid, spec, parent_spec):
@@ -299,21 +302,15 @@ class ResumeEngine(ReplayEngine):
         parent: RunSummary,
         spec: WorkflowSpec,
         topo: list[str],
-        cached: set[str],
+        records: dict[str, tuple[ExecutionRecord, list[Artifact]]],
+        state: ReusedState,
         re_run: set[str],
         warnings: list[str],
         child_id: str | None,
     ) -> PreparedRun:
         """Create the child run and copy the cached steps into it."""
-        try:
-            reused = await self._load_reused(parent, cached, spec)
-        except MissingArtifactsError as exc:
-            raise ResumeError(str(exc)) from exc
         child_id = child_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
-
-        # Cumulative budget: parent.total_cost is already cumulative-to-parent.
-        prior_cost = parent.total_cost
 
         workflow_yaml = yaml.dump(
             spec.model_dump(exclude={"source_path"}), sort_keys=True,
@@ -333,15 +330,12 @@ class ResumeEngine(ReplayEngine):
         )
         await self.execution_store.create_run(summary)
 
-        seeded = await self._record_reused(reused, topo, child_id, trace_id)
-
-        # Budget is cumulative across the resume lineage.
+        state.outputs = await self._record_reused(records, topo, child_id, trace_id)
         return PreparedRun(
             run_id=child_id,
             spec=spec,
-            seeded=seeded,
-            prior_cost=prior_cost,
+            reused=state,
             resumed_nodes=len(re_run),
-            cached_nodes=len(cached),
+            cached_nodes=len(records),
             warnings=warnings,
         )

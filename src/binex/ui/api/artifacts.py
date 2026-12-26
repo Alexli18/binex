@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Response
@@ -11,6 +12,7 @@ from binex.cli import get_stores
 from binex.stores.backends.filesystem import FilesystemArtifactStore
 from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
 from binex.stores.backends.sqlite import SqliteExecutionStore
+from binex.stores.run_artifacts import RunArtifacts
 
 router = APIRouter()
 
@@ -23,6 +25,19 @@ def _get_stores() -> tuple[
     return get_stores()
 
 
+def _untrusted_file(data: bytes, mime: str) -> Response:
+    """A file made by an agent, which must not run as a page of this server."""
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        # An SVG can hold scripts
+        "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    }
+    if not re.fullmatch(r"(image|audio|video)/[a-z0-9.+-]+", mime.lower()):
+        mime = "application/octet-stream"
+        headers["Content-Disposition"] = "attachment"
+    return Response(content=data, media_type=mime, headers=headers)
+
+
 @router.get("/runs/{run_id}/artifacts")
 async def get_artifacts(run_id: str) -> dict[str, Any]:
     """Return all artifacts for a given run.
@@ -33,7 +48,7 @@ async def get_artifacts(run_id: str) -> dict[str, Any]:
     """
     exec_store, art_store = _get_stores()
     try:
-        artifacts = await art_store.list_by_run(run_id)
+        artifacts = await RunArtifacts(exec_store, art_store).of_run(run_id)
         result = []
         for art in artifacts:
             derived = art.lineage.derived_from if art.lineage.derived_from else None
@@ -65,8 +80,7 @@ async def get_artifact_blob(run_id: str, artifact_id: str) -> Response:
     """Serve a binary artifact's raw payload with its mime type (for previews)."""
     exec_store, art_store = _get_stores()
     try:
-        artifacts = await art_store.list_by_run(run_id)
-        art = next((a for a in artifacts if a.id == artifact_id), None)
+        art = await RunArtifacts(exec_store, art_store).find(run_id, artifact_id)
         if art is None:
             raise HTTPException(status_code=404, detail="artifact not found")
         if not is_binary_artifact(art):
@@ -75,7 +89,6 @@ async def get_artifact_blob(run_id: str, artifact_id: str) -> Response:
             data = load_blob(art.content)
         except OSError as exc:
             raise HTTPException(status_code=404, detail="blob missing") from exc
-        mime = str(art.content.get("mime") or "application/octet-stream")
-        return Response(content=data, media_type=mime)
+        return _untrusted_file(data, str(art.content.get("mime") or ""))
     finally:
         await exec_store.close()

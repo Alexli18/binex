@@ -9,6 +9,7 @@ from typing import Annotated, Any, Protocol
 from fastapi import Depends, FastAPI, Header, HTTPException
 
 from binex.agent_tokens import is_authorized, required_token
+from binex.browser_guard import RefuseBrowsers
 from binex.models.artifact import Artifact, Lineage
 
 
@@ -33,6 +34,7 @@ def create_agent_app(name: str, get_agent: Callable[[], ReferenceAgent]) -> Fast
             )
 
     app = FastAPI(title=f"Binex {name.capitalize()} Agent")
+    app.add_middleware(RefuseBrowsers)
 
     @app.post("/execute", dependencies=[Depends(check_token)])
     async def execute(payload: dict[str, Any]) -> dict[str, Any]:

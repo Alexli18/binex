@@ -57,6 +57,7 @@ asyncio.run(main())
     ("POST", "/runs/a/resume", "{}"),
     ("POST", "/runs/a/calls/c/replay", "{}"),
     ("POST", "/diff", '{"run_a": "a", "run_b": "b", "semantic": true}'),
+    ("POST", "/eval/calibration-estimate", '{"file": "c.yaml"}'),
     ("POST", "/bisect", '{"good_run": "a", "bad_run": "b", "semantic": true}'),
 ])
 def test_litellm_is_imported_off_the_event_loop(
@@ -64,6 +65,9 @@ def test_litellm_is_imported_off_the_event_loop(
 ) -> None:
     (tmp_path / "w.yaml").write_text(
         "name: w\nnodes:\n  n: {agent: 'llm://ollama/none', outputs: [o]}\n")
+    (tmp_path / "c.yaml").write_text(
+        "name: c\njudge: {judge: ok, judge_model: ollama/none}\n"
+        "items: [{id: a, output: b, label: pass}]\n")
     env = {**os.environ, "BINEX_STORE_PATH": str(tmp_path / ".binex")}
     done = subprocess.run(
         [sys.executable, "-c", PROBE, str(tmp_path / ".binex" / "binex.db"), method, path, body],

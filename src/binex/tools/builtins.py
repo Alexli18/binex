@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import PurePath
 from typing import Any
 
 from binex.tools._core import ToolDefinition, tool, tool_definition_from_function
@@ -52,6 +53,7 @@ def calculator(expression: str) -> str:
     allowed["round"] = round
     allowed["min"] = min
     allowed["max"] = max
+    allowed["math"] = math
     try:
         import ast
         tree = ast.parse(expression, mode="eval")
@@ -69,6 +71,12 @@ def calculator(expression: str) -> str:
                 return f"Error: disallowed expression node: {type(node).__name__}"
             if isinstance(node, ast.Name) and node.id not in allowed:
                 return f"Error: name '{node.id}' is not allowed"
+            # Attributes of any other object lead to the whole interpreter.
+            if isinstance(node, ast.Attribute) and not (
+                isinstance(node.value, ast.Name) and node.value.id == "math"
+                and not node.attr.startswith("_")
+            ):
+                return f"Error: attribute '{node.attr}' is not allowed"
         code = compile(tree, "<calculator>", "eval")
         result = eval(code, {"__builtins__": {}}, allowed)  # noqa: S307
         return str(result)
@@ -199,7 +207,7 @@ def read_file(path: str) -> str:
     try:
         resolved = p.resolve()
         cwd = Path.cwd().resolve()
-        if not str(resolved).startswith(str(cwd)):
+        if not resolved.is_relative_to(cwd):
             return "Error: path resolves outside working directory"
         return resolved.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -211,6 +219,16 @@ def read_file(path: str) -> str:
 # ---------------------------------------------------------------------------
 # 7. write_file — sandbox: relative paths only, max 10MB
 # ---------------------------------------------------------------------------
+
+def names_git_data(path: PurePath) -> bool:
+    """Is *path* in a ``.git``? Its config and hooks name commands that git runs.
+
+    Some file systems ignore case, and HFS+ also invisible characters.
+    """
+    return any(
+        "".join(c for c in part if c.isprintable()).casefold() == ".git" for part in path.parts
+    )
+
 
 @tool(description="Write content to a file (workflow directory only, max 10MB)")
 def write_file(path: str, content: str) -> str:
@@ -231,8 +249,10 @@ def write_file(path: str, content: str) -> str:
     try:
         resolved = p.resolve()
         cwd = Path.cwd().resolve()
-        if not str(resolved).startswith(str(cwd)):
+        if not resolved.is_relative_to(cwd):
             return "Error: path resolves outside working directory"
+        if names_git_data(resolved.relative_to(cwd)):
+            return "Error: the data of git is off limits, it can make git run commands"
         resolved.parent.mkdir(parents=True, exist_ok=True)
         resolved.write_text(content, encoding="utf-8")
         return f"Written {len(content)} bytes to {path}"
@@ -253,7 +273,59 @@ _SHELL_DEFAULT_ALLOWLIST = frozenset({
 })
 
 
-def _shell_allowed(executable: str) -> tuple[bool, str]:
+def _unsafe_argument(executable: str, args: list[str]) -> str | None:
+    """An argument with which an allowlisted reader starts programs or writes files."""
+    import os
+
+    name = os.path.basename(executable)
+    if name == "find":
+        actions = ("-exec", "-ok", "-delete", "-fprint", "-fls")
+        return next((a for a in args if a.startswith(actions)), None)
+    if name == "sort":  # long options may be shortened, short ones joined: -ro FILE
+        return next((
+            a for a in args
+            if a.startswith(("--o", "--co")) or (a[:1] == "-" and a[1:2] != "-" and "o" in a)
+        ), None)
+    if name == "uniq":
+        return _uniq_output(args)
+    if name == "file":
+        return next((
+            a for a in args
+            if a.startswith("--c") or (a[:1] == "-" and a[1:2] != "-" and "C" in a)
+        ), None)
+    return None
+
+
+def _is_system_program(executable: str, name: str) -> bool:
+    import os
+    import shutil
+
+    found = shutil.which(name)
+    return found is not None and os.path.realpath(found) == os.path.realpath(executable)
+
+
+def _uniq_output(args: list[str]) -> str | None:
+    """The second operand of ``uniq INPUT OUTPUT``, or whatever may be one.
+
+    Only known forms of options count as options. After the first operand macOS
+    takes everything as an operand, also ``-c``.
+    """
+    import re
+
+    rest = list(args)
+    while rest and rest[0] != "--":
+        if rest[0] in ("-f", "-s", "-w") and rest[1:2] and rest[1].isdigit():
+            del rest[:2]
+        elif re.fullmatch(r"-[cdDiuz]+|-[fsw]\d+|--[a-z][a-z-]*(=[\w-]+)?", rest[0]):
+            del rest[0]
+        else:
+            break
+    if rest[:1] == ["--"]:
+        del rest[0]
+    return rest[1] if len(rest) > 1 else None
+
+
+def _shell_allowed(executable: str, args: list[str]) -> tuple[bool, str]:
     """Decide whether ``executable`` may run under the current shell policy."""
     import os
 
@@ -264,8 +336,19 @@ def _shell_allowed(executable: str) -> tuple[bool, str]:
         x.strip() for x in os.environ.get("BINEX_SHELL_ALLOW", "").split(",")
         if x.strip()
     }
-    if name in (_SHELL_DEFAULT_ALLOWLIST | extra):
+    if name in extra:  # allowed by name: with all of its options
         return True, ""
+    if name in _SHELL_DEFAULT_ALLOWLIST:
+        # A file of the project can have the name of a system program
+        if os.sep in executable and not _is_system_program(executable, name):
+            return False, f"Error: '{executable}' is not the '{name}' of this system."
+        unsafe = _unsafe_argument(executable, args)
+        if unsafe is None:
+            return True, ""
+        return False, (
+            f"Error: '{name}' with '{unsafe}' is not permitted: it can run programs or "
+            f"write files. BINEX_SHELL_ALLOW='{name}' permits it."
+        )
     allowed = ", ".join(sorted(_SHELL_DEFAULT_ALLOWLIST | extra))
     return False, (
         f"Error: command '{name}' is not permitted by the shell allowlist. "
@@ -288,7 +371,7 @@ def shell_command(command: str) -> str:
     if not args:
         return "Error: empty command"
 
-    ok, denial = _shell_allowed(args[0])
+    ok, denial = _shell_allowed(args[0], args[1:])
     if not ok:
         return denial
 
@@ -296,6 +379,7 @@ def shell_command(command: str) -> str:
         result = subprocess.run(
             args,
             shell=False,
+            stdin=subprocess.DEVNULL,  # not the server's: `cat` would take MCP messages
             capture_output=True,
             text=True,
             timeout=30,

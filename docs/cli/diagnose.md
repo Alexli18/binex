@@ -123,7 +123,7 @@ Requires `pip install binex[rich]`.
 
 ### Cascade Detection
 
-When a node fails, all downstream nodes that depend on it (directly or transitively) are identified as affected. This helps distinguish the root cause from its side effects.
+When a node fails, all downstream nodes that depend on it (directly or transitively) are identified as affected. A second failure in an independent branch is not. A run that stopped at its budget is reported too, with the amount spent. This helps distinguish the root cause from its side effects.
 
 ### Latency Anomalies
 

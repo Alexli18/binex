@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel
 
 from binex.cli import get_stores
+from binex.eval.baselines import BlessRefusedError, bless_run
 from binex.eval.executions import (
     ExecutionNotFoundError,
     ExecutionUnreadableError,
@@ -111,6 +113,28 @@ async def get_eval_baselines(suite: str = Query(...)) -> dict[str, Any]:
             for case_id, run_id in baselines.items()
         ],
     }
+
+
+class BlessRequest(BaseModel):
+    suite: str
+    case_id: str
+    run_id: str
+
+
+@router.post("/baselines")
+async def bless_baseline(req: BlessRequest) -> dict[str, Any]:
+    """Make a run the baseline of its case, as ``binex eval bless --run`` does.
+
+    There is no ``force`` here: a run of another suite or case is refused.
+    """
+    exec_store, _ = _get_stores()
+    try:
+        await bless_run(exec_store, req.suite, req.case_id, req.run_id)
+    except BlessRefusedError as exc:
+        raise APIError(422, "bless_refused", str(exc)) from exc
+    finally:
+        await exec_store.close()
+    return {"suite": req.suite, "case_id": req.case_id, "run_id": req.run_id}
 
 
 @router.get("/calibrations")

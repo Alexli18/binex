@@ -160,8 +160,12 @@ class HumanOutputAdapter:
     """Adapter that displays workflow results to the user.
 
     Use ``human://output`` as the agent prefix in workflow YAML.
-    Collects input artifacts and presents them as a formatted summary.
+    Collects input artifacts and presents them as a formatted summary; with
+    ``show=False`` nothing is printed (an eval, the MCP server).
     """
+
+    def __init__(self, show: bool = True) -> None:
+        self._show = show
 
     async def execute(
         self,
@@ -169,23 +173,22 @@ class HumanOutputAdapter:
         input_artifacts: list[Artifact],
         trace_id: str,
     ) -> ExecutionResult:
-        label = task.system_prompt or "Workflow Output"
+        if self._show:
+            self._print(task.system_prompt or "Workflow Output", input_artifacts)
+        combined = "\n\n".join(content_text(art) for art in input_artifacts)
+        return ExecutionResult(artifacts=[
+            human_artifact(task, input_artifacts, "human_output", combined),
+        ])
+
+    @staticmethod
+    def _print(label: str, input_artifacts: list[Artifact]) -> None:
         click.echo(f"\n{'='*50}", err=True)
         click.echo(f"  {label}", err=True)
         click.echo(f"{'='*50}", err=True)
-
-        combined: list[str] = []
         for art in input_artifacts:
-            content_str = content_text(art)
             click.echo(f"\n[{art.type}] from {art.lineage.produced_by}:", err=True)
-            click.echo(f"  {content_str}", err=True)
-            combined.append(content_str)
-
+            click.echo(f"  {content_text(art)}", err=True)
         click.echo(f"\n{'='*50}\n", err=True)
-
-        return ExecutionResult(artifacts=[
-            human_artifact(task, input_artifacts, "human_output", "\n\n".join(combined)),
-        ])
 
     async def cancel(self, task_id: str) -> None:
         pass

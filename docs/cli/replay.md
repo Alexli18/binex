@@ -18,6 +18,8 @@ The replayed run is stored as a new run with its own `run_id`, linked to the ori
 
 You can replay a replay, a resumed run, or a run that took nodes from the cache: the reused outputs are read from the run that produced them. If one of them is no longer stored, the replay is refused before a new run is created; start from an earlier node to produce it again.
 
+A node before `--from` that did not complete in the original run has no output to reuse. It runs again, with the nodes that depend on it, and the command names it.
+
 Supported agent prefixes: `local://`, `llm://`, `a2a://`, `human://input`, `human://approve`.
 
 Exits `0` on success, `1` on failure, `2` when the run cannot be replayed (imported trace, or workflow drift — see below).
@@ -67,7 +69,7 @@ binex replay run_a1b2c3d4 --from summarize --var topic="AI safety"
 | `RUN_ID` | `string` | Original run ID to fork from, or `latest` for the most recent run |
 | `--from` | `string` (required) | Step/node ID to re-execute from. All nodes from this step onward are replayed. |
 | `--workflow` | `Path` (required, must exist) | Workflow YAML file |
-| `--agent` | `node=agent` (repeatable) | Swap the agent for a specific node. Can be specified multiple times. |
+| `--agent` | `node=agent` (repeatable) | Swap the agent for a specific node. Can be specified multiple times. The node must be `--from` or run after it. |
 | `--var` | `key=value` (repeatable) | Workflow variable; by default the original run's values are used |
 | `--allow-drift` | flag | Reuse cached upstream output even if those nodes changed since the original run |
 | `--json-output` / `--json` | flag | Output as JSON |

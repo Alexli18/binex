@@ -226,13 +226,19 @@ class TestReplayAgentSwapNonExistentKey:
     """TC-REP-002: agent_swaps referencing a node not in the workflow."""
 
     @pytest.mark.asyncio
-    async def test_swap_for_nonexistent_node_is_ignored(
+    @pytest.mark.parametrize(("node", "reason"), [
+        ("z", "not found in workflow"),
+        ("a", "runs before the replayed step"),
+    ])
+    async def test_swap_that_cannot_apply_is_refused(
         self,
         exec_store: InMemoryExecutionStore,
         art_store: InMemoryArtifactStore,
         sample_workflow_dict: dict,
+        node: str,
+        reason: str,
     ):
-        """An agent_swap for a node key not in the workflow should be silently ignored."""
+        """It used to be ignored, but stored in the snapshot of the new run (#273)."""
         await _seed_run(exec_store, art_store)
         engine = ReplayEngine(
             execution_store=exec_store,
@@ -240,43 +246,15 @@ class TestReplayAgentSwapNonExistentKey:
             dispatcher=_make_dispatcher(),
         )
 
-        # "z" does not exist in the workflow, should not cause an error
-        result = await engine.replay(
-            original_run_id="run_original",
-            workflow=sample_workflow_dict,
-            from_step="b",
-            agent_swaps={"z": "local://new_agent"},
-        )
+        with pytest.raises(ValueError, match=reason):
+            await engine.replay(
+                original_run_id="run_original",
+                workflow=sample_workflow_dict,
+                from_step="b",
+                agent_swaps={node: "local://new_agent"},
+            )
 
-        assert result.status == "completed"
-
-    @pytest.mark.asyncio
-    async def test_swap_for_cached_step_uses_original_agent(
-        self,
-        exec_store: InMemoryExecutionStore,
-        art_store: InMemoryArtifactStore,
-        sample_workflow_dict: dict,
-    ):
-        """A swap targeting a cached (upstream) step should not affect the cached record."""
-        await _seed_run(exec_store, art_store)
-        engine = ReplayEngine(
-            execution_store=exec_store,
-            artifact_store=art_store,
-            dispatcher=_make_dispatcher(),
-        )
-
-        # Swap "a" but replay from "b" — "a" is cached, so the swap should not apply
-        result = await engine.replay(
-            original_run_id="run_original",
-            workflow=sample_workflow_dict,
-            from_step="b",
-            agent_swaps={"a": "local://new_agent"},
-        )
-
-        records = await exec_store.list_records(result.run_id)
-        a_record = next(r for r in records if r.task_id == "a")
-        # Cached record retains the original agent
-        assert a_record.agent_id == "local://echo"
+        assert len(await exec_store.list_runs()) == 1  # no run was left behind
 
     @pytest.mark.asyncio
     async def test_swap_applies_to_re_executed_step(

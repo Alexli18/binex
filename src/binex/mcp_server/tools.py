@@ -205,7 +205,7 @@ async def run_workflow(
     inputs: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Run a workflow synchronously to completion with scripted inputs."""
-    from binex.adapters.scripted_input import ScriptedInputAdapter
+    from binex.adapters.scripted_input import script_human_nodes
     from binex.cli.adapter_registry import register_workflow_adapters
     from binex.plugins import PluginRegistry
     from binex.runtime.orchestrator import Orchestrator
@@ -224,7 +224,6 @@ async def run_workflow(
     plugin_registry = PluginRegistry()
     plugin_registry.discover()
 
-    scripted = ScriptedInputAdapter(inputs or {})
     orchestrator = Orchestrator(
         execution_store=exec_store,
         artifact_store=art_store,
@@ -235,11 +234,9 @@ async def run_workflow(
         orchestrator.dispatcher,
         spec,
         plugin_registry=plugin_registry,
+        interactive=False,
     )
-    # An MCP client can't answer prompts: script every human:// node.
-    for node in spec.nodes.values():
-        if node.agent.startswith("human://"):
-            orchestrator.dispatcher.register_adapter(node.agent, scripted)
+    script_human_nodes(orchestrator.dispatcher, spec, inputs or {})
 
     try:
         summary = await orchestrator.run_workflow(spec)
@@ -273,8 +270,9 @@ async def list_runs(
     limit: int = 10,
 ) -> dict[str, Any]:
     """List recent runs."""
-    runs = await exec_store.list_runs(limit=limit)
-    return {"runs": [_run_to_status(r) for r in runs]}
+    # The store has no order of its own
+    runs = sorted(await exec_store.list_runs(), key=lambda r: r.started_at, reverse=True)
+    return {"runs": [_run_to_status(r) for r in runs[:max(0, limit)]]}
 
 
 async def debug_node(
@@ -292,19 +290,9 @@ async def debug_node(
     if record is None:
         return {"error": f"Node '{node_id}' not found in run '{run_id}'", "code": "not_found"}
 
-    all_artifacts = await art_store.list_by_run(run_id)
-    art_by_id = {a.id: a for a in all_artifacts}
-
-    inputs = [
-        _artifact_dict(art_by_id[ref])
-        for ref in record.input_artifact_refs
-        if ref in art_by_id
-    ]
-    outputs = [
-        _artifact_dict(art_by_id[ref])
-        for ref in record.output_artifact_refs
-        if ref in art_by_id
-    ]
+    artifacts = RunArtifacts(exec_store, art_store)
+    inputs = [_artifact_dict(a) for a in await artifacts.inputs(record)]
+    outputs = [_artifact_dict(a) for a in await artifacts.outputs(record)]
 
     # Cost for this node
     cost: float | None = None
@@ -383,6 +371,7 @@ async def replay_node(
     model: str | None = None,
     prompt: str | None = None,
     allow_drift: bool = False,
+    inputs: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Replay a single node, with optional model and prompt overrides."""
     from binex.mcp_server.tools import _apply_node_prompt_override, _load_workflow_for_replay
@@ -421,6 +410,7 @@ async def replay_node(
     from binex.runtime.replay import ReplayEngine, WorkflowDriftError
 
     try:
+        from binex.adapters.scripted_input import script_human_nodes
         from binex.cli.adapter_registry import register_workflow_adapters
         from binex.plugins import PluginRegistry
 
@@ -434,38 +424,35 @@ async def replay_node(
         spec = await engine.restore_variables(run_id, spec)
         register_workflow_adapters(
             engine.dispatcher, spec, agent_swaps=agent_swaps,
-            plugin_registry=plugin_registry,
+            plugin_registry=plugin_registry, interactive=False,
         )
+        # A prompt would read stdin, which carries the MCP messages (#271)
+        script_human_nodes(engine.dispatcher, spec, inputs or {})
 
-        summary = await engine.replay(
+        prepared = await engine.prepare_replay(
             original_run_id=run_id,
             workflow=spec,
             from_step=node_id,
             agent_swaps=agent_swaps,
             allow_drift=allow_drift,
         )
+        summary = await engine.execute(prepared)
     except WorkflowDriftError as exc:
         return {"error": str(exc), "code": "workflow_drift"}
     except Exception as exc:
         return {"error": str(exc), "code": "execution_error"}
 
     # Collect output artifacts from the replayed node
-    all_artifacts = await art_store.list_by_run(summary.run_id)
     all_records = await exec_store.list_records(summary.run_id)
     node_record = next((r for r in all_records if r.task_id == node_id), None)
-    node_output: list[dict[str, Any]] = []
-    if node_record:
-        art_by_id = {a.id: a for a in all_artifacts}
-        node_output = [
-            _artifact_dict(art_by_id[ref])
-            for ref in node_record.output_artifact_refs
-            if ref in art_by_id
-        ]
+    outputs = await RunArtifacts(exec_store, art_store).outputs(node_record)
+    node_output = [_artifact_dict(a) for a in outputs]
 
     return {
         "new_run_id": summary.run_id,
         "status": summary.status,
         "node_output": node_output,
+        "warnings": prepared.warnings,
     }
 
 
@@ -513,10 +500,10 @@ async def get_artifact(
         where = f" in run '{run_id}'" if run_id is not None else ""
         return {"error": f"Artifact '{artifact_id}' not found{where}", "code": "not_found"}
 
-    content = art.content or ""
+    content = "" if art.content is None else art.content
     if isinstance(content, (dict, list)):
         import json as _json
-        content = _json.dumps(content, indent=2)
+        content = _json.dumps(content, indent=2, ensure_ascii=False)
 
     return {
         "id": art.id,

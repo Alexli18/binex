@@ -183,10 +183,12 @@ export default function RunDetail() {
         <div className="flex gap-1.5 ml-2">
           {isResumable(run) && <ResumeButton run={run} />}
           <RerunButton run={run} />
-          <Button variant="outline" size="sm" onClick={() => navigate(`/editor?file=${encodeURIComponent(run.workflow_path ?? '')}`)}>
-            <Pencil className="w-3.5 h-3.5 mr-1" />
-            Edit
-          </Button>
+          {run.workflow_path && (
+            <Button variant="outline" size="sm" onClick={() => navigate(`/editor?file=${encodeURIComponent(run.workflow_path ?? '')}`)}>
+              <Pencil className="w-3.5 h-3.5 mr-1" />
+              Edit
+            </Button>
+          )}
         </div>
       </div>
 

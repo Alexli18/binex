@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from binex.adapters.scripted_input import ScriptedInputAdapter
+from binex.adapters.scripted_input import script_human_nodes
 from binex.eval.compare import compare_case
 from binex.eval.models import (
     EvalCase,
@@ -196,19 +196,15 @@ async def _execute_case(
     orch = Orchestrator(art_store, exec_store, interactive=False, no_cache=no_cache)
 
     try:
-        # Register non-human adapters first
         register_workflow_adapters(
             orch.dispatcher,
             spec,
             workflow_dir=str(Path(suite.workflow).parent),
             plugin_registry=plugins,
+            interactive=False,
         )
 
-        # Override human:// nodes with ScriptedInputAdapter
-        scripted = ScriptedInputAdapter(case.inputs)
-        for node in spec.nodes.values():
-            if node.agent.startswith("human://"):
-                orch.dispatcher.register_adapter(node.agent, scripted)
+        script_human_nodes(orch.dispatcher, spec, case.inputs)
 
         summary = await orch.run_workflow(spec)
     except Exception as exc:

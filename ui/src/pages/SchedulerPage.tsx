@@ -66,10 +66,10 @@ export default function SchedulerPage() {
   const history = data?.history ?? [];
   const stats = data?.stats ?? { active_workflows: 0, runs_today: 0, skipped_today: 0, cost_today: 0 };
 
-  const workflowNames = [...new Set(history.map(h => h.workflow_name))];
+  const workflowNames = [...new Set(history.map(h => h.workflow))];
   const filteredHistory = historyFilter === 'all'
     ? history
-    : history.filter(h => h.workflow_name === historyFilter);
+    : history.filter(h => h.workflow === historyFilter);
 
   return (
     <PageShell>
@@ -169,8 +169,8 @@ export default function SchedulerPage() {
                 </thead>
                 <tbody className="divide-y divide-[#252528]/50">
                   {workflows.map((wf) => (
-                    <tr key={wf.file_path} className="hover:bg-[#1a1a1d]/30 transition-colors">
-                      <td className="px-4 py-3 font-medium text-[#f0f0f0]" title={wf.file_path}>
+                    <tr key={wf.path} className="hover:bg-[#1a1a1d]/30 transition-colors">
+                      <td className="px-4 py-3 font-medium text-[#f0f0f0]" title={wf.path}>
                         {wf.name}
                       </td>
                       <td className="px-4 py-3">
@@ -246,7 +246,7 @@ export default function SchedulerPage() {
                       <td className="px-4 py-3 text-xs text-[#4a4a52]">
                         {new Date(entry.timestamp).toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 text-[#f0f0f0]">{entry.workflow_name}</td>
+                      <td className="px-4 py-3 text-[#f0f0f0]">{entry.workflow}</td>
                       <td className="px-4 py-3">
                         {entry.run_id ? (
                           <Link
@@ -261,12 +261,12 @@ export default function SchedulerPage() {
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={entry.status} dot />
-                        {entry.skip_reason && (
-                          <span className="text-xs text-[#4a4a52] ml-2">({entry.skip_reason})</span>
+                        {entry.reason && (
+                          <span className="text-xs text-[#4a4a52] ml-2">({entry.reason})</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-xs text-[#80808a]">
-                        {entry.duration != null ? `${entry.duration.toFixed(1)}s` : '\u2014'}
+                        {entry.duration_s != null ? `${entry.duration_s.toFixed(1)}s` : '\u2014'}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-xs text-[#80808a]">
                         {entry.cost != null ? `$${entry.cost.toFixed(4)}` : '\u2014'}

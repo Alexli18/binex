@@ -38,15 +38,18 @@ tagged `node: <id>`. That single decision buys four things at once:
 - **Rollback** — for free.
 - **Restore points** — replaying node 5 needs the file state as of node 4; that's
   a checkout. Without snapshots, replay is fundamentally broken for file-based
-  workflows (nodes mutate files, state is lost). With them, replay and resume
-  transfer to the file world almost for free.
+  workflows (nodes mutate files, state is lost). `binex replay` and `binex
+  resume` start with a clone of the earlier run's workspace, at the last commit of
+  the nodes they reuse. If that workspace was deleted, they refuse. Files that
+  a `.gitignore` in the workspace excludes are not in the commits, so they are
+  not restored.
 
 ## Declaring a workspace
 
 | `source` | Meaning |
 |---|---|
 | `empty` | Start from an empty git repo (default) |
-| `copy` | Seed from a local directory (`path:`) |
+| `copy` | Seed from a local directory (`path:`), without its `.git` and `.binex` |
 | `git` | Clone a repository (`path:` = URL, optional `ref:`) |
 
 Shorthand: `workspace: ./some/dir` is `source: copy, path: ./some/dir`.
@@ -57,7 +60,7 @@ Each participating node declares `workspace: read` or `workspace: write`:
 
 - **LLM nodes** automatically get `read_file` / `write_file` / `list_files`
   tools, **jailed to the workspace root**. Absolute paths, `..` traversal, and
-  symlinks that escape the root are all rejected — a prompt-injected model
+  symlinks that escape the root are all rejected, and so is `.git` — a prompt-injected model
   cannot read or write outside the sandbox (important with `shell_command`).
 - **`local://` / `python://` handlers** receive the root via
   `task.config["_workspace_root"]` and can read/write it directly.

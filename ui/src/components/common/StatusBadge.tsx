@@ -7,6 +7,8 @@ interface StatusBadgeProps {
   size?: 'sm' | 'md';
   /** Show a small colored dot before the label */
   dot?: boolean;
+  /** Text to show instead of the status key */
+  label?: string;
   className?: string;
 }
 
@@ -14,6 +16,7 @@ export function StatusBadge({
   status,
   size = 'sm',
   dot = true,
+  label,
   className,
 }: StatusBadgeProps) {
   const tokens = getStatusColors(status);
@@ -40,7 +43,7 @@ export function StatusBadge({
           )}
         />
       )}
-      {status}
+      {label ?? status}
     </span>
   );
 }

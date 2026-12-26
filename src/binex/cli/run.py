@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 import click
+import yaml
 
 from binex.cli import get_stores, render_terminal_artifacts
 from binex.cli.adapter_registry import register_workflow_adapters
@@ -15,6 +17,7 @@ from binex.cli.run_id import RUN_ID
 from binex.cli.run_progress import can_use_live, install_live_wrapper, install_verbose_wrapper
 from binex.models.artifact import Artifact
 from binex.runtime.orchestrator import Orchestrator
+from binex.stores.run_artifacts import RunArtifacts
 from binex.workflow_spec.loader import load_workflow
 from binex.workflow_spec.validator import check_implicit_deadline, validate_workflow
 
@@ -40,7 +43,7 @@ Examples:
 @click.option("--stream/--no-stream", "stream_out", default=None,
               help="Stream LLM output tokens (auto-enabled in TTY, use --no-stream to disable)")
 @click.option("--gateway", "gateway_url", default=None,
-              help="A2A Gateway URL for routing a2a:// agents (e.g. http://localhost:8420)")
+              help="A2A Gateway URL for routing a2a:// agents (e.g. http://localhost:8421)")
 @click.option("--cache", is_flag=True,
               help="Reuse cached results for unchanged nodes (iteration mode)")
 @click.option("--offline", is_flag=True,
@@ -71,7 +74,7 @@ def run_cmd(
     if frozen:
         _check_frozen(spec, lockfile)
 
-    _warn_var_mismatches(spec, user_vars)
+    _warn_var_mismatches(workflow_file, user_vars)
 
     errors = validate_workflow(spec)
     if errors:
@@ -248,7 +251,7 @@ async def _run(
 
     if use_live:
         return await _run_with_live(
-            orch, spec, execution_store, artifact_store, all_artifacts,
+            orch, spec, execution_store, artifact_store, gateway_url=gateway_url,
         )
 
     if verbose:
@@ -274,17 +277,15 @@ async def _run(
 
         if verbose:
             _show_skipped_nodes(spec, summary, await execution_store.list_records(summary.run_id))
-        else:
-            all_artifacts = await artifact_store.list_by_run(summary.run_id)
-
-        return summary, errors, all_artifacts
+        artifacts = await RunArtifacts(execution_store, artifact_store).of_run(summary.run_id)
+        return summary, errors, artifacts
     finally:
         await execution_store.close()
 
 
 async def _run_with_live(
     orch: Any, spec: Any, execution_store: Any,
-    artifact_store: Any, all_artifacts: list[Artifact],
+    artifact_store: Any, *, gateway_url: str | None = None,
 ) -> tuple[Any, list[tuple[str, str]], list[Artifact]]:
     """Run workflow with a live-updating rich table."""
     from rich.live import Live
@@ -302,12 +303,9 @@ async def _run_with_live(
     plugin_registry = PluginRegistry()
     plugin_registry.discover()
 
-    register_workflow_adapters(orch.dispatcher, spec, plugin_registry=plugin_registry)
-
-    def _collect(node_id: str, node_artifacts_: dict[str, Any]) -> None:
-        if node_id in node_artifacts_:
-            for art in node_artifacts_[node_id]:
-                all_artifacts.append(art)
+    register_workflow_adapters(
+        orch.dispatcher, spec, gateway_url=gateway_url, plugin_registry=plugin_registry,
+    )
 
     try:
         with Live(
@@ -315,7 +313,7 @@ async def _run_with_live(
             console=get_console(stderr=True),
             refresh_per_second=4,
         ) as live:
-            install_live_wrapper(orch, live_table, live, on_node_done=_collect)
+            install_live_wrapper(orch, live_table, live)
             summary = await orch.run_workflow(spec)
 
         errors = _collect_errors(
@@ -325,7 +323,8 @@ async def _run_with_live(
             spec, summary,
             await execution_store.list_records(summary.run_id),
         )
-        return summary, errors, all_artifacts
+        artifacts = await RunArtifacts(execution_store, artifact_store).of_run(summary.run_id)
+        return summary, errors, artifacts
     finally:
         await execution_store.close()
 
@@ -393,17 +392,15 @@ def _parse_vars(var_tuples: tuple[str, ...]) -> dict[str, str]:
     return result
 
 
-def _warn_var_mismatches(spec: Any, user_vars: dict[str, str]) -> None:
-    """Warn about --var keys that don't match workflow ${user.*} references."""
-    import re
+def _warn_var_mismatches(workflow_file: str, user_vars: dict[str, str]) -> None:
+    """Warn about --var keys that don't match workflow ${user.*} references.
 
-    referenced: set[str] = set()
-    for node in spec.nodes.values():
-        for v in (node.inputs or {}).values():
-            if isinstance(v, str):
-                referenced.update(re.findall(r"\$\{user\.(\w+)\}", v))
+    Reads the file: in the loaded workflow the given values are already in place.
+    """
+    from binex.runtime.user_vars import used_variables
 
-    provided = set(user_vars.keys())
+    referenced = set(used_variables(yaml.safe_load(Path(workflow_file).read_text())))
+    provided = set(user_vars)
     extra = provided - referenced
     missing = referenced - provided
 

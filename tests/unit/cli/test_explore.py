@@ -62,6 +62,7 @@ def _record(
     agent_id="llm://gpt-4o",
     status=TaskStatus.COMPLETED,
     latency_ms=100,
+    outputs=(),
 ):
     return ExecutionRecord(
         id=rec_id,
@@ -71,6 +72,7 @@ def _record(
         status=status,
         latency_ms=latency_ms,
         trace_id="trace_1",
+        output_artifact_refs=list(outputs),
     )
 
 
@@ -601,7 +603,7 @@ class TestEdgeCasesAdditional:
         art = _artifact(node="step1", content="node output result")
         stores = _make_stores(
             runs=[_run()],
-            records=[_record(task_id="step1", agent_id="llm://gpt-4o")],
+            records=[_record(task_id="step1", agent_id="llm://gpt-4o", outputs=["art_1"])],
             artifacts=[art],
         )
         runner = CliRunner()

@@ -322,7 +322,6 @@ class TestPollUntilDone:
         """waiting_user_answer gets human input, sends it, and resumes polling."""
         adapter = make_adapter()
         adapter._human_input_fn = lambda p, t: "yes"
-        adapter._human_prompt_count = 0
         adapter.cao_config.min_wait_seconds = 1  # disable min_wait for test
 
         with patch.object(adapter, "_get_client") as mock_client:
@@ -356,7 +355,6 @@ class TestPollUntilDone:
         adapter = make_adapter()
         adapter._event_callback = capture
         adapter._human_input_fn = lambda p, t: "yes"
-        adapter._human_prompt_count = 0
         adapter.cao_config.min_wait_seconds = 1
 
         with patch.object(adapter, "_get_client") as mock_client:
@@ -381,7 +379,6 @@ class TestPollUntilDone:
         """Exceeding max_human_prompts raises CAOAgentError."""
         adapter = make_adapter(cao_config=CaoConfig(max_human_prompts=1))
         adapter._human_input_fn = lambda p, t: "yes"
-        adapter._human_prompt_count = 0
 
         with patch.object(adapter, "_get_client") as mock_client:
             client = AsyncMock()

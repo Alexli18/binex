@@ -10,6 +10,7 @@ from binex.trace._compare import (
     compare_contents,
     get_artifact_content,
     get_artifact_contents,
+    round_similarity,
     stringify,
 )
 from binex.trace.bisect import DivergencePoint, NodeComparison
@@ -75,14 +76,17 @@ async def _content_verdict(
     """
     content_a = get_artifact_contents(await artifacts.outputs(good_rec))
     content_b = get_artifact_contents(await artifacts.outputs(bad_rec))
-    if content_a is None or content_b is None:
+    if content_a is None and content_b is None:
         return None, False, None, None
 
     similarity, changes = compare_contents(content_a, content_b)
     below_threshold = similarity < threshold
 
     # Text content with a judge: the ratio decides nothing, the judge does.
-    if semantic_judge is not None and changes is None and similarity < 1.0:
+    if (
+        semantic_judge is not None and changes is None and similarity < 1.0
+        and content_a is not None and content_b is not None
+    ):
         meaningful, summary = await judge_text_pair(
             content_a, content_b, semantic_judge,
         )
@@ -120,7 +124,7 @@ async def _check_content_divergence(
         return DivergencePoint(
             node_id=task_id,
             divergence_type="content",
-            similarity=round(similarity, 4) if similarity is not None else None,
+            similarity=round_similarity(similarity) if similarity is not None else None,
             good_status=good_status,
             bad_status=bad_status,
             upstream_context=_get_upstream(task_id, good_by_task, bad_by_task),
@@ -157,7 +161,7 @@ async def _compare_node(
         status=comp_status,
         good_status=g_status,
         bad_status=b_status,
-        similarity=round(similarity, 4) if similarity is not None else None,
+        similarity=round_similarity(similarity) if similarity is not None else None,
         latency_good_ms=good_rec.latency_ms if good_rec else None,
         latency_bad_ms=bad_rec.latency_ms if bad_rec else None,
         content_diff=node_diff,
@@ -206,7 +210,7 @@ async def _check_content_similarity(
         return None, comp_status, None, None
     if is_divergence:
         return similarity, "content_diff", changes, summary
-    return round(similarity, 4), comp_status, changes, summary
+    return round_similarity(similarity), comp_status, changes, summary
 
 
 async def _generate_content_diff(

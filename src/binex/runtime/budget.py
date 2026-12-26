@@ -14,9 +14,14 @@ def get_effective_policy(spec: WorkflowSpec) -> str:
 
 
 def get_node_max_cost(
-    node: NodeSpec, spec: WorkflowSpec, accumulated_workflow_cost: float
+    node: NodeSpec, spec: WorkflowSpec, accumulated_workflow_cost: float,
+    node_cost: float = 0.0,
 ) -> float | None:
-    """Return effective max_cost for a node, considering workflow budget."""
+    """Limit of what a node may cost in the whole run, or None.
+
+    *node_cost* is what it spent in earlier rounds of a loop. That is a part of
+    the accumulated cost, and must not be counted against the node twice (#273).
+    """
     if node.budget is None:
         return None
     if isinstance(node.budget, (int, float)):
@@ -25,7 +30,7 @@ def get_node_max_cost(
         node_max = node.budget.max_cost
     if spec.budget:
         remaining = spec.budget.max_cost - accumulated_workflow_cost
-        return min(node_max, remaining)
+        return min(node_max, remaining + node_cost)
     return node_max
 
 

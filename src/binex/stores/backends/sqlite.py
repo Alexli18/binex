@@ -501,7 +501,7 @@ class SqliteExecutionStore:
     async def list_records(self, run_id: str) -> list[ExecutionRecord]:
         db = await self._ensure_initialized()
         cursor = await db.execute(
-            "SELECT * FROM execution_records WHERE run_id = ?", (run_id,)
+            "SELECT * FROM execution_records WHERE run_id = ? ORDER BY rowid", (run_id,)
         )
         rows = await cursor.fetchall()
         return [self._row_to_execution_record(row) for row in rows]

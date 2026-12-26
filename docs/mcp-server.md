@@ -140,6 +140,7 @@ Parameters:
   model           Optional LLM model override (e.g. "openai/gpt-4o-mini")
   prompt          Optional system_prompt override for this node
   allow_drift     Reuse cached upstream output even if those nodes changed
+  inputs          Answers for the human:// nodes that run again, by node id
 ```
 
 Returns `{"new_run_id", "status", "node_output"}`.

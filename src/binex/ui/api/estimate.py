@@ -60,11 +60,13 @@ def _find_pricing(model: str) -> dict[str, float] | None:
 
 def _estimate_node(node_id: str, node_data: dict[str, Any]) -> dict[str, Any]:
     """Estimate cost for a single workflow node."""
-    agent = node_data.get("agent", "")
+    agent = str(node_data.get("agent") or "")
     prefix = agent.split("://")[0] if "://" in agent else agent
     model = _extract_model_from_agent(agent)
     config = node_data.get("config", {}) or {}
-    max_tokens = config.get("max_tokens", _DEFAULT_MAX_TOKENS)
+    max_tokens = config.get("max_tokens")
+    if not isinstance(max_tokens, int | float):
+        max_tokens = _DEFAULT_MAX_TOKENS
 
     result: dict[str, Any] = {
         "node_id": node_id,
@@ -128,6 +130,9 @@ async def cost_estimate(body: EstimateRequest) -> JSONResponse:
             "nodes": [],
             "warnings": ["No nodes found in workflow"],
         })
+
+    if not isinstance(nodes_data, dict):
+        return JSONResponse({"error": "'nodes' must be a mapping"}, status_code=422)
 
     nodes = []
     all_warnings: list[str] = []

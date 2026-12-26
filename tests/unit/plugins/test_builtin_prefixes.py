@@ -59,6 +59,7 @@ def test_dispatch_chain_covers_every_builtin_prefix():
         workflow_dir=None,
         mcp_manager=None,
         web_mode=False,
+        interactive=True,
         gateway_url=None,
         session_store=None,
         event_callback=None,

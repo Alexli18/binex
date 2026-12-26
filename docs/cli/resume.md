@@ -59,10 +59,18 @@ prefix — one branch may have finished while another failed. Resume partitions
 by **actual node status**:
 
 - **Cached** — nodes that `COMPLETED` in the parent, whose definition is
-  unchanged, and whose entire upstream is also cached.
+  unchanged, whose entire upstream is also cached, and that ran on the last
+  output of its upstream.
 - **Re-run** — `FAILED`, `TIMED_OUT`, never-started (pending), and
   orphaned-`RUNNING` nodes (a node left `running` with no result has no
   artifact to reuse).
+
+A loop (`back_edge`, or a pattern with `rounds`) goes on where it stopped. If the
+last review rejected the draft, the next round starts; rounds of the earlier run
+count toward `max_iterations`. `--from` a node of the loop starts it from round 1.
+
+A re-run node finds the [workspace](../features/workspace.md) as the cached nodes
+left it.
 
 ## Which runs can be resumed
 
@@ -116,7 +124,7 @@ to re-run.
 
 Budget is cumulative across a resume chain: the child run starts from the
 parent's accumulated cost, so a workflow budget cap cannot be evaded by
-resuming.
+resuming. This includes what a killed run had spent on its finished calls.
 
 ## See also
 

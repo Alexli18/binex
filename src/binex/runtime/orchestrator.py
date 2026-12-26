@@ -8,7 +8,7 @@ import logging
 import os
 import uuid
 from collections import Counter
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import click
 import yaml
 
-from binex.adapters.base import ChargedAdapterError
+from binex.adapters.base import ChargedAdapterError, adapter_settings
 from binex.graph.dag import DAG
 from binex.graph.scheduler import Scheduler
 from binex.models.artifact import Artifact, Lineage
@@ -45,6 +45,7 @@ from binex.runtime.budget_gate import BudgetGate
 from binex.runtime.concurrency import ConcurrencyLimiter
 from binex.runtime.dispatcher import Dispatcher
 from binex.runtime.pattern_loop import is_last_round, pattern_loop, pattern_result
+from binex.runtime.reuse import ReusedState
 from binex.settings import Settings
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
@@ -68,6 +69,19 @@ class _NodeOutcome:
     error: str | None = None  # None = succeeded
     artifacts: list[Artifact] = field(default_factory=list)
     tool_calls: list[dict[str, Any]] | None = None
+
+
+_FAILED_BY_USER = "failed by the user: the maximum of iterations was reached"
+
+
+def _not_checked_yet(node: NodeSpec, results: list[AssertionResult] | None) -> bool:
+    """Does *node* declare an assertion that a cached output never passed (#273)?"""
+    passed = [
+        (r.name, r.checks, r.rubric) for r in results or [] if r.status == "passed"
+    ]
+    return any(
+        (a.name, a.describe_checks(), a.judge) not in passed for a in node.assertions
+    )
 
 
 def _warn_over_budget(spent: float, limit: float) -> None:
@@ -143,16 +157,13 @@ class Orchestrator:
         *,
         user_vars: dict[str, str] | None = None,
         run_id: str | None = None,
-        seeded: Mapping[str, list[Artifact]] | None = None,
-        prior_cost: float = 0.0,
+        reused: ReusedState | None = None,
     ) -> RunSummary:
         """Run *workflow* to completion.
 
-        ``seeded`` marks nodes as already done with the given output artifacts
-        (replay and resume reuse an earlier run's results this way, so every
-        other node goes through exactly the same engine as a fresh run).
-        ``prior_cost`` is spend already attributed to this run's lineage; it
-        counts toward the workflow budget and the reported total.
+        ``reused`` is the state to start from: replay and resume take over the
+        results of an earlier run this way, so every other node goes through
+        exactly the same engine as a fresh run.
 
         Cancelling the task that awaits this stops the run (#182): node tasks are
         cancelled, no new node starts, the run is stored as ``cancelled`` with
@@ -180,7 +191,7 @@ class Orchestrator:
                 span.set_attribute("workflow.name", spec.name)
                 return await self._run_workflow_inner(
                     spec, span, run_id=run_id,
-                    seeded=seeded or {}, prior_cost=prior_cost,
+                    reused=reused or ReusedState(),
                 )
         except asyncio.CancelledError:
             await self._finalize_cancelled()
@@ -232,7 +243,7 @@ class Orchestrator:
             await mcp_mgr.close_all()
 
         # Close CAO adapter HTTP clients if any
-        for adapter in self.dispatcher._adapters.values():
+        for adapter in self.dispatcher.adapters():
             close_fn = getattr(adapter, "close", None)
             if close_fn is not None and callable(close_fn):
                 try:
@@ -240,7 +251,7 @@ class Orchestrator:
                 except Exception:
                     logger.debug("Failed to close adapter %s", adapter, exc_info=True)
 
-    def _reset_for_run(self, spec: WorkflowSpec, run_id: str, prior_cost: float) -> None:
+    def _reset_for_run(self, spec: WorkflowSpec, run_id: str, reused: ReusedState) -> None:
         """State that belongs to one run: an orchestrator can execute several."""
         self._foreach_groups = {}
         self._worker_group = {}
@@ -256,7 +267,8 @@ class Orchestrator:
             from binex.eval.judge_ledger import JudgeLedger
 
             self._judge_ledger = JudgeLedger(
-                self.execution_store, run_id, spec.budget, prior_cost=prior_cost,
+                self.execution_store, run_id, spec.budget,
+                prior_cost=reused.prior_cost,
             )
 
         # Shared workspace (#75): materialize a git-backed dir for this run.
@@ -268,7 +280,10 @@ class Orchestrator:
 
             cfg = WorkspaceConfig.from_obj(spec.workspace)
             if cfg is not None:
-                self._workspace = Workspace.create(run_id, cfg)
+                self._workspace = (
+                    Workspace.create(run_id, cfg) if reused.workspace is None
+                    else Workspace.restore_from(run_id, reused.workspace)
+                )
                 self._workspace_lock = AsyncRWLock()
 
         # Cap concurrent node execution: workflow field > env > default.
@@ -316,25 +331,32 @@ class Orchestrator:
         span: Any,
         *,
         run_id: str | None = None,
-        seeded: Mapping[str, list[Artifact]],
-        prior_cost: float,
+        reused: ReusedState,
     ) -> RunSummary:
+        prior_cost = reused.prior_cost
         dag = DAG.from_workflow(spec)
         scheduler = Scheduler(dag)
         run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
 
-        self._reset_for_run(spec, run_id, prior_cost)
+        self._reset_for_run(spec, run_id, reused)
         summary = await self._store_run_start(spec, run_id)
         self._unfinished = (summary, scheduler, prior_cost)
 
         # node_id -> list of output artifacts
         node_artifacts: dict[str, list[Artifact]] = {}
         node_artifacts_history: dict[str, list[list[Artifact]]] = {}
-        for node_id, artifacts in seeded.items():
+        for node_id, artifacts in reused.outputs.items():
             node_artifacts[node_id] = list(artifacts)
             self._used_artifact_ids[node_id] = {a.id for a in artifacts}
             scheduler.mark_completed(node_id)
+        for node_id, repeats in reused.rounds.items():
+            scheduler.set_execution_count(node_id, repeats)
+        # The earlier run stopped between two rounds of a loop: start the next one
+        for node_id in reused.open_loops:
+            await self._finish_round(
+                spec, scheduler, dag, node_id, node_artifacts, node_artifacts_history,
+            )
         accumulated_cost = prior_cost
         budget_exceeded = False
         budget_warned = False
@@ -491,6 +513,13 @@ class Orchestrator:
                     scheduler, run_id, trace_id, node_id, node_artifacts,
                 )
                 handled = True
+            elif (
+                node_id in spec.nodes and spec.nodes[node_id].foreach
+                and (when := spec.nodes[node_id].when)
+                and not evaluate_when(when, node_artifacts)
+            ):
+                scheduler.mark_skipped(node_id)
+                handled = True
             elif node_id in spec.nodes and spec.nodes[node_id].foreach:
                 await self._expand_foreach(
                     spec, dag, scheduler, run_id, trace_id,
@@ -556,7 +585,10 @@ class Orchestrator:
             )
             return
 
+        # A review that sent this node back speaks to every worker
+        feedback = self._pending_feedback.pop(foreach_id, [])
         agg_id = aggregator_node_id(foreach_id)
+        dag.rewire_dependents(foreach_id, agg_id)  # before the workers depend on it
         worker_ids: list[str] = []
         seen: set[str] = set()
         for i, item in enumerate(items):
@@ -567,15 +599,14 @@ class Orchestrator:
             seen.add(wid)
             worker_ids.append(wid)
             spec.nodes[wid] = build_worker_spec(fnode, wid)
-            dag.add_node(wid, set())
-            scheduler.add_node(wid, 0)
+            dag.add_node(wid, {foreach_id})
+            scheduler.add_node(wid, 1)
             item_art = make_item_artifact(run_id, wid, item)
             await self.artifact_store.store(item_art)
-            self._pending_feedback.setdefault(wid, []).append(item_art)
+            self._pending_feedback[wid] = [item_art, *feedback]
 
         spec.nodes[agg_id] = build_aggregator_spec(fnode, agg_id, worker_ids)
         dag.add_node(agg_id, set(worker_ids))
-        dag.rewire_dependents(foreach_id, agg_id)
         scheduler.add_node(agg_id, len(worker_ids))
 
         group = ForeachGroup(
@@ -598,9 +629,43 @@ class Orchestrator:
         await record_execution(
             self.execution_store, run_id=run_id, node_id=foreach_id,
             agent_id="internal://foreach", status=TaskStatus.COMPLETED,
-            input_artifacts=[], output_artifacts=[], latency_ms=0,
+            input_artifacts=collect_input_artifacts(dag, foreach_id, node_artifacts),
+            output_artifacts=[], latency_ms=0,
             trace_id=trace_id, error=None,
         )
+
+    async def _finish_round(
+        self,
+        spec: WorkflowSpec,
+        scheduler: Scheduler,
+        dag: DAG,
+        node_id: str,
+        node_artifacts: dict[str, list[Artifact]],
+        node_artifacts_history: dict[str, list[list[Artifact]]],
+        *,
+        pattern_done: bool = False,
+    ) -> None:
+        """Start the next round if the back-edge of *node_id* asks for one."""
+        reset = await evaluate_back_edge(
+            spec, scheduler, dag, node_id, node_artifacts, node_artifacts_history,
+            self._pending_feedback, interactive=self._interactive,
+            pattern_done=pattern_done,
+        )
+        # A foreach node in the loop gets new items, so it expands anew (#259)
+        for agg_id, group in list(self._foreach_groups.items()):
+            if group.foreach_id not in reset:
+                continue
+            added = {agg_id, *group.worker_ids}
+            dag.rewire_dependents(agg_id, group.foreach_id)
+            dag.remove_nodes(added)
+            scheduler.remove_nodes(added)
+            del self._foreach_groups[agg_id]
+            self._tolerated_failures -= added
+            for nid in added:
+                del spec.nodes[nid]
+                self._worker_group.pop(nid, None)
+                self._pending_feedback.pop(nid, None)
+                node_artifacts.pop(nid, None)
 
     async def _run_aggregator(
         self,
@@ -938,7 +1003,10 @@ class Orchestrator:
         retry_policy = node_spec.retry_policy or (
             spec.defaults.retry_policy if spec.defaults else None
         )
-        node_max = get_node_max_cost(node_spec, spec, accumulated_cost)
+        node_max = get_node_max_cost(
+            node_spec, spec, accumulated_cost,
+            await self.execution_store.get_node_cost(run_id, node_id),
+        )
 
         task = self._build_task_node(
             spec, run_id, node_id, node_spec, retry_policy,
@@ -970,7 +1038,13 @@ class Orchestrator:
             cache_key = compute_cache_key(
                 task, input_artifacts, occurrence=self._cache_requests[request],
             )
-            hit = await self._load_cache(cache_key)
+            # `--cache` is about paid work. An approval given to an earlier run is
+            # not one for this run, unless the node or --offline asks for it (#276).
+            ask_again = (
+                node_spec.agent.startswith("human://")
+                and not node_spec.cache and not self._offline
+            )
+            hit = None if ask_again else await self._load_cache(cache_key)
             if hit is not None:
                 await self._apply_cache_hit(
                     spec, dag, scheduler, run_id, trace_id, node_id, node_spec,
@@ -1031,23 +1105,17 @@ class Orchestrator:
             scheduler.mark_completed(node_id)
             status = TaskStatus.COMPLETED
             # Evaluate back-edge after successful completion
-            await evaluate_back_edge(
-                spec, scheduler, dag, node_id,
-                node_artifacts, node_artifacts_history,
-                self._pending_feedback,
-                interactive=self._interactive,
+            await self._finish_round(
+                spec, scheduler, dag, node_id, node_artifacts, node_artifacts_history,
                 pattern_done=last_round and pattern_loop(node_spec) is not None,
             )
+            if node_id in scheduler.failed:  # the user's answer at the limit
+                succeeded = False
+                status = TaskStatus.FAILED
+                error_msg = _FAILED_BY_USER
         else:
-            scheduler.mark_failed(node_id)
+            self._mark_failed(scheduler, node_id)
             status = TaskStatus.FAILED
-            # Dynamic fan-out (#77): a failed worker under on_item_failure=continue
-            # must not block its aggregator — record the failure and let it proceed.
-            group = self._worker_group.get(node_id)
-            if group is not None and group.on_item_failure == "continue":
-                group.failed.append(node_id)
-                self._tolerated_failures.add(node_id)
-                scheduler.satisfy_dependents(node_id)
 
         latency_ms = now_ms() - start_ms
         # Surface model fallback (issue #66) from the produced artifact's metadata.
@@ -1226,18 +1294,27 @@ class Orchestrator:
             artifacts = await self._take_pattern_result(
                 node_id, node_spec, artifacts, node_artifacts,
             )
-        scheduler.mark_completed(node_id)
+        assertions = await self._cached_assertions(entry)
+        error: str | None = None
+        if last_round and _not_checked_yet(node_spec, assertions):
+            error, assertions = await self._check_node_assertions(
+                run_id, node_id, node_spec, artifacts, start_ms,
+            )
 
         await self.execution_store.record_cost(CostRecord(
             id=f"cost_{uuid.uuid4().hex[:12]}",
             run_id=run_id, task_id=node_id, cost=0.0, source="cache",
         ))
-        await evaluate_back_edge(
-            spec, scheduler, dag, node_id, node_artifacts,
-            node_artifacts_history, self._pending_feedback,
-            interactive=self._interactive,
-            pattern_done=last_round and pattern_loop(node_spec) is not None,
-        )
+        if error is None:
+            scheduler.mark_completed(node_id)
+            await self._finish_round(
+                spec, scheduler, dag, node_id, node_artifacts, node_artifacts_history,
+                pattern_done=last_round and pattern_loop(node_spec) is not None,
+            )
+            if node_id in scheduler.failed:
+                error = _FAILED_BY_USER
+        else:
+            self._mark_failed(scheduler, node_id)
 
         latency_ms = now_ms() - start_ms
         await self._emit_event({
@@ -1249,21 +1326,37 @@ class Orchestrator:
             "timestamp": datetime.now(UTC).isoformat(),
             "latency_ms": latency_ms,
         })
+        if error is not None:
+            await self._emit_event({
+                "type": "node:failed", "run_id": run_id, "node_id": node_id,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "latency_ms": latency_ms, "error": error,
+            })
         await record_execution(
             self.execution_store,
             run_id=run_id, node_id=node_id, agent_id=node_spec.agent,
-            status=TaskStatus.COMPLETED,
+            status=TaskStatus.COMPLETED if error is None else TaskStatus.FAILED,
             input_artifacts=input_artifacts, output_artifacts=artifacts,
-            latency_ms=latency_ms, trace_id=trace_id, error=None,
+            latency_ms=latency_ms, trace_id=trace_id, error=error,
             # From the artifact, not the source run's record: a node that ran
             # several rounds has several records there.
             tool_calls=reused_tool_calls(
                 (artifacts[0].metadata or {}).get("tool_calls") if artifacts else None,
                 entry.run_id,
             ),
-            assertions=await self._cached_assertions(entry),
+            assertions=assertions,
             output_run_id=entry.run_id,
         )
+
+    def _mark_failed(self, scheduler: Scheduler, node_id: str) -> None:
+        scheduler.mark_failed(node_id)
+        # Dynamic fan-out (#77): a failed worker under on_item_failure=continue
+        # must not block its aggregator — record the failure and let it proceed.
+        group = self._worker_group.get(node_id)
+        if group is not None and group.on_item_failure == "continue":
+            group.failed.append(node_id)
+            self._tolerated_failures.add(node_id)
+            scheduler.satisfy_dependents(node_id)
 
     async def _cached_assertions(self, entry: CacheEntry) -> list[AssertionResult] | None:
         """Assertion results of the execution that produced a cached output."""
@@ -1347,6 +1440,7 @@ class Orchestrator:
             deadline_ms=deadline_ms,
             deadline_source=deadline_source,
             config=config,
+            adapter_settings=adapter_settings(node_spec.agent, node_spec),
         )
         return task
 

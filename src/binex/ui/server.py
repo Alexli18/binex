@@ -13,8 +13,10 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from binex.ui.access import SameSiteOnly
 from binex.ui.api.artifacts import router as artifacts_router
 from binex.ui.api.bisect import router as bisect_router
+from binex.ui.api.calibration_jobs import router as calibration_jobs_router
 from binex.ui.api.cao import router as cao_router
 from binex.ui.api.cost_dashboard import router as cost_dashboard_router
 from binex.ui.api.costs import router as costs_router
@@ -40,6 +42,7 @@ from binex.ui.api.system import router as system_router
 from binex.ui.api.tools import router as tools_router
 from binex.ui.api.trace import router as trace_router
 from binex.ui.api.workflows import router as workflows_router
+from binex.ui.calibration_jobs import calibration_jobs
 from binex.ui.run_tasks import RUN_STOP_TIMEOUT_SECONDS, run_tasks
 
 logger = logging.getLogger(__name__)
@@ -59,6 +62,9 @@ def _get_version() -> str:
         return "unknown"
 
 
+_VITE_ORIGIN = "http://localhost:5173"
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Lifespan handler — runs startup/shutdown logic."""
@@ -74,7 +80,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         # Runs die with the process; stop them properly, so they are stored as
         # cancelled instead of staying "running" for ever (#182).
-        await run_tasks.cancel_all(timeout=RUN_STOP_TIMEOUT_SECONDS)
+        await asyncio.gather(
+            run_tasks.cancel_all(timeout=RUN_STOP_TIMEOUT_SECONDS),
+            calibration_jobs.stop_all(timeout=RUN_STOP_TIMEOUT_SECONDS),
+        )
 
 
 def create_app(*, dev: bool = False) -> FastAPI:
@@ -96,11 +105,13 @@ def create_app(*, dev: bool = False) -> FastAPI:
     # Store mode flag on app state so endpoints can read it
     app.state.dev_mode = dev
 
+    app.add_middleware(SameSiteOnly, dev_origins=[_VITE_ORIGIN] if dev else [])
+
     # --- CORS (dev mode only) ---
     if dev:
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=["http://localhost:5173"],
+            allow_origins=[_VITE_ORIGIN],
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
@@ -118,6 +129,7 @@ def create_app(*, dev: bool = False) -> FastAPI:
     app.include_router(artifacts_router, prefix="/api/v1")
     app.include_router(bisect_router, prefix="/api/v1")
     app.include_router(eval_router, prefix="/api/v1")
+    app.include_router(calibration_jobs_router, prefix="/api/v1")
     app.include_router(cao_router, prefix="/api/v1")
     app.include_router(cost_dashboard_router, prefix="/api/v1")
     app.include_router(costs_router, prefix="/api/v1")
@@ -183,9 +195,11 @@ def create_app(*, dev: bool = False) -> FastAPI:
         # SPA fallback: serve index.html for any GET request that doesn't match /api/*
         @app.get("/{full_path:path}")
         async def spa_fallback(request: Request, full_path: str) -> FileResponse:
+            if full_path.startswith("api/"):  # a page would look like a success
+                raise APIError(404, "not_found", f"No such endpoint: /{full_path}")
             # Try to serve the exact static file first
-            file_path = STATIC_DIR / full_path
-            if full_path and file_path.is_file():
+            file_path = (STATIC_DIR / full_path).resolve()
+            if file_path.is_relative_to(STATIC_DIR.resolve()) and file_path.is_file():
                 return FileResponse(file_path)
             # Otherwise serve index.html for client-side routing
             return FileResponse(STATIC_DIR / "index.html")

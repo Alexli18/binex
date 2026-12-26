@@ -8,7 +8,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from binex.models.task import RetryPolicy
-from binex.models.workflow import BackEdge, WorkflowSpec
+from binex.models.workflow import BackEdge, WorkflowSpec, keep_credentials_owner
 from binex.patterns.models import PatternSpec, StepConfig
 from binex.patterns.templates import expand_pattern
 
@@ -86,6 +86,8 @@ def _expand_node(node_id: str, node: NodeSpec) -> list[NodeSpec]:
     settings = {k: v for k, v in config.items() if k not in _PATTERN_CONFIG}
     for step, name in zip(steps, names, strict=True):
         step.config = {**copy.deepcopy(settings), **step.config}
+        if step.agent != node.agent:
+            keep_credentials_owner(step.config, node.agent)
         for field in _EVERY_STEP:
             setattr(step, field, copy.deepcopy(getattr(node, field)))
         own = pattern.steps.get(name)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -94,8 +95,15 @@ def binary_envelope(artifact: Artifact) -> dict[str, Any] | None:
 
 
 def load_blob(envelope: dict[str, Any]) -> bytes:
-    """Read a binary payload from its envelope."""
-    return Path(envelope["path"]).read_bytes()
+    """Read a binary payload from its envelope.
+
+    Only ``sha256`` counts. An envelope can come from a remote agent or an
+    imported trace, and its ``path`` could name any file of the computer.
+    """
+    sha = envelope.get("sha256")
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise FileNotFoundError("the envelope of the binary artifact has no valid sha256")
+    return (blob_dir() / sha).read_bytes()
 
 
 def to_data_uri(envelope: dict[str, Any]) -> str:

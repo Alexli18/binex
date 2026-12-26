@@ -24,8 +24,8 @@ Use `latest` instead of a run ID to automatically select the most recent run.
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `--node ID` | `string` | None | Show only the specified node |
-| `--errors` | flag | false | Show only failed/timed_out nodes |
+| `--node ID` | `string` | None | Show only the specified node, also with `--json`. An unknown name is an error |
+| `--errors` | flag | false | Show only failed/timed_out nodes, also with `--json` |
 | `--json` | flag | false | Output as JSON |
 | `--rich` | flag | false | Colored output (requires `rich` library) |
 

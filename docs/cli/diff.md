@@ -224,7 +224,7 @@ $ binex diff run_a1b2c3d4 run_e5f6a7b8 --json
 
 Two fields describe *how* a node's output changed (shown on `fetch_data` above; every step carries them):
 
-- `content_similarity` — for structured content (a mapping or list, the usual shape of `Artifact.content`), the fraction of leaf fields that are unchanged, so reordering keys scores `1.0`. For text content, a character-level `difflib` ratio.
+- `content_similarity` — for structured content (a mapping or list, the usual shape of `Artifact.content`), the fraction of leaf fields that are unchanged, so reordering keys scores `1.0`. For text content, the fraction of characters that both texts have in common, in order; long texts are aligned by lines and words first. Only equal contents score `1.0`.
 - `field_changes` — one entry per changed field: `{"path", "before", "after", "kind"}`, where `kind` is `changed`, `added`, or `removed` and `path` is dotted with list indices (`totals.q1`, `items[1].name`). It is `[]` when structured content is identical and `null` when the content was text and there is no field-level detail to give.
 
 ```json

@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import sys
+from typing import Any
 
+import httpx
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
+
+from binex.ui.api.gateway import GatewayConfigError, current_target, fetch_agents
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -16,8 +20,6 @@ _BUILTIN_ADAPTERS = [
     {"name": "human", "type": "adapter", "builtin": True, "description": "Human approval"},
     {"name": "a2a", "type": "adapter", "builtin": True, "description": "A2A remote agent"},
 ]
-
-_DEFAULT_GATEWAY_URL = "http://localhost:8421"
 
 _KNOWN_PLUGIN_DESCRIPTIONS: dict[str, str] = {
     "autogen": "AutoGen framework adapter",
@@ -127,28 +129,33 @@ async def list_plugins() -> JSONResponse:
 
 @router.get("/gateway")
 async def gateway_status() -> JSONResponse:
-    """Check A2A gateway connectivity."""
+    """The gateway of this project: whether it answers, and its agents."""
+    def reply(
+        status: str, message: str, agents: list[dict[str, Any]] | None = None,
+    ) -> JSONResponse:
+        return JSONResponse({"status": status, "agents": agents or [], "message": message})
+
     try:
-        import httpx
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            resp = await client.get(f"{_DEFAULT_GATEWAY_URL}/health")
-            if resp.status_code == 200:
-                data = resp.json()
-                agents = data.get("agents", [])
-                return JSONResponse({
-                    "status": "online",
-                    "agents": agents,
-                    "message": f"Gateway running, {len(agents)} agent(s) registered",
-                })
-            else:
-                return JSONResponse({
-                    "status": "error",
-                    "agents": [],
-                    "message": f"Gateway returned status {resp.status_code}",
-                })
-    except Exception:
-        return JSONResponse({
-            "status": "offline",
-            "agents": [],
-            "message": "Gateway not running",
-        })
+        target = current_target()
+    except GatewayConfigError as exc:
+        return reply("error", str(exc))
+    try:
+        agents = await fetch_agents(target)
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        if code == 401:
+            return reply("error", f"Gateway at {target.url} rejected the key from gateway.yaml")
+        return reply("error", f"Gateway at {target.url} returned status {code}")
+    except httpx.HTTPError:
+        return reply("offline", f"No gateway at {target.url}")
+    except ValueError:
+        return reply("error", f"{target.url} answers, but it is not a gateway")
+    return reply("online", f"Gateway running at {target.url}", [
+        {
+            "name": agent.get("name", "?"),
+            "url": agent.get("endpoint", ""),
+            "status": agent.get("health", "unknown"),
+            "skills": agent.get("capabilities", []),
+        }
+        for agent in agents
+    ])

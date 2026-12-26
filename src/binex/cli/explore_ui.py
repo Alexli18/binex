@@ -226,6 +226,8 @@ def _show_full_preview(node_arts: list[Any]) -> None:
 def _print_artifacts_table(artifacts: Any, run_id: str) -> None:
     """Display artifacts as a table (rich or plain)."""
     if has_rich():
+        from rich.text import Text
+
         from binex.cli.ui import get_console, make_table
 
         table = make_table(
@@ -238,7 +240,7 @@ def _print_artifacts_table(artifacts: Any, run_id: str) -> None:
 
         for i, art in enumerate(artifacts, 1):
             node = art.lineage.produced_by if art.lineage else "?"
-            table.add_row(str(i), node, art.type, _preview(art.content, max_len=60))
+            table.add_row(str(i), node, art.type, Text(_preview(art.content, max_len=60)))
         get_console().print(table)
     else:
         click.echo(f"  Artifacts for {_short_id(run_id)}:")
@@ -396,7 +398,7 @@ def _render_node_rich(rec: Any, node_arts: Any, node_total_cost: float) -> None:
         )
         for art in node_arts:
             art_table.add_row(
-                art.id[:16], art.type, _preview(art.content, max_len=60),
+                art.id[:16], art.type, Text(_preview(art.content, max_len=60)),
             )
         parts.append(art_table)
 

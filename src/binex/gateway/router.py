@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from binex.gateway.config import AgentEntry
 from binex.gateway.registry import AgentRegistry
+
+_HOST_AND_PORT = re.compile(r"(\[[0-9a-fA-F:]+\]|[^/:\s]+):\d{1,5}(/.*)?")
+
+
+def explicit_endpoint(target: str) -> str | None:
+    """The URL that *target* (without ``a2a://``) names, None for a capability.
+
+    ``localhost:8001`` is an address as well; it means ``http://`` (#267).
+    """
+    if "://" in target:
+        return target
+    return f"http://{target}" if _HOST_AND_PORT.fullmatch(target) else None
 
 
 class RoutingHints(BaseModel):
@@ -25,6 +38,7 @@ class RoutingRequest(BaseModel):
     agent_uri: str
     task_id: str
     skill: str | None = None
+    system_prompt: str | None = None
     trace_id: str
     artifacts: list[dict[str, Any]] = Field(default_factory=list)
     routing: RoutingHints | None = None
@@ -44,7 +58,7 @@ class Router:
     """Resolves agent URIs to ordered endpoint lists.
 
     Dual-mode parsing:
-      - If payload after ``a2a://`` contains ``://`` → explicit URL passthrough
+      - If payload after ``a2a://`` is a URL or ``host:port`` → used as it is
       - Otherwise → capability lookup via registry
     """
 
@@ -66,9 +80,9 @@ class Router:
         if payload.startswith("a2a://"):
             payload = payload.removeprefix("a2a://")
 
-        # Explicit URL passthrough — payload itself contains ://
-        if "://" in payload:
-            return [payload]
+        explicit = explicit_endpoint(payload)
+        if explicit is not None:
+            return [explicit]
 
         # Capability lookup via registry
         if self._registry is None:

@@ -92,6 +92,22 @@ is provided, requests are routed through the Gateway instead of directly to the
 agent endpoint. A bearer token is sent to the endpoints listed in
 `BINEX_A2A_TOKENS`.
 
+`a2a://localhost:8001` means `http://localhost:8001`; for anything else write the
+whole URL, `a2a://https://agent.example.com`. A name without a port, such as
+`a2a://research`, is a capability and needs a gateway.
+
+`POST /execute` receives the same fields directly and through a gateway:
+
+| Field | Content |
+|---|---|
+| `task_id`, `trace_id` | ids of the task and the trace |
+| `skill` | the node's name |
+| `system_prompt` | the node's prompt, or `null` |
+| `artifacts` | list of `{id, type, content}`: the outputs of upstream nodes, then one of type `inputs` with the node's own `inputs` that hold a value, such as `{"query": "sharks"}` |
+
+One request may take as long as `routing.timeout_ms` of the node, else its
+`deadline_ms`, else 30 seconds.
+
 ```python
 class A2AAgentAdapter:
     def __init__(self, endpoint: str, *, gateway: "Gateway | None" = None) -> None: ...
@@ -185,7 +201,8 @@ The Gateway provides:
 
 - **Capability-based routing** — select agents based on declared skills and routing strategy
 - **Retry and failover** — automatic retries with configurable failover to alternative agents
-- **API key authentication** — forward per-agent credentials from Gateway configuration
+- **API key authentication** — a standalone Gateway can require an API key, which Binex sends from `BINEX_GATEWAY_API_KEY`; the embedded one asks for none
+- **Agent tokens** — requests to agents carry the matching token from `BINEX_A2A_TOKENS`
 - **Health checking** — periodic health probes with automatic agent deregistration on failure
 
 See [binex gateway](../cli/gateway.md) for Gateway CLI and configuration details.

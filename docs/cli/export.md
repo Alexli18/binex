@@ -22,7 +22,7 @@ Export execution data for a specific run to CSV (default) or JSON format.
 |------|---------|-------------|
 | `--format` | `csv` | Output format: `csv` or `json` |
 | `--output` / `-o` | stdout | Output file path (default: print to terminal) |
-| `--last` | — | Export the last N runs instead of a single run |
+| `--last` | — | Export the last N runs instead of a single run (not together with a run id) |
 | `--include-artifacts` | `false` | Include artifact content in the export |
 
 ### Examples
@@ -35,7 +35,7 @@ binex export latest
 binex export run_abc123 --format json -o run.json
 
 # Export last 5 runs with artifacts
-binex export latest --last 5 --include-artifacts
+binex export --last 5 --include-artifacts
 ```
 
 ### CSV columns

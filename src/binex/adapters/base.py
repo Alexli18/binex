@@ -8,6 +8,7 @@ from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact
 from binex.models.cost import CostRecord, ExecutionResult
 from binex.models.task import TaskNode
+from binex.models.workflow import NodeSpec
 
 # Agent URI schemes handled by built-in adapters. Single source of truth: the
 # dispatch table in `cli.adapter_registry` and the prefixes `PluginRegistry`
@@ -17,6 +18,34 @@ from binex.models.task import TaskNode
 BUILTIN_AGENT_PREFIXES: frozenset[str] = frozenset(
     {"local", "llm", "human", "a2a", "cao"}
 )
+
+
+def adapter_settings(agent: str, node: NodeSpec) -> dict[str, Any] | None:
+    """What an adapter for *agent* takes from the node when it is built.
+
+    Nodes with the same agent share an adapter only if these are equal (#272).
+    ``None``: the adapter takes everything from the task it executes.
+    """
+    prefix = agent.partition("://")[0]
+    if prefix == "a2a":
+        return {"routing": node.routing}
+    if prefix == "cao":
+        return {"cao": node.cao.model_dump() if node.cao else None}
+    if prefix in BUILTIN_AGENT_PREFIXES:
+        return None
+    return {"config": node.config}
+
+
+def literal_inputs(task: TaskNode) -> dict[str, Any]:
+    """The inputs of the node that hold a value.
+
+    The others (``${node.output}``) name an upstream node, whose output arrives
+    as an artifact.
+    """
+    return {
+        key: value for key, value in task.inputs.items()
+        if not (isinstance(value, str) and "${" in value)
+    }
 
 
 class ChargedAdapterError(Exception):
@@ -48,7 +77,10 @@ class AgentAdapter(Protocol):
       :class:`~binex.runtime.progress.ProgressReporter`;
     * ``supports_tool_call_log`` — ``execute`` accepts a ``tool_calls=`` list and
       adds every tool call to it as it happens, so that the calls are known even
-      when the attempt is stopped halfway (#224).
+      when the attempt is stopped halfway (#224);
+    * ``supports_cost_log`` — ``execute`` accepts a ``cost_log=`` list and, when it
+      raises or is cancelled, adds what the attempt has cost until then, unless the
+      exception is a :class:`ChargedAdapterError`, which carries it (#274).
     """
 
     async def execute(

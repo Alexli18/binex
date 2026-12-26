@@ -520,11 +520,8 @@ class TestDebugNodeFilterNonexistent:
             runner = CliRunner()
             result = runner.invoke(debug_cmd, ["run-nf-001", "--node", "nonexistent_node"])
 
-        assert result.exit_code == 0
-        # Should not show step_a since we're filtering for nonexistent_node
-        lines = result.output.split("\n")
-        node_lines = [line for line in lines if line.startswith("-- ")]
-        assert all("step_a" not in line for line in node_lines)
+        assert result.exit_code == 1
+        assert "has no node 'nonexistent_node'. Nodes: step_a" in result.output
 
 
 # ---------------------------------------------------------------------------

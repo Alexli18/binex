@@ -36,12 +36,39 @@ class Dispatcher:
         event_callback: Callable[[dict[str, Any]], Any] | None = None,
     ) -> None:
         self._adapters: dict[str, AgentAdapter] = {}
+        self._configured: dict[str, list[tuple[dict[str, Any], AgentAdapter]]] = {}
         self.event_callback = event_callback
 
-    def register_adapter(self, agent_key: str, adapter: AgentAdapter) -> None:
-        self._adapters[agent_key] = adapter
+    def register_adapter(
+        self, agent_key: str, adapter: AgentAdapter, settings: dict[str, Any] | None = None,
+    ) -> None:
+        """Use *adapter* for *agent_key*; with *settings*, only for the nodes that
+        have exactly these (:func:`~binex.adapters.base.adapter_settings`)."""
+        if settings is None:
+            self._configured.pop(agent_key, None)
+            self._adapters[agent_key] = adapter
+            return
+        self._configured.setdefault(agent_key, []).append((settings, adapter))
+        self._adapters.setdefault(agent_key, adapter)
 
-    def get_adapter(self, agent_key: str) -> AgentAdapter:
+    def has_adapter(self, agent_key: str, settings: dict[str, Any] | None = None) -> bool:
+        """Whether a node with *settings* has its adapter already."""
+        if agent_key not in self._adapters:
+            return False
+        configured = self._configured.get(agent_key)
+        return settings is None or configured is None or any(s == settings for s, _ in configured)
+
+    def adapters(self) -> list[AgentAdapter]:
+        """Every registered adapter, once."""
+        configured = [a for entries in self._configured.values() for _, a in entries]
+        return list({id(a): a for a in [*self._adapters.values(), *configured]}.values())
+
+    def get_adapter(
+        self, agent_key: str, settings: dict[str, Any] | None = None,
+    ) -> AgentAdapter:
+        for own, adapter in self._configured.get(agent_key, ()):
+            if own == settings:
+                return adapter
         if agent_key not in self._adapters:
             raise KeyError(f"No adapter registered for '{agent_key}'")
         return self._adapters[agent_key]
@@ -56,6 +83,7 @@ class Dispatcher:
         stream_callback: Callable[[str], None] | None,
         progress: ProgressReporter | None = None,
         tool_calls: list[dict[str, Any]] | None = None,
+        cost_log: list[CostRecord] | None = None,
     ) -> ExecutionResult | list[Artifact]:
         """Call adapter.execute, forwarding the extras to adapters that declare
         the capability (see :class:`~binex.adapters.base.AgentAdapter`)."""
@@ -69,6 +97,8 @@ class Dispatcher:
             extras["progress"] = progress
         if tool_calls is not None and getattr(adapter, "supports_tool_call_log", False) is True:
             extras["tool_calls"] = tool_calls
+        if cost_log is not None and getattr(adapter, "supports_cost_log", False) is True:
+            extras["cost_log"] = cost_log
         result: ExecutionResult | list[Artifact] = await execute(
             task, input_artifacts, trace_id, **extras,
         )
@@ -128,7 +158,7 @@ class Dispatcher:
         on_cost: OnCost | None = None,
         tool_calls: list[dict[str, Any]],
     ) -> ExecutionResult:
-        adapter = self.get_adapter(task.agent)
+        adapter = self.get_adapter(task.agent, task.adapter_settings)
         # 0 retries is still one attempt (#191)
         max_retries = max(1, task.retry_policy.max_retries) if task.retry_policy else 1
         backoff = task.retry_policy.backoff if task.retry_policy else "exponential"
@@ -154,10 +184,11 @@ class Dispatcher:
                 for call in tool_calls:
                     call.setdefault("discarded_attempt", attempt - 1)
             made: list[dict[str, Any]] = []
+            lost: list[CostRecord] = []  # spent before a deadline, an error, a cancellation
             try:
                 result = await self._execute_with_timeout(
                     adapter, task, input_artifacts, trace_id,
-                    stream, stream_callback, made,
+                    stream, stream_callback, made, lost,
                 )
                 made = made or _reported_tool_calls(result)
             except (TimeoutError, SchemaValidationError):
@@ -173,6 +204,8 @@ class Dispatcher:
                 continue
             finally:
                 tool_calls.extend(dict(call) for call in made)
+                for cost in lost:
+                    await report(cost)
 
             await report(result.cost)
 
@@ -218,12 +251,13 @@ class Dispatcher:
         stream: bool,
         stream_callback: Callable[[str], None] | None,
         tool_calls: list[dict[str, Any]] | None = None,
+        cost_log: list[CostRecord] | None = None,
     ) -> ExecutionResult:
         """Execute adapter call with a deadline and/or heartbeat, normalizing type."""
         reporter = self._make_progress_reporter(task)
         coro = self._call_adapter(
             adapter, task, input_artifacts, trace_id,
-            stream, stream_callback, reporter, tool_calls,
+            stream, stream_callback, reporter, tool_calls, cost_log,
         )
 
         # A TimeoutError of the adapter's own (a slow HTTP call, say) is not our

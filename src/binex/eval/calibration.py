@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -38,6 +39,8 @@ from binex.models.judge_options import JudgeOptions
 
 Label = Literal["pass", "fail"]
 Split = Literal["dev", "test"]
+# After a stop, how long the calls already made may take to answer.
+STOP_GRACE_SECONDS = 5.0
 _JUDGE_ONLY = {"name", "judge", "judge_model", "judge_max_chars", "judge_options"}
 
 
@@ -169,10 +172,33 @@ def estimate(cal: CalibrationSet, items: list[CalibrationItem]) -> dict[str, Any
     }
 
 
+async def _finish_or_stop(work: asyncio.Future[Any], stop: asyncio.Event) -> None:
+    """Wait for *work*; once *stop* is set, for ``STOP_GRACE_SECONDS`` at most."""
+    stopped = asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait({work, stopped}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({work}, timeout=STOP_GRACE_SECONDS)
+        if work.done():
+            work.result()  # raises what a judge raised
+    finally:
+        stopped.cancel()
+        if not work.done():
+            # Cut off on purpose, so the CancelledError in its result is not looked at.
+            work.cancel()
+            await asyncio.wait({work})
+
+
 async def run_calibration(
     cal: CalibrationSet, items: list[CalibrationItem], *, parallel: int = 4,
+    on_verdict: Callable[[CalibrationVerdict], None] | None = None,
+    stop: asyncio.Event | None = None,
 ) -> tuple[list[CalibrationVerdict], dict[str, Any]]:
-    """Judge every item with the production judge; returns verdicts and spend."""
+    """Judge every item with the production judge; returns verdicts and spend.
+
+    Setting *stop* ends it early: no new calls are made, calls already made get
+    ``STOP_GRACE_SECONDS`` to answer (they are paid for), and the verdicts so
+    far are returned.
+    """
     from binex.eval.judge import make_judge
     from binex.eval.judge_ledger import JudgeLedger
     from binex.eval.suite_asserts import run_llm_judge
@@ -188,17 +214,28 @@ async def run_calibration(
     ledger = JudgeLedger(store, run_id, budget=None)
     sem = asyncio.Semaphore(max(1, parallel))
 
-    async def judge_one(item: CalibrationItem) -> CalibrationVerdict:
+    done: dict[str, CalibrationVerdict] = {}
+
+    async def judge_one(item: CalibrationItem) -> None:
         async with sem:
+            if stop is not None and stop.is_set():
+                return
             if isinstance(cal.judge, EvalAssert):
                 result = await run_llm_judge(cal.judge, item.text, ledger=ledger)
                 status, reason = result.status, result.reason
             else:
                 judge = make_judge(ledger=ledger, task_id=f"{item.id}::judge")
                 status, reason = await judge(cal.judge, item.text)
-        return CalibrationVerdict(item.id, item.label, status, reason)
+        done[item.id] = CalibrationVerdict(item.id, item.label, status, reason)
+        if on_verdict is not None:
+            on_verdict(done[item.id])
 
-    verdicts = list(await asyncio.gather(*(judge_one(i) for i in items)))
+    work = asyncio.gather(*(judge_one(i) for i in items))
+    if stop is None:
+        await work
+    else:
+        await _finish_or_stop(work, stop)
+    verdicts = [done[i.id] for i in items if i.id in done]
     records = await store.list_costs(run_id)
     unpriced = any(r.provenance == "unpriced" for r in records)
     spend = {
@@ -210,6 +247,18 @@ async def run_calibration(
         "model": cal.model,
     }
     return verdicts, spend
+
+
+def build_report(
+    cal: CalibrationSet, split: str, verdicts: list[CalibrationVerdict], spend: dict[str, Any],
+    *, planned: int,
+) -> dict[str, Any]:
+    """What `eval calibrate` prints. ``planned`` is there only after an early stop."""
+    return {
+        "name": cal.name, "judge_kind": cal.kind, "model": cal.model, "split": split,
+        **compute_metrics(verdicts), "spend": spend,
+        **({"planned": planned} if planned != len(verdicts) else {}),
+    }
 
 
 def stored_report(
@@ -288,6 +337,7 @@ __all__ = [
     "CalibrationItem",
     "CalibrationSet",
     "CalibrationVerdict",
+    "build_report",
     "compute_metrics",
     "estimate",
     "file_hash",

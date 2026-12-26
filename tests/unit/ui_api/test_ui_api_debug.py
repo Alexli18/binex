@@ -32,6 +32,7 @@ def _make_record(
     latency_ms: int = 1000,
     error: str | None = None,
     rec_id: str = "rec-1",
+    outputs: tuple[str, ...] = (),
 ) -> ExecutionRecord:
     return ExecutionRecord(
         id=rec_id,
@@ -43,6 +44,7 @@ def _make_record(
         timestamp=datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC),
         trace_id="trace-1",
         error=error,
+        output_artifact_refs=list(outputs),
     )
 
 
@@ -66,7 +68,7 @@ def _make_artifact(
 async def test_debug_basic(client, stores):
     exec_store, art_store = stores
     await exec_store.create_run(_make_run())
-    await exec_store.record(_make_record(task_id="node_a", rec_id="rec-1"))
+    await exec_store.record(_make_record(task_id="node_a", rec_id="rec-1", outputs=("art-1",)))
     await exec_store.record(
         _make_record(task_id="node_b", status=TaskStatus.FAILED, error="timeout", rec_id="rec-2"),
     )

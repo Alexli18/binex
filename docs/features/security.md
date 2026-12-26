@@ -22,8 +22,14 @@ Binex built-in tools run with the permissions of the orchestrator process. Two t
   clear message. An absolute path (`/usr/bin/curl`) can't bypass it — the check
   is on the basename.
 
+- **Arguments:** options with which these commands start programs or write files
+  are refused: `find -exec`, `-ok`, `-delete`, `-fprint` and `-fls`, `sort -o` and
+  `--compress-program`, an output file for `uniq`, `file -C`. A program is not
+  started by the path of a file in the project (`./date`). Up to v0.11.2 all of
+  this was possible. The commands can still **read** every file that the process can read.
+
 **Widening the policy (opt-in, explicit):**
-- `BINEX_SHELL_ALLOW="python3,git"` — add specific executables to the allowlist.
+- `BINEX_SHELL_ALLOW="python3,git"` — add specific executables to the allowlist, with all of their options.
 - `BINEX_SHELL_ALLOW_ALL=1` — disable the allowlist entirely (not recommended;
   restores arbitrary command execution).
 
@@ -70,12 +76,15 @@ explicit `--host 0.0.0.0` decision.
 **Allowed:** `2 + 2`, `math.sqrt(16)`, `max(1, 2, 3)`, `3.14 * r**2`
 **Blocked:** `__import__('os').system('rm -rf /')`, `open('/etc/passwd').read()`, any attribute access on non-math objects
 
+Up to v0.11.2 attribute access was **not** blocked, contrary to this page, so a
+model that had this tool could run any code.
+
 ### Other Tools
 
 | Tool | Risk | Mitigation |
 |------|------|------------|
 | read_file | Path traversal | Resolved paths, no symlink following |
-| write_file | Arbitrary write | Resolved paths, no symlink following |
+| write_file | Arbitrary write | Resolved paths, no symlink following, no `.git` (its config makes git run commands) |
 | shell_command | Command injection | shell=False + shlex.split |
 | calculator | Code execution | AST whitelist |
 | http_request | SSRF | No mitigation (by design — agents need HTTP) |
@@ -91,8 +100,23 @@ for more:
 | Web UI in Docker (`docker-compose.webui.yml`) | 8420 | none | `BINEX_BIND_ADDRESS=0.0.0.0` |
 | Reference agents (`binex dev`) | 8001–8004 | optional token | `BINEX_BIND_ADDRESS=0.0.0.0` |
 | Ollama, LiteLLM proxy, registry (`binex dev`) | 11434, 4000, 8000 | none | not supported |
-| `binex gateway` | 8420 | optional API keys | `host` in `gateway.yaml` or `--host` |
+| `binex gateway` | 8421 | optional API keys | `host` in `gateway.yaml` or `--host` |
 | `binex collect` | 4318 | none | `--host 0.0.0.0` |
+
+### Web UI and other web sites
+
+The Web UI has no login, so it refuses requests that a page of another web site
+makes through your browser: a request that changes something must come from the
+Web UI itself (or from a program that sends no `Origin`, such as `curl`), and the
+server does not answer under an unknown public host name. If you open it under a
+name of your own, for example behind a proxy, list the name:
+
+```bash
+export BINEX_UI_ALLOWED_HOSTS=binex.example.com
+```
+
+IP addresses, `localhost` and names without a dot always work. This is no
+replacement for a login: whoever can reach the port can still run workflows.
 
 Whoever reaches the Web UI can create and run workflows with your API keys. If
 others need it, put a proxy with authentication in front of it.

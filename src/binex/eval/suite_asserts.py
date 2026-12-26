@@ -13,9 +13,11 @@ from binex.eval.judge_call import call_judge
 from binex.eval.judge_ledger import JudgeLedger, judge_task_id
 from binex.eval.models import AssertResult, EvalAssert, EvalCase
 from binex.models.judge_options import JudgeOptions
+from binex.runtime.foreach import aggregator_node_id
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
 from binex.stores.run_artifacts import RunArtifacts
+from binex.trace.debug_report import run_node_specs
 
 
 async def evaluate_asserts(
@@ -36,7 +38,7 @@ async def evaluate_asserts(
     records = await exec_store.list_records(run_id)
     record_by_node = {r.task_id: r for r in records}
 
-    terminal_nodes = _find_terminal_nodes(records)
+    terminal_nodes = await _find_terminal_nodes(exec_store, run_id, records)
 
     artifacts = RunArtifacts(exec_store, art_store)
     results: list[AssertResult] = []
@@ -137,7 +139,7 @@ async def _eval_command(
         env.pop("BINEX_WORKSPACE", None)
 
     proc = await asyncio.create_subprocess_shell(
-        assert_def.run or "", cwd=cwd, env=env,
+        assert_def.run or "", cwd=cwd, env=env, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:
@@ -166,12 +168,23 @@ async def _eval_command(
     return AssertResult(assert_index=idx, type="command", status="passed", reason="")
 
 
-def _find_terminal_nodes(records: list[Any]) -> list[str]:
-    """Nodes that are not a parent of any other node."""
-    all_ids = {r.task_id for r in records}
-    parent_ids = {r.parent_task_id for r in records if r.parent_task_id}
-    terminals = all_ids - parent_ids
-    return list(terminals) if terminals else list(all_ids)
+async def _find_terminal_nodes(
+    store: ExecutionStore, run_id: str, records: list[Any],
+) -> list[str]:
+    """The nodes whose output is the result of the run: no other node uses it.
+
+    From the stored workflow, in its order; for a run without one, from the
+    artifacts that the nodes consumed.
+    """
+    run = await store.get_run(run_id)
+    specs = await run_node_specs(store, run) if run is not None else {}
+    if specs:
+        used = {dep for node in specs.values() for dep in (node or {}).get("depends_on") or []}
+        return [node_id for node_id in specs if node_id not in used]
+    consumed = {ref for r in records for ref in r.input_artifact_refs}
+    return list(dict.fromkeys(
+        r.task_id for r in records if not consumed.intersection(r.output_artifact_refs)
+    ))
 
 
 async def _get_content_for_node(
@@ -181,7 +194,8 @@ async def _get_content_for_node(
     artifacts: RunArtifacts,
 ) -> str | None:
     """Get concatenated output artifact content for a node."""
-    record = record_by_node.get(node_id)
+    # A fan-out node has its result in the record of its aggregator
+    record = record_by_node.get(aggregator_node_id(node_id)) or record_by_node.get(node_id)
     if record is None:
         return None
     # Shared renderer: a check must see the same text here as it would as a
@@ -252,7 +266,13 @@ async def _evaluate_one(
             )
 
         if t == "json_path":
-            return _eval_json_path(idx, assert_def, combined)
+            result = _eval_json_path(idx, assert_def, combined)
+            if result.status == "error" and len(contents) > 1:
+                result.reason += (
+                    f" (the outputs of {', '.join(target_nodes)} together; "
+                    "choose one with `node`)"
+                )
+            return result
 
         if t == "llm_judge":
             return await _eval_llm_judge(idx, assert_def, combined, ledger=ledger)

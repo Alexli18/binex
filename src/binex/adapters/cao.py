@@ -35,6 +35,7 @@ import httpx
 if TYPE_CHECKING:
     from binex.stores.backends.sqlite import SqliteExecutionStore
 
+from binex.adapters.base import literal_inputs
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord, ExecutionResult
@@ -136,7 +137,8 @@ class CAOAdapter:
         self.cao_config = cao_config or CaoConfig()
         self._event_callback = event_callback
         self._human_input_fn = human_input_fn
-        self._human_prompt_count: int = 0
+        self._human_prompt_counts: dict[str, int] = {}  # by terminal
+        self._used_runs: set[str] = set()  # runs whose CAO session close() deletes
         self._active_sessions: dict[str, CAOSession] = {}
         self._client: httpx.AsyncClient | None = None
 
@@ -224,8 +226,11 @@ class CAOAdapter:
                         "session_name": session_name,
                     },
                 )
+                # Only an existing session: a retry must create it, not get a 404
+                resp.raise_for_status()
                 self._run_sessions[run_id] = session_name
 
+            self._used_runs.add(run_id)
             resp.raise_for_status()
             data = resp.json()
             terminal_id = str(data.get("id", ""))
@@ -300,13 +305,8 @@ class CAOAdapter:
                 content = str(content)
             parts.append(content)
 
-        # Fallback: use node inputs if no artifacts
-        if not parts and task.inputs:
-            for key, val in task.inputs.items():
-                if isinstance(val, str):
-                    parts.append(val)
-                else:
-                    parts.append(json.dumps(val, ensure_ascii=False))
+        for val in literal_inputs(task).values():
+            parts.append(val if isinstance(val, str) else json.dumps(val, ensure_ascii=False))
 
         message = "\n\n".join(parts) if parts else f"Execute profile {self.profile}"
 
@@ -496,8 +496,10 @@ class CAOAdapter:
 
     async def _pass_question_on(self, client: httpx.AsyncClient, terminal_id: str) -> None:
         """The agent asks its user something: report it, and answer in CLI mode."""
-        self._human_prompt_count += 1
-        if self._human_prompt_count > self.cao_config.max_human_prompts:
+        count = self._human_prompt_counts[terminal_id] = (
+            self._human_prompt_counts.get(terminal_id, 0) + 1
+        )
+        if count > self.cao_config.max_human_prompts:
             raise CAOAgentError(
                 f"CAO agent on terminal {terminal_id} exceeded "
                 f"max_human_prompts ({self.cao_config.max_human_prompts})"
@@ -505,7 +507,7 @@ class CAOAdapter:
         await self._emit({
             "type": "cao:waiting_input",
             "terminal_id": terminal_id,
-            "prompt_number": self._human_prompt_count,
+            "prompt_number": count,
         })
         if self._human_input_fn is None:
             # Web mode — user will respond via UI API endpoint
@@ -754,7 +756,6 @@ class CAOAdapter:
     ) -> ExecutionResult:
         """Execute CAO Handoff — full lifecycle."""
         start_time = time.monotonic()
-        self._human_prompt_count = 0
 
         # Pre-flight
         await self._check_health()
@@ -869,10 +870,9 @@ class CAOAdapter:
         }
 
     async def close(self) -> None:
-        """Clean up all active sessions and close HTTP client."""
-        client = None
-        if self._client is not None and not self._client.is_closed:
-            client = self._client
+        """Exit active terminals, delete the runs' sessions, close the HTTP client."""
+        runs = self._used_runs | {s.run_id for s in self._active_sessions.values()}
+        client = await self._get_client() if runs else None
 
         # Exit any still-active terminals
         for session in list(self._active_sessions.values()):
@@ -894,20 +894,17 @@ class CAOAdapter:
                     )
 
         # Delete entire CAO sessions (removes session + all terminals at once)
-        run_ids_to_clean = {s.run_id for s in self._active_sessions.values()}
-        for run_id in run_ids_to_clean:
-            session_name = self._run_sessions.get(run_id)
+        for run_id in runs:
+            # Taken by the first adapter of the run; they share the session
+            session_name = self._run_sessions.pop(run_id, None)
+            self._run_session_locks.pop(run_id, None)
             if session_name and client:
                 try:
                     await client.delete(f"/sessions/cao-{session_name}")
                 except httpx.HTTPError:
                     logger.debug("Failed to delete CAO session cao-%s", session_name)
 
-        # Clean up class-level state
-        for run_id in run_ids_to_clean:
-            self._run_sessions.pop(run_id, None)
-            self._run_session_locks.pop(run_id, None)
-
+        self._used_runs.clear()
         self._active_sessions.clear()
 
         # Close HTTP client

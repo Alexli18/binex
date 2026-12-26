@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from rich.console import Group
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
@@ -50,7 +51,7 @@ def _render_node_rich(node: NodeReport) -> Panel:
     _, style = STATUS_CONFIG.get(node.status, (node.status, "dim"))
     # Extract base color from style (e.g. "red bold" -> "red", "dim" -> "dim")
     color = style.split()[0]
-    title = f"{node.node_id} [{node.status}]"
+    title = escape(f"{node.node_id} [{node.status}]")
     if node.latency_ms:
         title += f" {node.latency_ms}ms"
 
