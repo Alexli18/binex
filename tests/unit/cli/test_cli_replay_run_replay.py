@@ -51,12 +51,13 @@ class TestRunReplayLocalAgents:
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
             engine.restore_variables = AsyncMock(return_value=spec)
-            engine.replay = AsyncMock(return_value=summary)
+            engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
+            engine.execute = AsyncMock(return_value=summary)
 
             result = await _run_replay("run_orig", "step1", "fake.yaml", {})
 
         assert result.run_id == "run_replay"
-        engine.replay.assert_awaited_once()
+        engine.execute.assert_awaited_once()
         # Two local:// nodes → register_adapter called twice
         assert engine.dispatcher.register_adapter.call_count == 2
         mock_exec.close.assert_awaited_once()
@@ -91,7 +92,8 @@ class TestRunReplayLLMAgent:
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
             engine.restore_variables = AsyncMock(return_value=spec)
-            engine.replay = AsyncMock(return_value=summary)
+            engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
+            engine.execute = AsyncMock(return_value=summary)
 
             await _run_replay("run_orig", "planner", "fake.yaml", {})
 
@@ -121,7 +123,8 @@ class TestRunReplayA2AAgent:
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
             engine.restore_variables = AsyncMock(return_value=spec)
-            engine.replay = AsyncMock(return_value=summary)
+            engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
+            engine.execute = AsyncMock(return_value=summary)
 
             await _run_replay("run_orig", "remote", "fake.yaml", {})
 
@@ -150,7 +153,8 @@ class TestRunReplayAgentSwap:
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
             engine.restore_variables = AsyncMock(return_value=spec)
-            engine.replay = AsyncMock(return_value=summary)
+            engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
+            engine.execute = AsyncMock(return_value=summary)
 
             # Swap step1 from local:// to llm://
             await _run_replay("run_orig", "step1", "fake.yaml", {"step1": "llm://gpt-4"})
@@ -178,7 +182,8 @@ class TestRunReplayStoreClose:
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
             engine.restore_variables = AsyncMock(return_value=spec)
-            engine.replay = AsyncMock(return_value=summary)
+            engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
+            engine.execute = AsyncMock(return_value=summary)
 
             await _run_replay("run_orig", "step1", "fake.yaml", {})
 
@@ -200,7 +205,7 @@ class TestRunReplayStoreClose:
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
             engine.restore_variables = AsyncMock(return_value=spec)
-            engine.replay = AsyncMock(side_effect=ValueError("step not found"))
+            engine.prepare_replay = AsyncMock(side_effect=ValueError("step not found"))
 
             with pytest.raises(ValueError, match="step not found"):
                 await _run_replay("run_orig", "step1", "fake.yaml", {})

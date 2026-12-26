@@ -26,7 +26,7 @@ _MAX_FILE_BYTES = 10 * 1024 * 1024
 _GIT_TIMEOUT_S = 30
 
 
-class WorkspaceError(Exception):
+class WorkspaceError(ValueError):
     """Invalid workspace path (traversal/escape) or a git/seed failure."""
 
 
@@ -68,6 +68,14 @@ def _git(args: list[str], cwd: str) -> str:
     return result.stdout.strip()
 
 
+@dataclass(frozen=True)
+class RestorePoint:
+    """A commit in the workspace of an earlier run."""
+
+    run_id: str
+    commit: str
+
+
 @dataclass
 class Workspace:
     """A per-run git-backed working directory with jailed file access."""
@@ -93,6 +101,28 @@ class Workspace:
         ws._init_git()
         return ws
 
+    @classmethod
+    def restore_from(
+        cls, run_id: str, point: RestorePoint, base_dir: str = DEFAULT_BASE_DIR,
+    ) -> Workspace:
+        """The workspace of an earlier run as it was at *point*, for a new run."""
+        source = Path(base_dir) / point.run_id
+        root = Path(base_dir) / run_id
+        if root.exists():
+            shutil.rmtree(root)
+        _git(["clone", str(source.resolve()), str(root)], cwd=".")
+        _git(["reset", "--hard", point.commit], cwd=str(root))
+        # "origin" must stay the user's remote, not the earlier run
+        try:
+            url = _git(["config", "--get", "remote.origin.url"], cwd=str(source))
+        except WorkspaceError:
+            _git(["remote", "remove", "origin"], cwd=str(root))
+        else:
+            _git(["remote", "set-url", "origin", url], cwd=str(root))
+        ws = cls(run_id=run_id, root=root)
+        ws._set_identity()
+        return ws
+
     def _seed(self, config: WorkspaceConfig) -> None:
         if config.source == "empty":
             return
@@ -101,7 +131,9 @@ class Workspace:
                 raise WorkspaceError(
                     f"workspace copy source not found: {config.path}"
                 )
-            shutil.copytree(config.path, self.root, dirs_exist_ok=True)
+            shutil.copytree(
+                config.path, self.root, dirs_exist_ok=True, ignore=self._not_copied,
+            )
         elif config.source == "git":
             if not config.path:
                 raise WorkspaceError("workspace source=git requires a path (URL)")
@@ -111,17 +143,33 @@ class Workspace:
         else:
             raise WorkspaceError(f"unknown workspace source: {config.source}")
 
+    def _not_copied(self, folder: str, names: list[str]) -> set[str]:
+        """Entries of *folder* that a copy leaves out (#255).
+
+        ``.git`` may be a file that points to the user's repository (worktree,
+        submodule): commits of the run would land there. The stores of Binex hold
+        this very workspace, so copying them never ends.
+        """
+        base = self.root.parent.resolve()
+        return {
+            name for name in names
+            if name in (".git", ".binex") or (Path(folder) / name).resolve() == base
+        }
+
     def _init_git(self) -> None:
-        # A cloned repo already has git; re-init is a no-op that also works for
-        # empty/copy sources. Configure identity so commits never fail on CI.
+        # A cloned repo already has git. Configure identity so commits never
+        # fail on CI.
         if not (self.root / ".git").exists():
             _git(["init"], cwd=str(self.root))
-        _git(["config", "user.email", "binex@localhost"], cwd=str(self.root))
-        _git(["config", "user.name", "binex"], cwd=str(self.root))
+        self._set_identity()
         _git(["add", "-A"], cwd=str(self.root))
         # Baseline commit (allow-empty so an empty workspace still has HEAD).
         _git(["commit", "--allow-empty", "-m", "workspace: baseline"],
              cwd=str(self.root))
+
+    def _set_identity(self) -> None:
+        _git(["config", "user.email", "binex@localhost"], cwd=str(self.root))
+        _git(["config", "user.name", "binex"], cwd=str(self.root))
 
     # -- snapshots ---------------------------------------------------------
 
@@ -154,14 +202,6 @@ class Workspace:
             ["show", "--name-only", "--pretty=format:", sha], cwd=str(self.root),
         )
         return [line for line in out.splitlines() if line]
-
-    def restore(self, node_id: str) -> None:
-        """Reset the working tree to the state as of ``node_id`` (for replay/resume)."""
-        sha = self.commits.get(node_id)
-        if sha is None:
-            raise WorkspaceError(f"no snapshot for node '{node_id}'")
-        _git(["reset", "--hard", sha], cwd=str(self.root))
-        _git(["clean", "-fd"], cwd=str(self.root))
 
     # -- jailed file access -----------------------------------------------
 
@@ -230,10 +270,46 @@ def list_node_changes(
     return changes
 
 
+def find_restore_point(
+    run_id: str, nodes: set[str], base_dir: str = DEFAULT_BASE_DIR,
+) -> RestorePoint:
+    """The state of the run's workspace after the last commit of *nodes* (#258).
+
+    Workers of a foreach node (``<node>::<item>``) count as that node. If none of
+    *nodes* changed a file, it is the state the run started with.
+
+    Raises:
+        WorkspaceError: The workspace of the run is not there any more.
+    """
+    root = Path(base_dir) / run_id
+    if not (root / ".git").exists():
+        raise WorkspaceError(
+            f"the workspace of run '{run_id}' ({root}) does not exist any more, "
+            "so the files of its finished nodes cannot be restored"
+        )
+    first = None
+    for line in _git(
+        ["log", "--first-parent", "--pretty=format:%H%x09%s"], cwd=str(root),
+    ).splitlines():
+        sha, _, subject = line.partition("\t")
+        if subject.removeprefix("node: ").partition("::")[0] in nodes and (
+            subject.startswith("node: ")
+        ):
+            return RestorePoint(run_id, sha)
+        if subject == "workspace: baseline":
+            first = sha
+            break
+    if first is None:
+        raise WorkspaceError(f"the workspace of run '{run_id}' has no snapshots")
+    return RestorePoint(run_id, first)
+
+
 __all__ = [
     "DEFAULT_BASE_DIR",
+    "RestorePoint",
     "Workspace",
     "WorkspaceConfig",
     "WorkspaceError",
+    "find_restore_point",
     "list_node_changes",
 ]

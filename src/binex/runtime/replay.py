@@ -16,6 +16,7 @@ from binex.models.task import TaskStatus
 from binex.models.workflow import NodeSpec, WorkflowSpec
 from binex.runtime._node_executor import reused_assertions, reused_tool_calls
 from binex.runtime.dispatcher import Dispatcher
+from binex.runtime.reuse import ReusedState, latest_records, workspace_state
 from binex.runtime.user_vars import (
     check_no_missing_vars,
     restore_user_vars,
@@ -144,8 +145,7 @@ class PreparedRun:
 
     run_id: str
     spec: WorkflowSpec
-    seeded: dict[str, list[Artifact]]
-    prior_cost: float = 0.0
+    reused: ReusedState
     resumed_nodes: int = 0
     cached_nodes: int = 0
     warnings: list[str] = field(default_factory=list)
@@ -194,23 +194,14 @@ class ReplayEngine:
     ) -> dict[str, tuple[ExecutionRecord, list[Artifact]]]:
         """Record and output of every step to reuse from the run *original*.
 
-        A cached foreach template is seeded with its aggregator's output — that
-        is what its dependents consumed in the original run.
-
         Raises:
             MissingArtifactsError: An output is not stored any more. Call this
                 before creating the new run, so that a refusal leaves none behind.
         """
-        by_task = {
-            r.task_id: r
-            for r in await self.execution_store.list_records(original.run_id)
-        }
-        records: dict[str, ExecutionRecord] = {}
-        for step in cached_steps:
-            source = f"{step}::aggregate" if spec.nodes[step].foreach else step
-            if source in by_task:
-                records[step] = by_task[source]
-
+        latest = latest_records(
+            spec, await self.execution_store.list_records(original.run_id),
+        )
+        records = {step: latest[step] for step in cached_steps if step in latest}
         artifacts = RunArtifacts(self.execution_store, self.artifact_store)
         reused = {
             step: (rec, await artifacts.outputs(rec)) for step, rec in records.items()
@@ -299,10 +290,10 @@ class ReplayEngine:
         workflow: dict[str, Any] | WorkflowSpec,
         from_step: str,
         allow_drift: bool = False,
-    ) -> tuple[WorkflowSpec, DAG, list[str], set[str], set[str]]:
+    ) -> tuple[WorkflowSpec, list[str], set[str], list[str]]:
         """Validate replay parameters and compute step partitions.
 
-        Returns (spec, dag, topo_order, cached_steps, re_execute_steps).
+        Returns (spec, topo_order, cached_steps, warnings).
         Raises ValueError if the original run or from_step is not found, and
         WorkflowDriftError if a cached node's definition changed (unless
         *allow_drift*).
@@ -327,12 +318,30 @@ class ReplayEngine:
 
         from_index = topo_order.index(from_step)
         cached_steps = set(topo_order[:from_index])
-        re_execute_steps = set(topo_order[from_index:])
+
+        # Only a completed node has an output to reuse (#257). One without a
+        # record was skipped or never ran, so its condition is evaluated again.
+        latest = latest_records(
+            spec, await self.execution_store.list_records(original_run_id),
+        )
+        failed = {
+            step for step in cached_steps
+            if step in latest and latest[step].status != TaskStatus.COMPLETED
+        }
+        depends_on_failed = set().union(*(dag.descendants(step) for step in failed))
+        cached_steps = {
+            step for step in cached_steps
+            if step in latest and step not in failed | depends_on_failed
+        }
+        warnings = [
+            f"Node '{step}' did not complete in run '{original_run_id}'; it runs again."
+            for step in topo_order if step in failed
+        ]
 
         if not allow_drift:
             await self._check_upstream_drift(original_run, spec, cached_steps)
 
-        return spec, dag, topo_order, cached_steps, re_execute_steps
+        return spec, topo_order, cached_steps, warnings
 
     async def replay(
         self,
@@ -348,7 +357,7 @@ class ReplayEngine:
             original_run_id, workflow, from_step, agent_swaps=agent_swaps,
             allow_drift=allow_drift, prompt_swaps=prompt_swaps,
         )
-        return await self._execute(prepared)
+        return await self.execute(prepared)
 
     async def prepare_replay(
         self,
@@ -364,11 +373,12 @@ class ReplayEngine:
 
         ``prompt_swaps`` replaces the system prompt of re-executed nodes.
         """
-        spec, dag, topo_order, cached_steps, re_execute_steps = (
+        spec, topo_order, cached_steps, warnings = (
             await self._validate_replay_params(
                 original_run_id, workflow, from_step, allow_drift=allow_drift,
             )
         )
+        re_execute_steps = set(spec.nodes) - cached_steps
         original_run = await self.execution_store.get_run(original_run_id)
         assert original_run is not None  # checked by _validate_replay_params
         run_spec = self._with_swaps(
@@ -378,6 +388,7 @@ class ReplayEngine:
             run_spec, await self.snapshot_spec(original_run), re_execute_steps,
         )
         reused = await self._load_reused(original_run, cached_steps, spec)
+        workspace = workspace_state(original_run_id, spec, cached_steps)
 
         run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
@@ -400,31 +411,36 @@ class ReplayEngine:
         )
         await self.execution_store.create_run(summary)
 
-        seeded = await self._record_reused(reused, topo_order, run_id, trace_id)
-        return PreparedRun(run_id=run_id, spec=run_spec, seeded=seeded)
+        outputs = await self._record_reused(reused, topo_order, run_id, trace_id)
+        return PreparedRun(
+            run_id=run_id, spec=run_spec,
+            reused=ReusedState(outputs=outputs, workspace=workspace),
+            resumed_nodes=len(re_execute_steps), cached_nodes=len(cached_steps),
+            warnings=warnings,
+        )
 
     def _with_swaps(
         self, spec: WorkflowSpec, re_execute_steps: set[str],
         agent_swaps: dict[str, str], prompt_swaps: dict[str, str],
     ) -> WorkflowSpec:
         """A copy of *spec* with replaced agents and system prompts."""
-        for node_id in prompt_swaps:
-            if node_id not in spec.nodes:
-                raise ValueError(f"Prompt swap: node '{node_id}' not found in workflow")
-            if node_id not in re_execute_steps:
-                raise ValueError(
-                    f"Prompt swap: node '{node_id}' runs before the replayed step, so "
-                    "its earlier output is reused. Replay from that node instead."
-                )
+        for kind, swaps in (("Agent", agent_swaps), ("Prompt", prompt_swaps)):
+            for node_id in swaps:
+                if node_id not in spec.nodes:
+                    raise ValueError(f"{kind} swap: node '{node_id}' not found in workflow")
+                if node_id not in re_execute_steps:
+                    raise ValueError(
+                        f"{kind} swap: node '{node_id}' runs before the replayed step, so "
+                        "its earlier output is reused. Replay from that node instead."
+                    )
         spec = spec.model_copy(deep=True)
         for node_id, agent in agent_swaps.items():
-            if node_id in spec.nodes:
-                spec.nodes[node_id].agent = agent
+            spec.nodes[node_id].agent = agent
         for node_id, prompt in prompt_swaps.items():
             spec.nodes[node_id].system_prompt = substitute_text(prompt, self._variables)
         return spec
 
-    async def _execute(self, prepared: PreparedRun) -> RunSummary:
+    async def execute(self, prepared: PreparedRun) -> RunSummary:
         """Run the nodes that are not seeded, on the normal engine.
 
         So replay and resume honour everything a run does: when-conditions,
@@ -432,8 +448,7 @@ class ReplayEngine:
         workspace, cache.
         """
         return await self._orchestrator().run_workflow(
-            prepared.spec, run_id=prepared.run_id, seeded=prepared.seeded,
-            prior_cost=prepared.prior_cost,
+            prepared.spec, run_id=prepared.run_id, reused=prepared.reused,
         )
 
     def _orchestrator(self) -> Orchestrator:

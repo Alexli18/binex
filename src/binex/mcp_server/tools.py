@@ -437,13 +437,14 @@ async def replay_node(
             plugin_registry=plugin_registry,
         )
 
-        summary = await engine.replay(
+        prepared = await engine.prepare_replay(
             original_run_id=run_id,
             workflow=spec,
             from_step=node_id,
             agent_swaps=agent_swaps,
             allow_drift=allow_drift,
         )
+        summary = await engine.execute(prepared)
     except WorkflowDriftError as exc:
         return {"error": str(exc), "code": "workflow_drift"}
     except Exception as exc:
@@ -466,6 +467,7 @@ async def replay_node(
         "new_run_id": summary.run_id,
         "status": summary.status,
         "node_output": node_output,
+        "warnings": prepared.warnings,
     }
 
 

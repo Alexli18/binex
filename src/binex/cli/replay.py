@@ -208,13 +208,16 @@ async def _run_replay(
             engine.dispatcher, spec, agent_swaps=agent_swaps,
             plugin_registry=plugin_registry,
         )
-        return await engine.replay(
+        prepared = await engine.prepare_replay(
             original_run_id=run_id,
             workflow=spec,
             from_step=from_step,
             agent_swaps=agent_swaps,
             allow_drift=allow_drift,
         )
+        for warning in prepared.warnings:
+            click.echo(f"⚠ {warning}", err=True)
+        return await engine.execute(prepared)
     finally:
         await execution_store.close()
 

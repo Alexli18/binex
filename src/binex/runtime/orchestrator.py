@@ -8,7 +8,7 @@ import logging
 import os
 import uuid
 from collections import Counter
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -45,6 +45,7 @@ from binex.runtime.budget_gate import BudgetGate
 from binex.runtime.concurrency import ConcurrencyLimiter
 from binex.runtime.dispatcher import Dispatcher
 from binex.runtime.pattern_loop import is_last_round, pattern_loop, pattern_result
+from binex.runtime.reuse import ReusedState
 from binex.settings import Settings
 from binex.stores.artifact_store import ArtifactStore
 from binex.stores.execution_store import ExecutionStore
@@ -143,16 +144,13 @@ class Orchestrator:
         *,
         user_vars: dict[str, str] | None = None,
         run_id: str | None = None,
-        seeded: Mapping[str, list[Artifact]] | None = None,
-        prior_cost: float = 0.0,
+        reused: ReusedState | None = None,
     ) -> RunSummary:
         """Run *workflow* to completion.
 
-        ``seeded`` marks nodes as already done with the given output artifacts
-        (replay and resume reuse an earlier run's results this way, so every
-        other node goes through exactly the same engine as a fresh run).
-        ``prior_cost`` is spend already attributed to this run's lineage; it
-        counts toward the workflow budget and the reported total.
+        ``reused`` is the state to start from: replay and resume take over the
+        results of an earlier run this way, so every other node goes through
+        exactly the same engine as a fresh run.
 
         Cancelling the task that awaits this stops the run (#182): node tasks are
         cancelled, no new node starts, the run is stored as ``cancelled`` with
@@ -180,7 +178,7 @@ class Orchestrator:
                 span.set_attribute("workflow.name", spec.name)
                 return await self._run_workflow_inner(
                     spec, span, run_id=run_id,
-                    seeded=seeded or {}, prior_cost=prior_cost,
+                    reused=reused or ReusedState(),
                 )
         except asyncio.CancelledError:
             await self._finalize_cancelled()
@@ -240,7 +238,7 @@ class Orchestrator:
                 except Exception:
                     logger.debug("Failed to close adapter %s", adapter, exc_info=True)
 
-    def _reset_for_run(self, spec: WorkflowSpec, run_id: str, prior_cost: float) -> None:
+    def _reset_for_run(self, spec: WorkflowSpec, run_id: str, reused: ReusedState) -> None:
         """State that belongs to one run: an orchestrator can execute several."""
         self._foreach_groups = {}
         self._worker_group = {}
@@ -256,7 +254,8 @@ class Orchestrator:
             from binex.eval.judge_ledger import JudgeLedger
 
             self._judge_ledger = JudgeLedger(
-                self.execution_store, run_id, spec.budget, prior_cost=prior_cost,
+                self.execution_store, run_id, spec.budget,
+                prior_cost=reused.prior_cost,
             )
 
         # Shared workspace (#75): materialize a git-backed dir for this run.
@@ -268,7 +267,10 @@ class Orchestrator:
 
             cfg = WorkspaceConfig.from_obj(spec.workspace)
             if cfg is not None:
-                self._workspace = Workspace.create(run_id, cfg)
+                self._workspace = (
+                    Workspace.create(run_id, cfg) if reused.workspace is None
+                    else Workspace.restore_from(run_id, reused.workspace)
+                )
                 self._workspace_lock = AsyncRWLock()
 
         # Cap concurrent node execution: workflow field > env > default.
@@ -316,25 +318,33 @@ class Orchestrator:
         span: Any,
         *,
         run_id: str | None = None,
-        seeded: Mapping[str, list[Artifact]],
-        prior_cost: float,
+        reused: ReusedState,
     ) -> RunSummary:
+        prior_cost = reused.prior_cost
         dag = DAG.from_workflow(spec)
         scheduler = Scheduler(dag)
         run_id = run_id or f"run_{uuid.uuid4().hex[:12]}"
         trace_id = f"trace_{uuid.uuid4().hex[:12]}"
 
-        self._reset_for_run(spec, run_id, prior_cost)
+        self._reset_for_run(spec, run_id, reused)
         summary = await self._store_run_start(spec, run_id)
         self._unfinished = (summary, scheduler, prior_cost)
 
         # node_id -> list of output artifacts
         node_artifacts: dict[str, list[Artifact]] = {}
         node_artifacts_history: dict[str, list[list[Artifact]]] = {}
-        for node_id, artifacts in seeded.items():
+        for node_id, artifacts in reused.outputs.items():
             node_artifacts[node_id] = list(artifacts)
             self._used_artifact_ids[node_id] = {a.id for a in artifacts}
             scheduler.mark_completed(node_id)
+        for node_id, repeats in reused.rounds.items():
+            scheduler.set_execution_count(node_id, repeats)
+        # The earlier run stopped between two rounds of a loop: start the next one
+        for node_id in reused.open_loops:
+            await evaluate_back_edge(
+                spec, scheduler, dag, node_id, node_artifacts, node_artifacts_history,
+                self._pending_feedback, interactive=self._interactive,
+            )
         accumulated_cost = prior_cost
         budget_exceeded = False
         budget_warned = False
@@ -598,7 +608,8 @@ class Orchestrator:
         await record_execution(
             self.execution_store, run_id=run_id, node_id=foreach_id,
             agent_id="internal://foreach", status=TaskStatus.COMPLETED,
-            input_artifacts=[], output_artifacts=[], latency_ms=0,
+            input_artifacts=collect_input_artifacts(dag, foreach_id, node_artifacts),
+            output_artifacts=[], latency_ms=0,
             trace_id=trace_id, error=None,
         )
 

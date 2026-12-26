@@ -106,6 +106,10 @@ class Scheduler:
         """Return how many times a node has been re-executed (0 = never reset)."""
         return self._execution_count.get(node_id, 0)
 
+    def set_execution_count(self, node_id: str, count: int) -> None:
+        """Continue a loop of an earlier run instead of counting from 0 (#256)."""
+        self._execution_count[node_id] = count
+
     def restart_execution_count(self, node_id: str) -> None:
         """The node's own loop is over: if an outer loop resets it once more,
         that is run 0 of a new loop, not one more repetition of this one."""

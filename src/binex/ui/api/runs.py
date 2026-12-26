@@ -24,11 +24,11 @@ from binex.ui.run_tasks import RUN_STOP_TIMEOUT_SECONDS, run_tasks
 from binex.workflow_spec.discovery import resolve_workflow_path
 
 if TYPE_CHECKING:
-    from binex.models.artifact import Artifact
     from binex.models.execution import RunSummary
     from binex.models.workflow import WorkflowSpec
     from binex.runtime.orchestrator import Orchestrator
     from binex.runtime.replay import PreparedRun
+    from binex.runtime.reuse import ReusedState
 
 _ExecStore = InMemoryExecutionStore | SqliteExecutionStore
 _ArtifactStore = InMemoryArtifactStore | FilesystemArtifactStore
@@ -151,7 +151,7 @@ async def _finish_if_running(store: _ExecStore, run_id: str, status: str) -> Non
 
 async def _execute_in_background(
     orch: Orchestrator, store: _ExecStore, spec: WorkflowSpec, run_id: str,
-    *, seeded: dict[str, list[Artifact]] | None = None, prior_cost: float = 0.0,
+    *, reused: ReusedState | None = None,
 ) -> None:
     """Run the workflow; whatever happens, end with a stored final status and
     exactly one terminal event."""
@@ -159,7 +159,7 @@ async def _execute_in_background(
     try:
         try:
             summary = await orch.run_workflow(
-                spec, run_id=run_id, seeded=seeded, prior_cost=prior_cost,
+                spec, run_id=run_id, reused=reused,
             )
             event["status"] = summary.status
             if summary.status == "cancelled":  # `binex cancel` marked it meanwhile
@@ -429,12 +429,12 @@ def _start_prepared(
 ) -> JSONResponse:
     run_tasks.start(prepared.run_id, _execute_in_background(
         orch, store, prepared.spec, prepared.run_id,
-        seeded=prepared.seeded, prior_cost=prepared.prior_cost,
+        reused=prepared.reused,
     ))
     return JSONResponse({
         "run_id": prepared.run_id,
         "status": "running",
-        "cached_nodes": len(prepared.seeded),
+        "cached_nodes": prepared.cached_nodes,
         "warnings": prepared.warnings,
     }, status_code=201)
 

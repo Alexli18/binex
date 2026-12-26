@@ -25,6 +25,12 @@
 
 ### Fixes
 
+- **The scheduler runs workflows.** Every scheduled run failed with "No adapter registered", and its id in the history did not exist. The history is stored after every run, not only at the end, the scheduler notices changed and deleted workflow files, and Ctrl+C ends it at once if nothing is running (a second Ctrl+C cancels the runs). Run ids now end with four more characters. (#254)
+- **`resume` finishes a review loop correctly.** A run stopped in the second review reused the first one, so the rejected draft was published and the run was reported as `completed`. Nodes that ran on an outdated input run again, a loop stopped between two rounds goes on with the next round, and the rounds already done count toward `max_iterations`. (#256)
+- `resume` counts the spend of a killed run toward the budget. It was forgotten, so a `stop` budget could be exceeded. (#260)
+- `replay` runs a failed node before `--from` again and says so. It was recorded as completed, and the next node ran without its output. `--agent` for a node that is reused, or that does not exist, is an error now; it was ignored. (#257, #273)
+- `replay` and `resume` start with the files that the reused nodes left in the workspace. The nodes got an empty workspace. If the workspace of the earlier run is gone, they refuse. (#258)
+- `workspace: ./dir` no longer touches a git repository of yours. If the folder was a worktree or a submodule, the run committed to its branch and changed `user.name` and `user.email`; check `git log` for commits named "workspace: baseline" or "node: …". The copy now leaves out `.git` and `.binex`, so `workspace: .` works too. (#255)
 - The YAML editor of the web UI works without internet access. It downloaded Monaco from a CDN and ran it from there; now Monaco (0.58.0) is part of Binex and loads when the YAML editor is opened. The built UI grows from 2.8 MB to 7.3 MB. (#242)
 - The editor no longer empties a file. Cmd+S while a file was loading, or when it could not be read, saved an empty text over it. A file that cannot be opened now shows the reason, and a failed Save or Run says so instead of doing nothing. Undo stays within the open file. (#252)
 - If several nodes ask for your input at the same time, the live page shows the questions one after another. It kept only the last one, and the run waited for the others until the page was reloaded. (#252)
