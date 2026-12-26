@@ -1,13 +1,16 @@
 # Changelog
 
-## Unreleased
+## v0.11.3
 
 ### Security
 
 - **The web UI server returned any file of the computer that its user can read.** A request with an absolute path or `..` left the folder of the app. The workflow API could also read and write in a folder next to the project whose name starts with the name of the project. Both are refused now. All versions from 0.5.0 on are affected.
 - **A model could run any command through two built-in tools.** `calculator` allowed access to attributes of any object, which leads to the whole Python interpreter, and `shell_command` allowed `find -exec`, `find -delete` and other options that start programs or write files. Give a node one of these tools, and whoever influences its input could use it. Both are refused now. `BINEX_SHELL_ALLOW=find` permits all options of `find`.
-- **A model fallback sent the API key of the node to another provider.** With `api_key` in the config of a node and a fallback at a different provider, that provider received the key, and `api_base` still pointed to the first one. If you used both, replace the key. A fallback at another provider now takes its key from the environment.
+- **A model fallback sent the API key of the node to another provider.** With `api_key` in the config of a node and a fallback at a different provider, that provider received the key, and `api_base` still pointed to the first one. If you used both, replace the key. A fallback at another provider now takes its key from the environment. The same happened with `binex replay --agent`, with the model of a single step of a pattern and with the MCP tool `replay_node`.
 - **Other web sites could act on a running `binex ui`** through the browser of its user, for example cancel a run or stop the scheduler, and with DNS rebinding also read its answers. The server now refuses changes that come from another site and requests under an unknown public host name. If you open the web UI under your own domain, set `BINEX_UI_ALLOWED_HOSTS`.
+
+- **An imported trace or an agent could put a file of the computer, or a page with its own script, into the web UI.** The preview of a binary output read the file that the output named, and served it under the type that the output named. With `binex collect` running, a web page could send such a trace, and its script could then do everything that the web UI can. Only stored outputs are read now, HTML is offered as a download, and the collector, the gateway and the reference agents refuse requests of web pages. Versions from 0.8.0 on are affected.
+- **A model with write access to a workspace could run any command** by writing `.git/config`, because Binex runs git there after each node. The file tools of the workspace and the built-in `write_file` refuse `.git` now.
 
 ### Features
 
