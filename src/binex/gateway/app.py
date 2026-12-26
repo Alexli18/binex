@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from binex.browser_guard import RefuseBrowsers
 from binex.gateway import Gateway
 from binex.gateway.config import AgentEntry, GatewayConfig
 from binex.gateway.registry import AgentHealthStatus
@@ -70,6 +71,7 @@ def create_app(config: GatewayConfig) -> FastAPI:
             await gateway.stop()
 
     app = FastAPI(title="Binex A2A Gateway", lifespan=lifespan)
+    app.add_middleware(RefuseBrowsers)
 
     # ── Auth dependency ─────────────────────────────────────────────
 

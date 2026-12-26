@@ -14,6 +14,7 @@ import json
 
 from binex.models.artifact import Artifact
 from binex.models.task import TaskNode
+from binex.models.workflow import CREDENTIALS_OF
 
 # Bump when the cache-key composition or execution semantics change, to
 # invalidate every existing entry.
@@ -21,7 +22,7 @@ CACHE_VERSION = 1
 
 # Config keys that don't change a node's output and must not bust the cache
 # (rotating an API key shouldn't force a full re-run).
-_IGNORED_CONFIG = {"api_key"}
+_IGNORED_CONFIG = {"api_key", CREDENTIALS_OF}
 
 
 def _artifact_fingerprint(artifact: Artifact) -> str:

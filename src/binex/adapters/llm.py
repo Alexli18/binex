@@ -20,6 +20,7 @@ from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import CostRecord, CostSource, ExecutionResult
 from binex.models.task import TaskNode
+from binex.models.workflow import CREDENTIALS_OF
 from binex.tools import resolve_tools, run_tool_call
 
 quiet_litellm()
@@ -51,6 +52,7 @@ def _provider(model: str) -> str:
 
 
 TOOL_RESULT_RECORD_CHARS = 2000
+_CREDENTIALS = ("api_key", "api_base")
 
 
 def _tool_call_record(
@@ -171,13 +173,15 @@ class LLMAdapter:
 
     def _build_completion_kwargs(
         self, messages: list[dict[str, Any]], config: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         """Build kwargs dict for litellm.acompletion, including optional params.
 
         *config* is that of the node being executed. It wins over the adapter's
         own values: nodes with the same model share one adapter (#206).
         """
-        kwargs: dict[str, Any] = {"model": self._model, "messages": messages}
+        model = model or self._model
+        kwargs: dict[str, Any] = {"model": model, "messages": messages}
         optional = {
             "api_base": self._api_base,
             "api_key": self._api_key,
@@ -190,6 +194,11 @@ class LLMAdapter:
                 value = default
             if value is not None:
                 kwargs[key] = value
+        # The model may have been replaced, by a replay or a step of a pattern
+        owner = (config or {}).get(CREDENTIALS_OF, self._model).removeprefix("llm://")
+        if any(name in kwargs for name in _CREDENTIALS) and _provider(model) != _provider(owner):
+            for name in _CREDENTIALS:
+                kwargs.pop(name, None)
         return kwargs
 
     def _switch_model(
@@ -200,14 +209,12 @@ class LLMAdapter:
         The node's ``api_key`` and ``api_base`` belong to the provider of its own
         model. Another provider must not see that key; it uses its environment.
         """
-        own = self._build_completion_kwargs([], config)
-        same_provider = _provider(model) == _provider(self._model)
+        own = self._build_completion_kwargs([], config, model)
         kwargs["model"] = model
-        for name in ("api_key", "api_base"):
-            if same_provider and name in own:
+        for name in _CREDENTIALS:
+            kwargs.pop(name, None)
+            if name in own:
                 kwargs[name] = own[name]
-            else:
-                kwargs.pop(name, None)
 
     def _maybe_add_structured_output(
         self, kwargs: dict[str, Any], output_schema: dict[str, Any] | None,

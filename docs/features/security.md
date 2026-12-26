@@ -24,8 +24,9 @@ Binex built-in tools run with the permissions of the orchestrator process. Two t
 
 - **Arguments:** options with which these commands start programs or write files
   are refused: `find -exec`, `-ok`, `-delete`, `-fprint` and `-fls`, `sort -o` and
-  `--compress-program`, an output file for `uniq`, `file -C`. Up to v0.11.2 they
-  were not. The commands can still **read** every file that the process can read.
+  `--compress-program`, an output file for `uniq`, `file -C`. A program is not
+  started by the path of a file in the project (`./date`). Up to v0.11.2 all of
+  this was possible. The commands can still **read** every file that the process can read.
 
 **Widening the policy (opt-in, explicit):**
 - `BINEX_SHELL_ALLOW="python3,git"` — add specific executables to the allowlist, with all of their options.
@@ -83,7 +84,7 @@ model that had this tool could run any code.
 | Tool | Risk | Mitigation |
 |------|------|------------|
 | read_file | Path traversal | Resolved paths, no symlink following |
-| write_file | Arbitrary write | Resolved paths, no symlink following |
+| write_file | Arbitrary write | Resolved paths, no symlink following, no `.git` (its config makes git run commands) |
 | shell_command | Command injection | shell=False + shlex.split |
 | calculator | Code execution | AST whitelist |
 | http_request | SSRF | No mitigation (by design — agents need HTTP) |

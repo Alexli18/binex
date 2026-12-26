@@ -13,7 +13,7 @@ from binex.graph.dag import DAG
 from binex.models.artifact import Artifact
 from binex.models.execution import ExecutionRecord, RunSummary
 from binex.models.task import TaskStatus
-from binex.models.workflow import NodeSpec, WorkflowSpec
+from binex.models.workflow import NodeSpec, WorkflowSpec, keep_credentials_owner
 from binex.runtime._node_executor import reused_assertions, reused_tool_calls
 from binex.runtime.dispatcher import Dispatcher
 from binex.runtime.reuse import ReusedState, latest_records, workspace_state
@@ -435,7 +435,9 @@ class ReplayEngine:
                     )
         spec = spec.model_copy(deep=True)
         for node_id, agent in agent_swaps.items():
-            spec.nodes[node_id].agent = agent
+            node = spec.nodes[node_id]
+            keep_credentials_owner(node.config, node.agent)
+            node.agent = agent
         for node_id, prompt in prompt_swaps.items():
             spec.nodes[node_id].system_prompt = substitute_text(prompt, self._variables)
         return spec

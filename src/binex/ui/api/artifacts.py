@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Response
@@ -22,6 +23,19 @@ def _get_stores() -> tuple[
 ]:
     """Create default stores. Extracted for test patching."""
     return get_stores()
+
+
+def _untrusted_file(data: bytes, mime: str) -> Response:
+    """A file made by an agent, which must not run as a page of this server."""
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        # An SVG can hold scripts
+        "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    }
+    if not re.fullmatch(r"(image|audio|video)/[a-z0-9.+-]+", mime.lower()):
+        mime = "application/octet-stream"
+        headers["Content-Disposition"] = "attachment"
+    return Response(content=data, media_type=mime, headers=headers)
 
 
 @router.get("/runs/{run_id}/artifacts")
@@ -75,7 +89,6 @@ async def get_artifact_blob(run_id: str, artifact_id: str) -> Response:
             data = load_blob(art.content)
         except OSError as exc:
             raise HTTPException(status_code=404, detail="blob missing") from exc
-        mime = str(art.content.get("mime") or "application/octet-stream")
-        return Response(content=data, media_type=mime)
+        return _untrusted_file(data, str(art.content.get("mime") or ""))
     finally:
         await exec_store.close()

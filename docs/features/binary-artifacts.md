@@ -20,7 +20,10 @@ An artifact is a JSON envelope plus, for binaries, a payload:
    "sha256": "<hex>", "path": "/abs/.../blobs/<sha256>"}
   ```
 
-  The bytes live at `.binex/artifacts/blobs/<sha256>`.
+  The bytes live at `.binex/artifacts/blobs/<sha256>`. Binex finds them by
+  `sha256`; `path` is only information, because an envelope can come from a
+  remote agent or an imported trace. The web UI previews images, audio and
+  video, and offers every other type as a download.
 
 Content addressing buys two things for free:
 

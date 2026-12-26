@@ -26,6 +26,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request, Response  # noqa: F401
 from fastapi.responses import JSONResponse
 
+from binex.browser_guard import RefuseBrowsers
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -254,6 +256,7 @@ def create_collector_app(
                 await exec_store.close()
 
     app = FastAPI(title="Binex OTel Collector", version="1.0.0", lifespan=_lifespan)
+    app.add_middleware(RefuseBrowsers)
 
     @app.post("/v1/traces")
     async def receive_traces(request: Request) -> JSONResponse:

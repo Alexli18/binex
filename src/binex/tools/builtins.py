@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import PurePath
 from typing import Any
 
 from binex.tools._core import ToolDefinition, tool, tool_definition_from_function
@@ -219,6 +220,16 @@ def read_file(path: str) -> str:
 # 7. write_file — sandbox: relative paths only, max 10MB
 # ---------------------------------------------------------------------------
 
+def names_git_data(path: PurePath) -> bool:
+    """Is *path* in a ``.git``? Its config and hooks name commands that git runs.
+
+    Some file systems ignore case, and HFS+ also invisible characters.
+    """
+    return any(
+        "".join(c for c in part if c.isprintable()).casefold() == ".git" for part in path.parts
+    )
+
+
 @tool(description="Write content to a file (workflow directory only, max 10MB)")
 def write_file(path: str, content: str) -> str:
     """Write to a file. Only relative paths, max 10MB."""
@@ -240,6 +251,8 @@ def write_file(path: str, content: str) -> str:
         cwd = Path.cwd().resolve()
         if not resolved.is_relative_to(cwd):
             return "Error: path resolves outside working directory"
+        if names_git_data(resolved.relative_to(cwd)):
+            return "Error: the data of git is off limits, it can make git run commands"
         resolved.parent.mkdir(parents=True, exist_ok=True)
         resolved.write_text(content, encoding="utf-8")
         return f"Written {len(content)} bytes to {path}"
@@ -273,15 +286,43 @@ def _unsafe_argument(executable: str, args: list[str]) -> str | None:
             a for a in args
             if a.startswith(("--o", "--co")) or (a[:1] == "-" and a[1:2] != "-" and "o" in a)
         ), None)
-    if name == "uniq":  # uniq INPUT OUTPUT
-        files = [a for a in args if not a.startswith("-") and not a.isdigit()]
-        return files[1] if len(files) > 1 else None
+    if name == "uniq":
+        return _uniq_output(args)
     if name == "file":
         return next((
             a for a in args
             if a.startswith("--c") or (a[:1] == "-" and a[1:2] != "-" and "C" in a)
         ), None)
     return None
+
+
+def _is_system_program(executable: str, name: str) -> bool:
+    import os
+    import shutil
+
+    found = shutil.which(name)
+    return found is not None and os.path.realpath(found) == os.path.realpath(executable)
+
+
+def _uniq_output(args: list[str]) -> str | None:
+    """The second operand of ``uniq INPUT OUTPUT``, or whatever may be one.
+
+    Only known forms of options count as options. After the first operand macOS
+    takes everything as an operand, also ``-c``.
+    """
+    import re
+
+    rest = list(args)
+    while rest and rest[0] != "--":
+        if rest[0] in ("-f", "-s", "-w") and rest[1:2] and rest[1].isdigit():
+            del rest[:2]
+        elif re.fullmatch(r"-[cdDiuz]+|-[fsw]\d+|--[a-z][a-z-]*(=[\w-]+)?", rest[0]):
+            del rest[0]
+        else:
+            break
+    if rest[:1] == ["--"]:
+        del rest[0]
+    return rest[1] if len(rest) > 1 else None
 
 
 def _shell_allowed(executable: str, args: list[str]) -> tuple[bool, str]:
@@ -298,6 +339,9 @@ def _shell_allowed(executable: str, args: list[str]) -> tuple[bool, str]:
     if name in extra:  # allowed by name: with all of its options
         return True, ""
     if name in _SHELL_DEFAULT_ALLOWLIST:
+        # A file of the project can have the name of a system program
+        if os.sep in executable and not _is_system_program(executable, name):
+            return False, f"Error: '{executable}' is not the '{name}' of this system."
         unsafe = _unsafe_argument(executable, args)
         if unsafe is None:
             return True, ""

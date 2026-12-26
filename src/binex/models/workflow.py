@@ -10,6 +10,16 @@ from binex.models.assertion import Assertion
 from binex.models.cost import BudgetConfig, NodeBudget, NodeCostHint
 from binex.models.task import RetryPolicy
 
+# In the config of a node whose agent was replaced: the agent that its api_key
+# and api_base were written for
+CREDENTIALS_OF = "_credentials_of"
+
+
+def keep_credentials_owner(config: dict[str, Any], agent: str) -> None:
+    """Note in *config*, before *agent* is replaced, whose credentials it holds."""
+    if config.get("api_key") is not None or config.get("api_base") is not None:
+        config.setdefault(CREDENTIALS_OF, agent)
+
 
 class BackEdge(BaseModel):
     """Conditional back-edge: re-execute upstream nodes on condition."""
@@ -214,6 +224,7 @@ class WorkflowSpec(BaseModel):
 
 
 __all__ = [
+    "CREDENTIALS_OF",
     "Assertion",
     "BackEdge",
     "CaoConfig",
@@ -223,4 +234,5 @@ __all__ = [
     "RepairConfig",
     "WebhookConfig",
     "WorkflowSpec",
+    "keep_credentials_owner",
 ]

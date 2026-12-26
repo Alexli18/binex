@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from binex.tools.builtins import names_git_data
+
 DEFAULT_BASE_DIR = ".binex/workspaces"
 _MAX_FILE_BYTES = 10 * 1024 * 1024
 _GIT_TIMEOUT_S = 30
@@ -209,7 +211,8 @@ class Workspace:
         """Resolve ``rel`` inside the workspace, or raise WorkspaceError on escape.
 
         Rejects absolute paths and any target that resolves outside the root
-        (``..`` and symlinks are collapsed by ``resolve()`` first).
+        (``..`` and symlinks are collapsed by ``resolve()`` first). ``.git`` is
+        refused too: ``snapshot()`` runs git, which runs commands named there.
         """
         if os.path.isabs(rel):
             raise WorkspaceError("absolute paths are not allowed")
@@ -217,6 +220,8 @@ class Workspace:
         target = (root / rel).resolve()
         if target != root and root not in target.parents:
             raise WorkspaceError(f"path escapes the workspace: {rel!r}")
+        if names_git_data(target.relative_to(root)):
+            raise WorkspaceError("the data of git is off limits")
         return target
 
     def read_file(self, path: str) -> str:
