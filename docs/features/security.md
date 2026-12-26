@@ -22,8 +22,13 @@ Binex built-in tools run with the permissions of the orchestrator process. Two t
   clear message. An absolute path (`/usr/bin/curl`) can't bypass it — the check
   is on the basename.
 
+- **Arguments:** options with which these commands start programs or write files
+  are refused: `find -exec`, `-ok`, `-delete`, `-fprint` and `-fls`, `sort -o` and
+  `--compress-program`, an output file for `uniq`, `file -C`. Up to v0.11.2 they
+  were not. The commands can still **read** every file that the process can read.
+
 **Widening the policy (opt-in, explicit):**
-- `BINEX_SHELL_ALLOW="python3,git"` — add specific executables to the allowlist.
+- `BINEX_SHELL_ALLOW="python3,git"` — add specific executables to the allowlist, with all of their options.
 - `BINEX_SHELL_ALLOW_ALL=1` — disable the allowlist entirely (not recommended;
   restores arbitrary command execution).
 
@@ -69,6 +74,9 @@ explicit `--host 0.0.0.0` decision.
 
 **Allowed:** `2 + 2`, `math.sqrt(16)`, `max(1, 2, 3)`, `3.14 * r**2`
 **Blocked:** `__import__('os').system('rm -rf /')`, `open('/etc/passwd').read()`, any attribute access on non-math objects
+
+Up to v0.11.2 attribute access was **not** blocked, contrary to this page, so a
+model that had this tool could run any code.
 
 ### Other Tools
 

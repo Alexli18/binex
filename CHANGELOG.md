@@ -5,6 +5,8 @@
 ### Security
 
 - **The web UI server returned any file of the computer that its user can read.** A request with an absolute path or `..` left the folder of the app. The workflow API could also read and write in a folder next to the project whose name starts with the name of the project. Both are refused now. All versions from 0.5.0 on are affected.
+- **A model could run any command through two built-in tools.** `calculator` allowed access to attributes of any object, which leads to the whole Python interpreter, and `shell_command` allowed `find -exec`, `find -delete` and other options that start programs or write files. Give a node one of these tools, and whoever influences its input could use it. Both are refused now. `BINEX_SHELL_ALLOW=find` permits all options of `find`.
+- **A model fallback sent the API key of the node to another provider.** With `api_key` in the config of a node and a fallback at a different provider, that provider received the key, and `api_base` still pointed to the first one. If you used both, replace the key. A fallback at another provider now takes its key from the environment.
 - **Other web sites could act on a running `binex ui`** through the browser of its user, for example cancel a run or stop the scheduler, and with DNS rebinding also read its answers. The server now refuses changes that come from another site and requests under an unknown public host name. If you open the web UI under your own domain, set `BINEX_UI_ALLOWED_HOSTS`.
 
 ### Features

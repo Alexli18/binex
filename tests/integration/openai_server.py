@@ -14,6 +14,7 @@ class OpenAIServer:
 
     def __init__(self) -> None:
         self.bodies: list[dict] = []
+        self.keys: list[str] = []  # the API key of each request
         self.reply: Callable[[int, dict], int | tuple[str | None, str]] = (
             lambda n, body: ("PASS: ok", "stop")
         )
@@ -28,6 +29,8 @@ class OpenAIServer:
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 with lock:
                     outer.bodies.append(body)
+                    key = self.headers.get("Authorization", "")
+                    outer.keys.append(key.removeprefix("Bearer "))
                     number = len(outer.bodies)
                 answer = outer.reply(number, body)  # may wait: requests run side by side
                 if isinstance(answer, int):

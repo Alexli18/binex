@@ -52,6 +52,7 @@ def calculator(expression: str) -> str:
     allowed["round"] = round
     allowed["min"] = min
     allowed["max"] = max
+    allowed["math"] = math
     try:
         import ast
         tree = ast.parse(expression, mode="eval")
@@ -69,6 +70,12 @@ def calculator(expression: str) -> str:
                 return f"Error: disallowed expression node: {type(node).__name__}"
             if isinstance(node, ast.Name) and node.id not in allowed:
                 return f"Error: name '{node.id}' is not allowed"
+            # Attributes of any other object lead to the whole interpreter.
+            if isinstance(node, ast.Attribute) and not (
+                isinstance(node.value, ast.Name) and node.value.id == "math"
+                and not node.attr.startswith("_")
+            ):
+                return f"Error: attribute '{node.attr}' is not allowed"
         code = compile(tree, "<calculator>", "eval")
         result = eval(code, {"__builtins__": {}}, allowed)  # noqa: S307
         return str(result)
@@ -253,7 +260,31 @@ _SHELL_DEFAULT_ALLOWLIST = frozenset({
 })
 
 
-def _shell_allowed(executable: str) -> tuple[bool, str]:
+def _unsafe_argument(executable: str, args: list[str]) -> str | None:
+    """An argument with which an allowlisted reader starts programs or writes files."""
+    import os
+
+    name = os.path.basename(executable)
+    if name == "find":
+        actions = ("-exec", "-ok", "-delete", "-fprint", "-fls")
+        return next((a for a in args if a.startswith(actions)), None)
+    if name == "sort":  # long options may be shortened, short ones joined: -ro FILE
+        return next((
+            a for a in args
+            if a.startswith(("--o", "--co")) or (a[:1] == "-" and a[1:2] != "-" and "o" in a)
+        ), None)
+    if name == "uniq":  # uniq INPUT OUTPUT
+        files = [a for a in args if not a.startswith("-") and not a.isdigit()]
+        return files[1] if len(files) > 1 else None
+    if name == "file":
+        return next((
+            a for a in args
+            if a.startswith("--c") or (a[:1] == "-" and a[1:2] != "-" and "C" in a)
+        ), None)
+    return None
+
+
+def _shell_allowed(executable: str, args: list[str]) -> tuple[bool, str]:
     """Decide whether ``executable`` may run under the current shell policy."""
     import os
 
@@ -264,8 +295,16 @@ def _shell_allowed(executable: str) -> tuple[bool, str]:
         x.strip() for x in os.environ.get("BINEX_SHELL_ALLOW", "").split(",")
         if x.strip()
     }
-    if name in (_SHELL_DEFAULT_ALLOWLIST | extra):
+    if name in extra:  # allowed by name: with all of its options
         return True, ""
+    if name in _SHELL_DEFAULT_ALLOWLIST:
+        unsafe = _unsafe_argument(executable, args)
+        if unsafe is None:
+            return True, ""
+        return False, (
+            f"Error: '{name}' with '{unsafe}' is not permitted: it can run programs or "
+            f"write files. BINEX_SHELL_ALLOW='{name}' permits it."
+        )
     allowed = ", ".join(sorted(_SHELL_DEFAULT_ALLOWLIST | extra))
     return False, (
         f"Error: command '{name}' is not permitted by the shell allowlist. "
@@ -288,7 +327,7 @@ def shell_command(command: str) -> str:
     if not args:
         return "Error: empty command"
 
-    ok, denial = _shell_allowed(args[0])
+    ok, denial = _shell_allowed(args[0], args[1:])
     if not ok:
         return denial
 

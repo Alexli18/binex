@@ -42,6 +42,13 @@ def _final_finish_reason(response: Any) -> str | None:
     return str(reason) if reason else None
 
 
+def _provider(model: str) -> str:
+    try:
+        return str(litellm.get_llm_provider(model)[1])
+    except Exception:  # litellm does not know the model
+        return model.partition("/")[0]
+
+
 TOOL_RESULT_RECORD_CHARS = 2000
 
 
@@ -175,6 +182,23 @@ class LLMAdapter:
                 kwargs[key] = value
         return kwargs
 
+    def _switch_model(
+        self, kwargs: dict[str, Any], model: str, config: dict[str, Any],
+    ) -> None:
+        """Point *kwargs* at *model*, one of the node's fallback chain.
+
+        The node's ``api_key`` and ``api_base`` belong to the provider of its own
+        model. Another provider must not see that key; it uses its environment.
+        """
+        own = self._build_completion_kwargs([], config)
+        same_provider = _provider(model) == _provider(self._model)
+        kwargs["model"] = model
+        for name in ("api_key", "api_base"):
+            if same_provider and name in own:
+                kwargs[name] = own[name]
+            else:
+                kwargs.pop(name, None)
+
     def _maybe_add_structured_output(
         self, kwargs: dict[str, Any], output_schema: dict[str, Any] | None,
     ) -> None:
@@ -283,7 +307,7 @@ class LLMAdapter:
 
         last: tuple[Any, str, dict[str, Any]] | None = None
         for model in chain[start:]:
-            kwargs["model"] = model
+            self._switch_model(kwargs, model, task.config)
             try:
                 response = await self._completion_with_retry(**kwargs)
             except Exception as exc:
@@ -616,7 +640,7 @@ class LLMAdapter:
         last_exc: Exception | None = None
 
         for i, model in enumerate(models):
-            kwargs["model"] = model
+            self._switch_model(kwargs, model, task.config)
             try:
                 return await self._completion_with_retry(**kwargs), model, events
             except Exception as exc:

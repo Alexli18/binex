@@ -260,6 +260,8 @@ that answered but poorly — that's [auto-repair](#auto-repair)'s job.
 - Each execution records both `requested_model` and `actual_model`.
 - A `node:cache_hit`-style fallback event is emitted (`gpt-4o → claude: rate_limited`)
   and stored on the artifact's `metadata.fallbacks`.
+- `api_key` and `api_base` of the node are used only for models of the same
+  provider. A fallback at another provider takes its key from the environment.
 - `binex run --no-fallback` disables the chain entirely, so a model benchmark
   can't be silently contaminated. Also available via `BINEX_NO_FALLBACK=1`.
 - `binex validate` warns if a fallback has a smaller context window than the
