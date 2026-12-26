@@ -139,6 +139,8 @@ Each CAO execution produces two artifacts:
 | `{node_id}_cao_raw` | `cao_raw_output` | Complete raw terminal stdout (for debugging) |
 | `{node_id}_cao_output` | `cao_output` or `json` | Parsed output passed to downstream nodes |
 
+If the node runs again in the same run (a loop), the ids of the next rounds end in `-r2`, `-r3` and so on.
+
 Only `cao_output` is forwarded to dependent nodes. Both are visible in the debug view.
 
 ## Error Types

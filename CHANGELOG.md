@@ -10,6 +10,7 @@
 
 ### Fixes
 
+- Every round of a loop keeps its output. With adapters that name an artifact after its node (LangChain, CrewAI, AutoGen, CAO), the next round overwrote the last one, so the Debug view, lineage and the node cache showed the final output for every round. From the second round on, the id gets the round: `writer_output`, `writer_output-r2`, `writer_output-r3`. Runs without loops are unchanged. **If a chain or plugin looks up its inputs by artifact id inside a loop, expect the new ids.** (#235)
 - `diff`, `bisect` and the asserts of `eval run` read each output from the run it belongs to. With adapters that name an artifact after its node (LangChain, CrewAI, AutoGen, CAO), `diff` and `bisect` compared an output with itself and reported no change, and an assert of a parallel eval case could check the output of another case. (#233)
 - The node cache returns the output of the run that was cached. Adapters that name an artifact after its node (LangChain, CrewAI, AutoGen, CAO) give every run the same artifact ids, and a hit could return the output of another run, or even of another workflow, with the run still reported as `completed`. (#230)
 - Replay and resume pass on the output of every reused node. A replay of a replay, a second resume, and a replay of a run that took nodes from the cache ran the next node without its inputs and still reported `completed`. If such an output is no longer stored, Binex now refuses before it creates a run. (#227)
