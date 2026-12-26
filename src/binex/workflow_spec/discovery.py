@@ -6,6 +6,7 @@ all callers produce identical results from the same code path.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -51,22 +52,27 @@ def get_examples_dir() -> Path | None:
     return None
 
 
-def _is_workflow_yaml(path: Path) -> bool:
-    """Return True when the file contains a ``nodes:`` top-level key."""
+def _has_top_level_keys(path: Path, keys: Sequence[str]) -> bool:
+    """Return True when the YAML file contains all *keys* at its top level."""
     try:
-        text = path.read_text(errors="ignore")
-        return "\nnodes:" in text or text.startswith("nodes:")
+        text = "\n" + path.read_text(errors="ignore")
     except OSError:
         return False
+    return all(f"\n{key}:" in text for key in keys)
 
 
 def scan_workflow_files(base: Path) -> list[str]:
-    """Return relative paths (strings) of workflow YAML files under *base*.
+    """Return relative paths (strings) of workflow YAML files under *base*."""
+    return scan_yaml_files(base, ("nodes",))
+
+
+def scan_yaml_files(base: Path, keys: Sequence[str]) -> list[str]:
+    """Return relative paths of YAML files with all top-level *keys*.
 
     Excludes directories in ``_EXCLUDED_DIRS`` and dotfiles.  Results are
     sorted for determinism.
     """
-    workflows: list[str] = []
+    found: list[str] = []
     for p in sorted(base.rglob("*.yaml")):
         rel = str(p.relative_to(base))
         if rel.startswith("."):
@@ -74,9 +80,9 @@ def scan_workflow_files(base: Path) -> list[str]:
         top_dir = rel.split("/")[0] if "/" in rel else None
         if top_dir in _EXCLUDED_DIRS:
             continue
-        if _is_workflow_yaml(p):
-            workflows.append(rel)
-    return workflows
+        if _has_top_level_keys(p, keys):
+            found.append(rel)
+    return found
 
 
 def scan_workflow_details(directory: Path) -> list[dict[str, Any]]:

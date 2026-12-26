@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { CalibrationDetail } from './CalibrationDetail';
+import { CalibrationRunner } from './CalibrationRunner';
 import { LoadError } from './LoadError';
 import { percent } from './format';
 
@@ -18,15 +19,24 @@ interface CalibrationRow {
   agreement: number | null;
 }
 
-/** Saved reports of `binex eval calibrate` (#180). */
+/** Saved judge calibrations (#180), and starting a new one (#201). */
 export function CalibrationReports() {
+  const [picked, setPicked] = useState<string | null>(null);
+  return (
+    <>
+      <CalibrationRunner onReport={setPicked} />
+      <Reports picked={picked} onPick={setPicked} />
+    </>
+  );
+}
+
+function Reports({ picked, onPick }: { picked: string | null; onPick: (id: string) => void }) {
   const { data: rows, error, refetch, isFetching } = useQuery({
     queryKey: ['calibrations'],
     queryFn: () => api.get<{ calibrations: CalibrationRow[] }>('/eval/calibrations'),
     select: (d) => d.calibrations,
     refetchInterval: 10000,
   });
-  const [picked, setPicked] = useState<string | null>(null);
 
   if (!rows) {
     return error
@@ -36,7 +46,7 @@ export function CalibrationReports() {
   if (rows.length === 0) {
     return (
       <p className="py-16 text-center text-sm text-[#80808a]">
-        No calibration reports yet. Run{' '}
+        No calibration reports yet. Start one above or run{' '}
         <code className="text-amber-400">binex eval calibrate your-judge.yaml</code> to compare a judge with people.
       </p>
     );
@@ -50,7 +60,7 @@ export function CalibrationReports() {
             <button
               type="button"
               aria-pressed={row.id === active}
-              onClick={() => setPicked(row.id)}
+              onClick={() => onPick(row.id)}
               className={`w-full text-left p-3 rounded-[8px] border bg-[#1a1a1d] ${row.id === active ? 'border-amber-500' : 'border-[#252528]'}`}
             >
               <span className="block text-[13px] font-semibold text-[#f0f0f0] break-words">{row.name}</span>

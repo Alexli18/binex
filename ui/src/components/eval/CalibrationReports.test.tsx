@@ -26,7 +26,7 @@ const report = (over: object = {}) => ({
 
 function show(rows: object[], detail: object = report()) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
-    url.endsWith('/eval/calibrations') ? { calibrations: rows } : { ...detail, id: url.split('/').pop() },
+    url.endsWith('/eval/calibration-jobs') ? { jobs: [] } : url.endsWith('/eval/calibrations') ? { calibrations: rows } : { ...detail, id: url.split('/').pop() },
   ))));
   render(<QueryClientProvider client={new QueryClient()}><CalibrationReports /></QueryClientProvider>);
 }

@@ -25,6 +25,8 @@ interface CalibrationReport {
   model: string;
   split: string;
   total: number;
+  /** Only after an early stop: how many items were to be judged. */
+  planned?: number;
   decided: number;
   confusion: { tp: number; fn: number; tn: number; fp: number };
   tpr: number | null;
@@ -65,6 +67,11 @@ export function CalibrationDetail({ id }: { id: string }) {
       {r.split !== 'dev' && (
         <p role="note" className="p-3 text-xs text-amber-400 border border-amber-400/60 rounded-[8px]">
           Includes the test split. Do not tune the rubric on these results: that turns the test set into a dev set.
+        </p>
+      )}
+      {r.planned != null && (
+        <p className="p-3 text-xs text-amber-400 border border-amber-400/60 rounded-[8px]">
+          Stopped early: {r.total} of {r.planned} items were judged. The figures cover only these.
         </p>
       )}
       <Panel>

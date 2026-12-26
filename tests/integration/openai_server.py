@@ -28,7 +28,8 @@ class OpenAIServer:
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 with lock:
                     outer.bodies.append(body)
-                    answer = outer.reply(len(outer.bodies), body)
+                    number = len(outer.bodies)
+                answer = outer.reply(number, body)  # may wait: requests run side by side
                 if isinstance(answer, int):
                     payload: dict = {"error": {"message": "slow down"}}
                     self.send_response(answer)

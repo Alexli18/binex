@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from binex.ui.api.artifacts import router as artifacts_router
 from binex.ui.api.bisect import router as bisect_router
+from binex.ui.api.calibration_jobs import router as calibration_jobs_router
 from binex.ui.api.cao import router as cao_router
 from binex.ui.api.cost_dashboard import router as cost_dashboard_router
 from binex.ui.api.costs import router as costs_router
@@ -40,6 +41,7 @@ from binex.ui.api.system import router as system_router
 from binex.ui.api.tools import router as tools_router
 from binex.ui.api.trace import router as trace_router
 from binex.ui.api.workflows import router as workflows_router
+from binex.ui.calibration_jobs import calibration_jobs
 from binex.ui.run_tasks import RUN_STOP_TIMEOUT_SECONDS, run_tasks
 
 logger = logging.getLogger(__name__)
@@ -74,7 +76,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         # Runs die with the process; stop them properly, so they are stored as
         # cancelled instead of staying "running" for ever (#182).
-        await run_tasks.cancel_all(timeout=RUN_STOP_TIMEOUT_SECONDS)
+        await asyncio.gather(
+            run_tasks.cancel_all(timeout=RUN_STOP_TIMEOUT_SECONDS),
+            calibration_jobs.stop_all(timeout=RUN_STOP_TIMEOUT_SECONDS),
+        )
 
 
 def create_app(*, dev: bool = False) -> FastAPI:
@@ -118,6 +123,7 @@ def create_app(*, dev: bool = False) -> FastAPI:
     app.include_router(artifacts_router, prefix="/api/v1")
     app.include_router(bisect_router, prefix="/api/v1")
     app.include_router(eval_router, prefix="/api/v1")
+    app.include_router(calibration_jobs_router, prefix="/api/v1")
     app.include_router(cao_router, prefix="/api/v1")
     app.include_router(cost_dashboard_router, prefix="/api/v1")
     app.include_router(costs_router, prefix="/api/v1")

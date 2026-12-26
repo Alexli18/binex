@@ -247,7 +247,7 @@ def eval_calibrate(
     in the local database and shown in the web UI (Eval, Calibration).
     """
     from binex.eval.calibration import (
-        compute_metrics,
+        build_report,
         estimate,
         file_hash,
         judged_items,
@@ -297,10 +297,7 @@ def eval_calibrate(
         f"{retried}",
         err=True,
     )
-    report = {
-        "name": cal.name, "judge_kind": cal.kind, "model": cal.model, "split": split,
-        **compute_metrics(verdicts), "spend": spend,
-    }
+    report = build_report(cal, split, verdicts, spend, planned=len(items))
     if not no_save:
         asyncio.run(_save_calibration(
             stored_report(cal, report, path=Path(calibration_file), digest=digest),
