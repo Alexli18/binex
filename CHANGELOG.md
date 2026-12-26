@@ -12,6 +12,8 @@
 
 - **`binex gateway` listens on port 8421 by default, no longer on 8420.** 8420 is also the default of `binex ui`, so the two could not run side by side. `binex gateway status` and `binex gateway agents` ask 8421 as well. If you rely on the old port, set `port: 8420` in `gateway.yaml`. (#250)
 
+- The web UI is built with vite 8 (was 5), and the other development tools with known advisories are updated. The built UI now needs a browser from 2023 or later (Chrome 111, Firefox 114, Safari 16.4). Building it from source needs Node.js 20.19+ or 22.12+. (#243)
+
 ### Fixes
 
 - The Gateway page of the web UI works. It looked for the gateway on a fixed port that the gateway did not use, "Start Gateway" started it on the port of the UI itself, where it stopped at once without a word, and the list of agents was always empty. The page now takes the address and the API key from the project's `gateway.yaml`, lists the agents, and says why a gateway cannot be reached or started. Its example of a `gateway.yaml` had fields that the gateway does not read. (#250)
