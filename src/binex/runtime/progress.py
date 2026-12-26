@@ -78,5 +78,5 @@ async def run_with_heartbeat(
                 raise HeartbeatTimeoutError(f"no progress for {heartbeat_timeout_s:g}s")
     except asyncio.CancelledError:
         # asyncio.wait leaves the node running, but a cancelled run must stop it (#182)
-        task.cancel()
+        await _cancel(task)
         raise

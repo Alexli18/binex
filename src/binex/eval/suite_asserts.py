@@ -139,7 +139,7 @@ async def _eval_command(
         env.pop("BINEX_WORKSPACE", None)
 
     proc = await asyncio.create_subprocess_shell(
-        assert_def.run or "", cwd=cwd, env=env,
+        assert_def.run or "", cwd=cwd, env=env, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:

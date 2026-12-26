@@ -77,7 +77,10 @@ class AgentAdapter(Protocol):
       :class:`~binex.runtime.progress.ProgressReporter`;
     * ``supports_tool_call_log`` — ``execute`` accepts a ``tool_calls=`` list and
       adds every tool call to it as it happens, so that the calls are known even
-      when the attempt is stopped halfway (#224).
+      when the attempt is stopped halfway (#224);
+    * ``supports_cost_log`` — ``execute`` accepts a ``cost_log=`` list and, when it
+      raises or is cancelled, adds what the attempt has cost until then, unless the
+      exception is a :class:`ChargedAdapterError`, which carries it (#274).
     """
 
     async def execute(

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from binex.adapters.human import HumanOutputAdapter
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
 from binex.models.cost import ExecutionResult
 from binex.models.task import TaskNode
+
+if TYPE_CHECKING:
+    from binex.models.workflow import WorkflowSpec
+    from binex.runtime.dispatcher import Dispatcher
 
 
 class ScriptedInputAdapter:
@@ -51,8 +57,8 @@ class ScriptedInputAdapter:
         if len(self._inputs) == 1:
             return next(iter(self._inputs.values()))
         raise ValueError(
-            f"ScriptedInputAdapter: no preset value for node '{node_id}'. "
-            f"Available keys: {list(self._inputs.keys())}"
+            f"no preset value for node '{node_id}', which asks a person: "
+            f"add one to 'inputs' (given: {list(self._inputs)})"
         )
 
     async def cancel(self, task_id: str) -> None:
@@ -62,4 +68,18 @@ class ScriptedInputAdapter:
         return AgentHealth.ALIVE
 
 
-__all__ = ["ScriptedInputAdapter"]
+def script_human_nodes(
+    dispatcher: Dispatcher, spec: WorkflowSpec, inputs: dict[str, str],
+) -> None:
+    """Answer the questions of *spec* from *inputs*: nobody sits at the terminal.
+
+    ``human://output`` asks nothing. It returns the result, as always (#271).
+    """
+    scripted = ScriptedInputAdapter(inputs)
+    for agent in {n.agent for n in spec.nodes.values() if n.agent.startswith("human://")}:
+        dispatcher.register_adapter(
+            agent, HumanOutputAdapter(show=False) if agent == "human://output" else scripted,
+        )
+
+
+__all__ = ["ScriptedInputAdapter", "script_human_nodes"]

@@ -83,6 +83,7 @@ class Dispatcher:
         stream_callback: Callable[[str], None] | None,
         progress: ProgressReporter | None = None,
         tool_calls: list[dict[str, Any]] | None = None,
+        cost_log: list[CostRecord] | None = None,
     ) -> ExecutionResult | list[Artifact]:
         """Call adapter.execute, forwarding the extras to adapters that declare
         the capability (see :class:`~binex.adapters.base.AgentAdapter`)."""
@@ -96,6 +97,8 @@ class Dispatcher:
             extras["progress"] = progress
         if tool_calls is not None and getattr(adapter, "supports_tool_call_log", False) is True:
             extras["tool_calls"] = tool_calls
+        if cost_log is not None and getattr(adapter, "supports_cost_log", False) is True:
+            extras["cost_log"] = cost_log
         result: ExecutionResult | list[Artifact] = await execute(
             task, input_artifacts, trace_id, **extras,
         )
@@ -181,10 +184,11 @@ class Dispatcher:
                 for call in tool_calls:
                     call.setdefault("discarded_attempt", attempt - 1)
             made: list[dict[str, Any]] = []
+            lost: list[CostRecord] = []  # spent before a deadline, an error, a cancellation
             try:
                 result = await self._execute_with_timeout(
                     adapter, task, input_artifacts, trace_id,
-                    stream, stream_callback, made,
+                    stream, stream_callback, made, lost,
                 )
                 made = made or _reported_tool_calls(result)
             except (TimeoutError, SchemaValidationError):
@@ -200,6 +204,8 @@ class Dispatcher:
                 continue
             finally:
                 tool_calls.extend(dict(call) for call in made)
+                for cost in lost:
+                    await report(cost)
 
             await report(result.cost)
 
@@ -245,12 +251,13 @@ class Dispatcher:
         stream: bool,
         stream_callback: Callable[[str], None] | None,
         tool_calls: list[dict[str, Any]] | None = None,
+        cost_log: list[CostRecord] | None = None,
     ) -> ExecutionResult:
         """Execute adapter call with a deadline and/or heartbeat, normalizing type."""
         reporter = self._make_progress_reporter(task)
         coro = self._call_adapter(
             adapter, task, input_artifacts, trace_id,
-            stream, stream_callback, reporter, tool_calls,
+            stream, stream_callback, reporter, tool_calls, cost_log,
         )
 
         # A TimeoutError of the adapter's own (a slow HTTP call, say) is not our

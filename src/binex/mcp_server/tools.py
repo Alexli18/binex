@@ -205,7 +205,7 @@ async def run_workflow(
     inputs: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Run a workflow synchronously to completion with scripted inputs."""
-    from binex.adapters.scripted_input import ScriptedInputAdapter
+    from binex.adapters.scripted_input import script_human_nodes
     from binex.cli.adapter_registry import register_workflow_adapters
     from binex.plugins import PluginRegistry
     from binex.runtime.orchestrator import Orchestrator
@@ -224,7 +224,6 @@ async def run_workflow(
     plugin_registry = PluginRegistry()
     plugin_registry.discover()
 
-    scripted = ScriptedInputAdapter(inputs or {})
     orchestrator = Orchestrator(
         execution_store=exec_store,
         artifact_store=art_store,
@@ -235,11 +234,9 @@ async def run_workflow(
         orchestrator.dispatcher,
         spec,
         plugin_registry=plugin_registry,
+        interactive=False,
     )
-    # An MCP client can't answer prompts: script every human:// node.
-    for node in spec.nodes.values():
-        if node.agent.startswith("human://"):
-            orchestrator.dispatcher.register_adapter(node.agent, scripted)
+    script_human_nodes(orchestrator.dispatcher, spec, inputs or {})
 
     try:
         summary = await orchestrator.run_workflow(spec)
@@ -374,6 +371,7 @@ async def replay_node(
     model: str | None = None,
     prompt: str | None = None,
     allow_drift: bool = False,
+    inputs: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Replay a single node, with optional model and prompt overrides."""
     from binex.mcp_server.tools import _apply_node_prompt_override, _load_workflow_for_replay
@@ -412,6 +410,7 @@ async def replay_node(
     from binex.runtime.replay import ReplayEngine, WorkflowDriftError
 
     try:
+        from binex.adapters.scripted_input import script_human_nodes
         from binex.cli.adapter_registry import register_workflow_adapters
         from binex.plugins import PluginRegistry
 
@@ -425,8 +424,10 @@ async def replay_node(
         spec = await engine.restore_variables(run_id, spec)
         register_workflow_adapters(
             engine.dispatcher, spec, agent_swaps=agent_swaps,
-            plugin_registry=plugin_registry,
+            plugin_registry=plugin_registry, interactive=False,
         )
+        # A prompt would read stdin, which carries the MCP messages (#271)
+        script_human_nodes(engine.dispatcher, spec, inputs or {})
 
         prepared = await engine.prepare_replay(
             original_run_id=run_id,

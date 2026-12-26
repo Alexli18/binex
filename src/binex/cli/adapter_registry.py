@@ -207,8 +207,9 @@ def _register_cao_adapter(
     session_store: Any | None,
     event_callback: Any | None = None,
     web_mode: bool = False,
+    interactive: bool = True,
 ) -> None:
-    from binex.adapters.cao import CAOAdapter
+    from binex.adapters.cao import CAOAdapter, CAOAgentError
     from binex.settings import Settings
 
     profile = agent.removeprefix("cao://")
@@ -220,6 +221,12 @@ def _register_cao_adapter(
         # and user responds via POST /cao/terminals/{id}/input.
         # The CAO server delivers input to the terminal automatically.
         human_input_fn = None
+    elif not interactive:
+        def _nobody(profile_name: str, terminal_id: str) -> str:
+            raise CAOAgentError(
+                f"CAO agent '{profile_name}' asks a question, and nobody can answer it here"
+            )
+        human_input_fn = _nobody
     else:
         # CLI fallback for human input
         def _cli_human_input(profile_name: str, terminal_id: str) -> str:
@@ -250,6 +257,7 @@ def _builtin_registrars(
     workflow_dir: str | None,
     mcp_manager: Any | None,
     web_mode: bool,
+    interactive: bool,
     gateway_url: str | None,
     session_store: Any | None,
     event_callback: Any | None,
@@ -274,7 +282,7 @@ def _builtin_registrars(
         ),
         "cao": lambda agent, node: _register_cao_adapter(
             dispatcher, agent, node, session_store, event_callback,
-            web_mode=web_mode,
+            web_mode=web_mode, interactive=interactive,
         ),
     }
 
@@ -318,6 +326,7 @@ def register_workflow_adapters(
     gateway_url: str | None = None,
     plugin_registry: Any | None = None,
     web_mode: bool = False,
+    interactive: bool = True,
     mcp_manager: Any | None = None,
     session_store: Any | None = None,
     event_callback: Any | None = None,
@@ -327,6 +336,9 @@ def register_workflow_adapters(
     Handles local://, llm://, human://, and a2a:// prefixes.
     Skips agents already registered in the dispatcher. Nodes with the same agent
     but other ``cao:``, ``routing:`` or plugin ``config:`` get an adapter each (#272).
+
+    With *interactive* False an agent that asks its user something fails; a
+    prompt would wait forever. ``human://`` nodes: ``script_human_nodes``.
 
     If *mcp_manager* is None but ``spec.mcp_servers`` is non-empty,
     a new :class:`McpClientManager` is created automatically.
@@ -355,6 +367,7 @@ def register_workflow_adapters(
         workflow_dir=workflow_dir,
         mcp_manager=mcp_manager,
         web_mode=web_mode,
+        interactive=interactive,
         gateway_url=gateway_url,
         session_store=session_store,
         event_callback=event_callback,

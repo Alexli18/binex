@@ -194,6 +194,7 @@ async def replay_node(
     model: str | None = None,
     prompt: str | None = None,
     allow_drift: bool = False,
+    inputs: dict[str, str] | None = None,
 ) -> CallToolResult:
     """Replay a single node from an existing run with optional overrides.
 
@@ -204,6 +205,7 @@ async def replay_node(
         prompt: Override the node's system prompt.
         allow_drift: Replay even if upstream node definitions changed since
             the original run (otherwise returns ``code="workflow_drift"``).
+        inputs: Answers for the ``human://`` nodes that run again, by node id.
 
     Returns ``{"new_run_id", "status", "node_output"}``.
     Imported (OTel) runs return ``{"error": ..., "code": "unsupported"}``.
@@ -212,7 +214,7 @@ async def replay_node(
     try:
         return _result(await _t.replay_node(
             exec_store, art_store, run_id, node_id,
-            model=model, prompt=prompt, allow_drift=allow_drift,
+            model=model, prompt=prompt, allow_drift=allow_drift, inputs=inputs,
         ))
     finally:
         try:

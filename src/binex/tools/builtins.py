@@ -335,6 +335,7 @@ def shell_command(command: str) -> str:
         result = subprocess.run(
             args,
             shell=False,
+            stdin=subprocess.DEVNULL,  # not the server's: `cat` would take MCP messages
             capture_output=True,
             text=True,
             timeout=30,
