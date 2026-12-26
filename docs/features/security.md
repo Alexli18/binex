@@ -94,6 +94,21 @@ for more:
 | `binex gateway` | 8421 | optional API keys | `host` in `gateway.yaml` or `--host` |
 | `binex collect` | 4318 | none | `--host 0.0.0.0` |
 
+### Web UI and other web sites
+
+The Web UI has no login, so it refuses requests that a page of another web site
+makes through your browser: a request that changes something must come from the
+Web UI itself (or from a program that sends no `Origin`, such as `curl`), and the
+server does not answer under an unknown public host name. If you open it under a
+name of your own, for example behind a proxy, list the name:
+
+```bash
+export BINEX_UI_ALLOWED_HOSTS=binex.example.com
+```
+
+IP addresses, `localhost` and names without a dot always work. This is no
+replacement for a login: whoever can reach the port can still run workflows.
+
 Whoever reaches the Web UI can create and run workflows with your API keys. If
 others need it, put a proxy with authentication in front of it.
 

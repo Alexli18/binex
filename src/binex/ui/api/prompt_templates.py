@@ -79,7 +79,7 @@ def _find_template(name: str) -> Path | JSONResponse:
     path = prompts_dir / f"{name}.md"
 
     resolved = path.resolve()
-    if not str(resolved).startswith(str(prompts_dir.resolve())):
+    if not resolved.is_relative_to(prompts_dir.resolve()):
         return JSONResponse({"error": "Invalid path"}, status_code=400)
 
     if not path.exists():

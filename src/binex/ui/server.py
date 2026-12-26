@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from binex.ui.access import SameSiteOnly
 from binex.ui.api.artifacts import router as artifacts_router
 from binex.ui.api.bisect import router as bisect_router
 from binex.ui.api.calibration_jobs import router as calibration_jobs_router
@@ -61,6 +62,9 @@ def _get_version() -> str:
         return "unknown"
 
 
+_VITE_ORIGIN = "http://localhost:5173"
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Lifespan handler — runs startup/shutdown logic."""
@@ -101,11 +105,13 @@ def create_app(*, dev: bool = False) -> FastAPI:
     # Store mode flag on app state so endpoints can read it
     app.state.dev_mode = dev
 
+    app.add_middleware(SameSiteOnly, dev_origins=[_VITE_ORIGIN] if dev else [])
+
     # --- CORS (dev mode only) ---
     if dev:
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=["http://localhost:5173"],
+            allow_origins=[_VITE_ORIGIN],
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
@@ -192,8 +198,8 @@ def create_app(*, dev: bool = False) -> FastAPI:
             if full_path.startswith("api/"):  # a page would look like a success
                 raise APIError(404, "not_found", f"No such endpoint: /{full_path}")
             # Try to serve the exact static file first
-            file_path = STATIC_DIR / full_path
-            if full_path and file_path.is_file():
+            file_path = (STATIC_DIR / full_path).resolve()
+            if file_path.is_relative_to(STATIC_DIR.resolve()) and file_path.is_file():
                 return FileResponse(file_path)
             # Otherwise serve index.html for client-side routing
             return FileResponse(STATIC_DIR / "index.html")

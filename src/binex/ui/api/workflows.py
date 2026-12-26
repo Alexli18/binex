@@ -63,7 +63,7 @@ async def save_workflow(path: str, body: SaveWorkflowRequest) -> JSONResponse:
     base = _get_workflows_dir()
     # Path traversal protection
     resolved = (base / path).resolve()
-    if not str(resolved).startswith(str(base.resolve())):
+    if not resolved.is_relative_to(base.resolve()):
         raise APIError(
             400, "path_traversal",
             "Path traversal not allowed",

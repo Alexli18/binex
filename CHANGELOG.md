@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Security
+
+- **The web UI server returned any file of the computer that its user can read.** A request with an absolute path or `..` left the folder of the app. The workflow API could also read and write in a folder next to the project whose name starts with the name of the project. Both are refused now. All versions from 0.5.0 on are affected.
+- **Other web sites could act on a running `binex ui`** through the browser of its user, for example cancel a run or stop the scheduler, and with DNS rebinding also read its answers. The server now refuses changes that come from another site and requests under an unknown public host name. If you open the web UI under your own domain, set `BINEX_UI_ALLOWED_HOSTS`.
+
 ### Features
 
 - A judge calibration can be started from the Calibration tab of the Eval page. The estimated cost and minimum duration are shown before anything is spent, the judging goes on when the page is closed, and Stop keeps a report on what was judged already. (#201)

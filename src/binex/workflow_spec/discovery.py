@@ -145,7 +145,7 @@ def resolve_workflow_path(path: str, base: Path | None = None) -> Path | None:
         base = Path.cwd()
 
     resolved = (base / path).resolve()
-    if str(resolved).startswith(str(base.resolve())) and resolved.exists():
+    if resolved.is_relative_to(base.resolve()) and resolved.exists():
         return resolved
 
     # Built-in examples: path may be "examples/simple.yaml", or the full path
@@ -159,7 +159,7 @@ def resolve_workflow_path(path: str, base: Path | None = None) -> Path | None:
         rel = path[len("examples/"):]
         resolved = (examples_dir / rel).resolve()
         if (
-            str(resolved).startswith(str(examples_dir.resolve()))
+            resolved.is_relative_to(examples_dir.resolve())
             and resolved.exists()
         ):
             return resolved

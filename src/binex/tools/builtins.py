@@ -199,7 +199,7 @@ def read_file(path: str) -> str:
     try:
         resolved = p.resolve()
         cwd = Path.cwd().resolve()
-        if not str(resolved).startswith(str(cwd)):
+        if not resolved.is_relative_to(cwd):
             return "Error: path resolves outside working directory"
         return resolved.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -231,7 +231,7 @@ def write_file(path: str, content: str) -> str:
     try:
         resolved = p.resolve()
         cwd = Path.cwd().resolve()
-        if not str(resolved).startswith(str(cwd)):
+        if not resolved.is_relative_to(cwd):
             return "Error: path resolves outside working directory"
         resolved.parent.mkdir(parents=True, exist_ok=True)
         resolved.write_text(content, encoding="utf-8")

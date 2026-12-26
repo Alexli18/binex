@@ -586,6 +586,7 @@ Binex can be configured via environment variables:
 | `BINEX_A2A_TOKENS` | — | Tokens to send to `a2a://` agents: `http://host:port=token,…` |
 | `BINEX_GATEWAY_API_KEY` | — | API key for the gateway given with `--gateway` |
 | `BINEX_BIND_ADDRESS` | `127.0.0.1` | Address on which the Docker Compose files publish the Web UI and the agents |
+| `BINEX_UI_ALLOWED_HOSTS` | — | Host names, separated by commas, under which the Web UI may be opened, e.g. behind a proxy. IP addresses, `localhost` and names without a dot always work |
 | `BINEX_PRICING_OFFLINE` | — | `1`: do not download model prices from OpenRouter |
 
 All data is stored in `.binex/` (gitignored by default):
