@@ -83,7 +83,7 @@ export default {
 
       fontFamily: {
         mono: [
-          'JetBrains Mono',
+          'JetBrains Mono Variable',
           'Fira Code',
           'ui-monospace',
           'SFMono-Regular',

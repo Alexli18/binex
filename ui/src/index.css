@@ -1,4 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap');
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght-italic.css';
 
 @tailwind base;
 @tailwind components;
@@ -45,7 +46,7 @@
 
   body {
     @apply bg-background text-foreground;
-    font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+    font-family: 'JetBrains Mono Variable', ui-monospace, Menlo, monospace;
     -webkit-font-smoothing: antialiased;
   }
 

@@ -27,15 +27,14 @@ def test_editor_mode_toggle_yaml(page: Page, editor_page: EditorPage) -> None:
     expect(editor_page.monaco_locator).to_be_visible()
     expect(editor_page.yaml_mode_editor_locator).to_be_visible()
 
-def test_yaml_editor_needs_no_internet(
+def test_editor_makes_no_requests_to_other_hosts(
     page: Page, scaffold_page: ScaffoldPage, editor_page: EditorPage, base_url: str,
 ) -> None:
-    """Monaco comes from the Binex server, not from a CDN (#242)."""
-    scripts: list[str] = []
+    """Monaco (#242) and the font (#251) come from the Binex server."""
+    foreign: list[str] = []
 
     def refuse(route: Route) -> None:
-        if route.request.resource_type == "script":
-            scripts.append(route.request.url)
+        foreign.append(route.request.url)
         route.abort()
 
     page.route(lambda url: url.startswith("http") and not url.startswith(base_url), refuse)
@@ -52,7 +51,9 @@ def test_yaml_editor_needs_no_internet(
     page.keyboard.press("ControlOrMeta+Home")
     page.keyboard.type("# typed offline ")
     expect(editor_page.monaco_locator).to_contain_text("# typed offline")
-    assert scripts == []
+    # With a text: without one the check wants every subset, Greek included.
+    assert page.evaluate("document.fonts.check('16px \"JetBrains Mono Variable\"', 'Abc')")
+    assert foreign == []
 
 
 def test_scaffold_to_editor_flow(
