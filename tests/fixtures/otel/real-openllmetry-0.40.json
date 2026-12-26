@@ -1,0 +1,385 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "python"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "1.46.2"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "ec614781-4517-426d-bfde-c754d2a4f58a"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "unknown_service:python"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "opentelemetry.instrumentation.openai.v1",
+      "version": "0.40.7"
+     },
+     "spans": [
+      {
+       "traceId": "e638204556545a84a3747f4ecf0d5250",
+       "spanId": "2fc9462d62656bb1",
+       "parentSpanId": "caf2e77b6c3813ed",
+       "name": "openai.chat",
+       "kind": 3,
+       "startTimeUnixNano": "1798324362783214000",
+       "endTimeUnixNano": "1798324362797546000",
+       "attributes": [
+        {
+         "key": "llm.request.type",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "OpenAI"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-4o"
+         }
+        },
+        {
+         "key": "llm.headers",
+         "value": {
+          "stringValue": "None"
+         }
+        },
+        {
+         "key": "llm.is_streaming",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "gen_ai.openai.api_base",
+         "value": {
+          "stringValue": "http://127.0.0.1:62942/v1/"
+         }
+        },
+        {
+         "key": "gen_ai.prompt.0.role",
+         "value": {
+          "stringValue": "system"
+         }
+        },
+        {
+         "key": "gen_ai.prompt.0.content",
+         "value": {
+          "stringValue": "Be brief."
+         }
+        },
+        {
+         "key": "gen_ai.prompt.1.role",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "gen_ai.prompt.1.content",
+         "value": {
+          "stringValue": "What is 2+2?"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "gpt-4o-2024-08-06"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "c1"
+         }
+        },
+        {
+         "key": "llm.usage.total_tokens",
+         "value": {
+          "intValue": "2000"
+         }
+        },
+        {
+         "key": "gen_ai.usage.completion_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "gen_ai.usage.prompt_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "gen_ai.completion.0.finish_reason",
+         "value": {
+          "stringValue": "stop"
+         }
+        },
+        {
+         "key": "gen_ai.completion.0.role",
+         "value": {
+          "stringValue": "assistant"
+         }
+        },
+        {
+         "key": "gen_ai.completion.0.content",
+         "value": {
+          "stringValue": "Four."
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "e638204556545a84a3747f4ecf0d5250",
+       "spanId": "1df74c40fb5bfbc5",
+       "parentSpanId": "caf2e77b6c3813ed",
+       "name": "openai.chat",
+       "kind": 3,
+       "startTimeUnixNano": "1798324362797661000",
+       "endTimeUnixNano": "1798324362799777000",
+       "attributes": [
+        {
+         "key": "llm.request.type",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "OpenAI"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-4o"
+         }
+        },
+        {
+         "key": "llm.headers",
+         "value": {
+          "stringValue": "None"
+         }
+        },
+        {
+         "key": "llm.is_streaming",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "gen_ai.openai.api_base",
+         "value": {
+          "stringValue": "http://127.0.0.1:62942/v1/"
+         }
+        },
+        {
+         "key": "gen_ai.prompt.0.role",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "gen_ai.prompt.0.content",
+         "value": {
+          "stringValue": "Weather in Oslo?"
+         }
+        },
+        {
+         "key": "llm.request.functions.0.name",
+         "value": {
+          "stringValue": "weather"
+         }
+        },
+        {
+         "key": "llm.request.functions.0.parameters",
+         "value": {
+          "stringValue": "{\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}}}"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "gpt-4o-2024-08-06"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "c2"
+         }
+        },
+        {
+         "key": "llm.usage.total_tokens",
+         "value": {
+          "intValue": "2000"
+         }
+        },
+        {
+         "key": "gen_ai.usage.completion_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "gen_ai.usage.prompt_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "gen_ai.completion.0.finish_reason",
+         "value": {
+          "stringValue": "tool_calls"
+         }
+        },
+        {
+         "key": "gen_ai.completion.0.role",
+         "value": {
+          "stringValue": "assistant"
+         }
+        },
+        {
+         "key": "gen_ai.completion.0.tool_calls.0.id",
+         "value": {
+          "stringValue": "t1"
+         }
+        },
+        {
+         "key": "gen_ai.completion.0.tool_calls.0.name",
+         "value": {
+          "stringValue": "weather"
+         }
+        },
+        {
+         "key": "gen_ai.completion.0.tool_calls.0.arguments",
+         "value": {
+          "stringValue": "{\"city\": \"Oslo\"}"
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "e638204556545a84a3747f4ecf0d5250",
+       "spanId": "401ec6a7656de45c",
+       "parentSpanId": "caf2e77b6c3813ed",
+       "name": "openai.chat",
+       "kind": 3,
+       "startTimeUnixNano": "1798324362799815000",
+       "endTimeUnixNano": "1798324362800950000",
+       "attributes": [
+        {
+         "key": "llm.request.type",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "OpenAI"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-4o"
+         }
+        },
+        {
+         "key": "llm.headers",
+         "value": {
+          "stringValue": "None"
+         }
+        },
+        {
+         "key": "llm.is_streaming",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "gen_ai.openai.api_base",
+         "value": {
+          "stringValue": "http://127.0.0.1:62942/v1/"
+         }
+        },
+        {
+         "key": "gen_ai.prompt.0.role",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "gen_ai.prompt.0.content",
+         "value": {
+          "stringValue": "fail"
+         }
+        }
+       ],
+       "status": {
+        "message": "Error code: 400 - {'error': {'message': 'bad request', 'type': 'x'}}",
+        "code": 2
+       },
+       "flags": 256
+      }
+     ]
+    },
+    {
+     "scope": {
+      "name": "app"
+     },
+     "spans": [
+      {
+       "traceId": "e638204556545a84a3747f4ecf0d5250",
+       "spanId": "caf2e77b6c3813ed",
+       "name": "agent",
+       "kind": 1,
+       "startTimeUnixNano": "1798324362783117000",
+       "endTimeUnixNano": "1798324362800961000",
+       "status": {},
+       "flags": 256
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

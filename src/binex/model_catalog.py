@@ -125,11 +125,11 @@ def catalog_price(model: str, prompt_tokens: int, completion_tokens: int) -> flo
     if entry is None:
         return None
     try:
-        pricing = entry["pricing"]
-        return (
-            float(pricing["prompt"]) * prompt_tokens
-            + float(pricing["completion"]) * completion_tokens
-        )
+        prompt = float(entry["pricing"]["prompt"])
+        completion = float(entry["pricing"]["completion"])
+        if prompt < 0 or completion < 0:
+            return None  # a router: the price depends on the model it picks
+        return prompt * prompt_tokens + completion * completion_tokens
     except (KeyError, TypeError, ValueError):
         return None
 

@@ -1,0 +1,357 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "python"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "1.46.2"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "cf2ffda0-b196-40df-9b3d-de9d6ef6a70d"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "unknown_service:python"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "opentelemetry.instrumentation.openai.v1",
+      "version": "0.64.2"
+     },
+     "spans": [
+      {
+       "traceId": "4b78073927d87cd221bf5800b0c02506",
+       "spanId": "81fffc13ae01c26c",
+       "parentSpanId": "3e8161cf6d370b08",
+       "name": "openai.chat",
+       "kind": 3,
+       "startTimeUnixNano": "1798324338182820000",
+       "endTimeUnixNano": "1798324338201756000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-4o"
+         }
+        },
+        {
+         "key": "gen_ai.is_streaming",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "gen_ai.openai.api_base",
+         "value": {
+          "stringValue": "http://127.0.0.1:62923/v1/"
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "stringValue": "[{\"role\": \"system\", \"parts\": [{\"content\": \"Be brief.\", \"type\": \"text\"}]}, {\"role\": \"user\", \"parts\": [{\"content\": \"What is 2+2?\", \"type\": \"text\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "gpt-4o-2024-08-06"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "c1"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.usage.total_tokens",
+         "value": {
+          "intValue": "2000"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "gen_ai.output.messages",
+         "value": {
+          "stringValue": "[{\"role\": \"assistant\", \"parts\": [{\"content\": \"Four.\", \"type\": \"text\"}], \"finish_reason\": \"stop\"}]"
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "4b78073927d87cd221bf5800b0c02506",
+       "spanId": "4fa1680863b11139",
+       "parentSpanId": "3e8161cf6d370b08",
+       "name": "openai.chat",
+       "kind": 3,
+       "startTimeUnixNano": "1798324338201926000",
+       "endTimeUnixNano": "1798324338204918000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-4o"
+         }
+        },
+        {
+         "key": "gen_ai.is_streaming",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "gen_ai.openai.api_base",
+         "value": {
+          "stringValue": "http://127.0.0.1:62923/v1/"
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "stringValue": "[{\"role\": \"user\", \"parts\": [{\"content\": \"Weather in Oslo?\", \"type\": \"text\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.tool.definitions",
+         "value": {
+          "stringValue": "[{\"type\": \"function\", \"name\": \"weather\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}}}}]"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "gpt-4o-2024-08-06"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "c2"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "tool_call"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.usage.total_tokens",
+         "value": {
+          "intValue": "2000"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "1000"
+         }
+        },
+        {
+         "key": "gen_ai.output.messages",
+         "value": {
+          "stringValue": "[{\"role\": \"assistant\", \"parts\": [{\"type\": \"tool_call\", \"name\": \"weather\", \"id\": \"t1\", \"arguments\": {\"city\": \"Oslo\"}}], \"finish_reason\": \"tool_call\"}]"
+         }
+        }
+       ],
+       "status": {},
+       "flags": 256
+      },
+      {
+       "traceId": "4b78073927d87cd221bf5800b0c02506",
+       "spanId": "ef7c9dc22eb1f5a5",
+       "parentSpanId": "3e8161cf6d370b08",
+       "name": "openai.chat",
+       "kind": 3,
+       "startTimeUnixNano": "1798324338204993000",
+       "endTimeUnixNano": "1798324338207811000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-4o"
+         }
+        },
+        {
+         "key": "gen_ai.is_streaming",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "gen_ai.openai.api_base",
+         "value": {
+          "stringValue": "http://127.0.0.1:62923/v1/"
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "stringValue": "[{\"role\": \"user\", \"parts\": [{\"content\": \"fail\", \"type\": \"text\"}]}]"
+         }
+        },
+        {
+         "key": "error.type",
+         "value": {
+          "stringValue": "BadRequestError"
+         }
+        }
+       ],
+       "events": [
+        {
+         "timeUnixNano": "1798324338207795000",
+         "name": "exception",
+         "attributes": [
+          {
+           "key": "exception.type",
+           "value": {
+            "stringValue": "openai.BadRequestError"
+           }
+          },
+          {
+           "key": "exception.message",
+           "value": {
+            "stringValue": "Error code: 400 - bad request"
+           }
+          },
+          {
+           "key": "exception.stacktrace",
+           "value": {
+            "stringValue": "Traceback (most recent call last):\n  File \"/private/tmp/claude-501/s/065471380037/scratchpad/otelenv/v/lib/python3.12/site-packages/opentelemetry/instrumentation/openai/shared/chat_wrappers.py\", line 105, in chat_wrapper\n    response = wrapped(*args, **kwargs)\n               ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/private/tmp/claude-501/s/065471380037/scratchpad/otelenv/v/lib/python3.12/site-packages/openai/_utils/_utils.py\", line 298, in wrapper\n    return func(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/private/tmp/claude-501/s/065471380037/scratchpad/otelenv/v/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py\", line 1644, in create\n    return self._post(\n           ^^^^^^^^^^^\n  File \"/private/tmp/claude-501/s/065471380037/scratchpad/otelenv/v/lib/python3.12/site-packages/openai/_base_client.py\", line 2173, in post\n    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))\n                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/private/tmp/claude-501/s/065471380037/scratchpad/otelenv/v/lib/python3.12/site-packages/openai/_base_client.py\", line 1792, in request\n    result, response = self._request_with_retries(\n                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/private/tmp/claude-501/s/065471380037/scratchpad/otelenv/v/lib/python3.12/site-packages/openai/_base_client.py\", line 1929, in _request_with_retries\n    raise self._make_status_error_from_response(err.response) from None\nopenai.BadRequestError: Error code: 400 - bad request\n"
+           }
+          },
+          {
+           "key": "exception.escaped",
+           "value": {
+            "stringValue": "False"
+           }
+          }
+         ]
+        }
+       ],
+       "status": {
+        "message": "Error code: 400 - bad request",
+        "code": 2
+       },
+       "flags": 256
+      }
+     ]
+    },
+    {
+     "scope": {
+      "name": "app"
+     },
+     "spans": [
+      {
+       "traceId": "4b78073927d87cd221bf5800b0c02506",
+       "spanId": "3e8161cf6d370b08",
+       "name": "agent",
+       "kind": 1,
+       "startTimeUnixNano": "1798324338182502000",
+       "endTimeUnixNano": "1798324338207842000",
+       "status": {},
+       "flags": 256
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

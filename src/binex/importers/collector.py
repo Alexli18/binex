@@ -14,6 +14,7 @@ Finalisation triggers (per trace buffer):
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -180,6 +181,17 @@ class TraceCollector:
 # ---------------------------------------------------------------------------
 
 
+def _as_otlp_json(payload: dict[str, Any]) -> dict[str, Any]:
+    """OTLP/JSON writes ids in hexadecimal, unlike protobuf's own JSON (base64)."""
+    for resource in payload.get("resourceSpans", []):
+        for scope in resource.get("scopeSpans", []):
+            for span in scope.get("spans", []):
+                for key in ("traceId", "spanId", "parentSpanId"):
+                    if key in span:
+                        span[key] = base64.b64decode(span[key]).hex()
+    return payload
+
+
 async def _read_payload(request: Request) -> Any:
     """The OTLP request as a mapping, from JSON or protobuf."""
     content_type = request.headers.get("content-type", "application/json")
@@ -190,14 +202,14 @@ async def _read_payload(request: Request) -> Any:
             raise HTTPException(status_code=400, detail=f"JSON decode error: {exc}")
 
     try:
-        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (  # type: ignore[import-not-found]
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
             ExportTraceServiceRequest,
         )
         pb = ExportTraceServiceRequest()
         pb.ParseFromString(await request.body())
         from google.protobuf import json_format  # type: ignore[import-untyped]
 
-        return json_format.MessageToDict(pb)
+        return _as_otlp_json(json_format.MessageToDict(pb, use_integers_for_enums=True))
     except ImportError:
         raise HTTPException(
             status_code=415,

@@ -88,6 +88,13 @@ def test_fetches_over_http_caches_and_prices(server, cache: Path) -> None:
     assert len(server) == 1
 
 
+def test_a_router_has_no_price(cache: Path) -> None:
+    """OpenRouter lists -1 for it; an estimate said ~$-168 (#274)."""
+    router = {"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}}
+    cache.write_text(json.dumps({"fetched_at": time.time(), "data": [router]}))
+    assert price_tokens("openrouter/openrouter/auto", 100, 100) is None
+
+
 def test_stale_cache_is_refetched(server, cache: Path) -> None:
     _seed(cache, age_s=catalog.TTL_SECONDS + 60)
     price_tokens("openrouter/openai/gpt-4o-mini", 1, 1)

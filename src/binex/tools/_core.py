@@ -6,10 +6,13 @@ import asyncio
 import importlib
 import inspect
 import logging
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar, get_type_hints, overload
+
+from pydantic import TypeAdapter
+
+from binex.tools.project_modules import import_project_module
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -107,6 +110,25 @@ def tool(
 # Schema generation
 # ---------------------------------------------------------------------------
 
+def _type_schema(hint: Any) -> dict[str, Any]:
+    """JSON Schema of a type hint; a string if it has none."""
+    if hint in _TYPE_MAP:
+        return {"type": _TYPE_MAP[hint]}
+    try:
+        schema = dict(TypeAdapter(hint).json_schema())
+    except Exception:  # a class pydantic knows nothing about
+        schema = {}
+    if "anyOf" in schema:
+        # `int | None`: not every provider accepts a null type, and leaving the
+        # argument out says the same.
+        options = [option for option in schema["anyOf"] if option != {"type": "null"}]
+        schema["anyOf"] = options
+        if len(options) == 1:
+            del schema["anyOf"]
+            schema.update(options[0])
+    return schema or {"type": "string"}
+
+
 def _build_param_property(
     param_name: str,
     param: inspect.Parameter,
@@ -117,12 +139,7 @@ def _build_param_property(
 
     Returns ``(property_dict, is_required)``.
     """
-    prop: dict[str, Any] = {}
-    hint = hints.get(param_name)
-    if hint and hint in _TYPE_MAP:
-        prop["type"] = _TYPE_MAP[hint]
-    else:
-        prop["type"] = "string"
+    prop = _type_schema(hints.get(param_name, str))
     if param_name in param_descs:
         prop["description"] = param_descs[param_name]
     is_required = param.default is inspect.Parameter.empty
@@ -162,11 +179,17 @@ def build_tool_schema(func: Callable[..., Any]) -> dict[str, Any]:
 
     properties: dict[str, Any] = {}
     required: list[str] = []
+    definitions: dict[str, Any] = {}  # models that the properties refer to
+    more_allowed = False  # **kwargs
 
     for param_name, param in sig.parameters.items():
-        if param_name in ("self", "cls"):
+        if param_name in ("self", "cls") or param.kind is param.VAR_POSITIONAL:
+            continue
+        if param.kind is param.VAR_KEYWORD:
+            more_allowed = True
             continue
         prop, is_required = _build_param_property(param_name, param, hints, param_descs)
+        definitions.update(prop.pop("$defs", {}))
         properties[param_name] = prop
         if is_required:
             required.append(param_name)
@@ -177,6 +200,10 @@ def build_tool_schema(func: Callable[..., Any]) -> dict[str, Any]:
     }
     if required:
         schema["required"] = required
+    if definitions:
+        schema["$defs"] = definitions
+    if more_allowed:
+        schema["additionalProperties"] = True
 
     return {
         "type": "function",
@@ -195,8 +222,8 @@ def build_tool_schema(func: Callable[..., Any]) -> dict[str, Any]:
 def load_python_tool(uri: str, workflow_dir: str | None = None) -> ToolDefinition:
     """Load a tool from a ``python://module.function`` URI.
 
-    If *workflow_dir* is provided it is temporarily added to ``sys.path``
-    so that project-local modules can be imported.
+    With *workflow_dir*, modules in that folder are found as well, see
+    :mod:`binex.tools.project_modules`.
     """
     if not uri.startswith("python://"):
         raise ValueError(f"Invalid tool URI: {uri!r} (must start with 'python://')")
@@ -209,33 +236,27 @@ def load_python_tool(uri: str, workflow_dir: str | None = None) -> ToolDefinitio
     module_path = path_part[:last_dot]
     func_name = path_part[last_dot + 1:]
 
-    added_to_path = False
-    if workflow_dir and workflow_dir not in sys.path:
-        sys.path.insert(0, workflow_dir)
-        added_to_path = True
-
     try:
-        try:
+        if workflow_dir:
+            module = import_project_module(module_path, workflow_dir)
+        else:
             module = importlib.import_module(module_path)
-        except ImportError as exc:
-            raise ImportError(
-                f"Cannot import module '{module_path}' for tool '{uri}'"
-            ) from exc
+    except ImportError as exc:
+        raise ImportError(
+            f"Cannot import module '{module_path}' for tool '{uri}'"
+        ) from exc
 
-        func = getattr(module, func_name, None)
-        if func is None:
-            raise AttributeError(
-                f"Module '{module_path}' has no function '{func_name}'"
-            )
-        if not callable(func):
-            raise TypeError(
-                f"'{func_name}' in '{module_path}' is not callable"
-            )
+    func = getattr(module, func_name, None)
+    if func is None:
+        raise AttributeError(
+            f"Module '{module_path}' has no function '{func_name}'"
+        )
+    if not callable(func):
+        raise TypeError(
+            f"'{func_name}' in '{module_path}' is not callable"
+        )
 
-        return tool_definition_from_function(func)
-    finally:
-        if added_to_path and workflow_dir in sys.path:
-            sys.path.remove(workflow_dir)
+    return tool_definition_from_function(func)
 
 
 def _resolve_inline_tool(tool_dict: dict[str, Any]) -> ToolDefinition:

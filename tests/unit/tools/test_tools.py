@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import textwrap
 from types import SimpleNamespace
+from typing import Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -558,3 +559,25 @@ class TestExecuteToolCall:
         result = await execute_tool_call(td, {})
         assert "Error executing tool" in result
         assert "oops" in result
+
+
+def test_schema_of_generic_types() -> None:
+    """All of these were announced as strings (#274)."""
+
+    def find(
+        names: list[str], limit: int | None = None, weights: dict[str, int] | None = None,
+        order: Literal["asc", "desc"] = "asc", *rest: str, **options: str,
+    ) -> str:
+        return ""
+
+    assert build_tool_schema(find)["function"]["parameters"] == {
+        "type": "object",
+        "properties": {
+            "names": {"type": "array", "items": {"type": "string"}},
+            "limit": {"type": "integer"},
+            "weights": {"type": "object", "additionalProperties": {"type": "integer"}},
+            "order": {"type": "string", "enum": ["asc", "desc"]},
+        },
+        "required": ["names"],
+        "additionalProperties": True,
+    }

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,10 @@ async def hang() -> str:
 @app.tool()
 async def die() -> str:
     os._exit(1)
+
+@app.tool()
+async def bad() -> str:
+    raise ValueError("no such city")
 
 app.run()
 '''
@@ -148,7 +153,7 @@ async def test_server_that_dies_during_a_call_does_not_hang(tmp_path, config) ->
     mgr = McpClientManager({"srv": config})
     try:
         tools = {t.name: t for t in await mgr.get_tools("srv")}
-        with pytest.raises(Exception, match="(?i)closed"):
+        with pytest.raises(Exception, match="stopped during the request"):
             async with asyncio.timeout(15):
                 await tools["srv__die"].callable()
     finally:
@@ -163,9 +168,75 @@ async def test_a_server_that_does_not_start_can_be_tried_again(tmp_path, config)
         await mgr.connect("srv")
     mgr._configs["srv"] = config
     try:
-        assert len(await mgr.get_tools("srv")) == 3
+        assert len(await mgr.get_tools("srv")) == 4
     finally:
         await mgr.close_all()
+
+
+async def test_a_server_that_died_is_started_again(tmp_path, config, caplog) -> None:
+    mgr = McpClientManager({"srv": config})
+    try:
+        tools = {t.name: t for t in await mgr.get_tools("srv")}
+        os.kill(_pids(tmp_path)[0], signal.SIGKILL)
+        while _alive(_pids(tmp_path)[0]):
+            await asyncio.sleep(0.05)
+        async with asyncio.timeout(15):  # both nodes notice at the same time
+            answers = await asyncio.gather(*(tools["srv__ping"].callable() for _ in range(2)))
+    finally:
+        await mgr.close_all()
+    assert answers == ["pong", "pong"]
+    assert len(_pids(tmp_path)) == 2
+    assert [p for p in _pids(tmp_path) if _alive(p)] == []
+
+
+async def test_an_error_of_a_tool_is_an_error(tmp_path, config) -> None:
+    from binex.tools import run_tool_call
+
+    mgr = McpClientManager({"srv": config})
+    try:
+        tools = {t.name: t for t in await mgr.get_tools("srv")}
+        outcome = await run_tool_call(tools["srv__bad"], {})
+    finally:
+        await mgr.close_all()
+    assert outcome.error is not None
+    assert "no such city" in outcome.error
+    assert "no such city" in outcome.result  # the model is told as well
+
+
+PAGED = """\
+import asyncio
+import mcp.types as t
+from mcp.server.lowlevel import Server
+from mcp.server.stdio import stdio_server
+
+app = Server("t")
+
+@app.list_tools()
+async def tools(request: t.ListToolsRequest) -> t.ListToolsResult:
+    page = int(request.params.cursor) if request.params and request.params.cursor else 1
+    return t.ListToolsResult(
+        tools=[t.Tool(name=f"tool{page}", inputSchema={"type": "object"})],
+        nextCursor=str(page + 1) if page < 3 else None,
+    )
+
+async def main():
+    async with stdio_server() as (r, w):
+        await app.run(r, w, app.create_initialization_options())
+
+asyncio.run(main())
+"""
+
+
+async def test_every_page_of_tools_is_read(tmp_path) -> None:
+    script = tmp_path / "paged.py"
+    script.write_text(PAGED)
+    mgr = McpClientManager({"srv": McpServerConfig(command=sys.executable, args=[str(script)])})
+    try:
+        async with asyncio.timeout(15):
+            names = [t.name for t in await mgr.get_tools("srv")]
+    finally:
+        await mgr.close_all()
+    assert names == ["srv__tool1", "srv__tool2", "srv__tool3"]
 
 
 async def test_closing_while_still_connecting(tmp_path) -> None:
