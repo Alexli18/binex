@@ -1,8 +1,11 @@
+# Ports are published on this computer only: Ollama, the LiteLLM proxy (which holds
+# your provider keys) and the registry have no authentication. BINEX_BIND_ADDRESS=0.0.0.0
+# opens the four agents to the network; set BINEX_AGENT_TOKEN with it.
 services:
   ollama:
     image: ollama/ollama:latest
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:
@@ -14,7 +17,7 @@ services:
   litellm-proxy:
     image: ghcr.io/berriai/litellm:main-latest
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
     environment:
       - OLLAMA_API_BASE=http://ollama:11434
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
@@ -37,7 +40,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       - BINEX_AGENT_TYPE=registry
     healthcheck:
@@ -51,12 +54,13 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "8001:8000"
+      - "${BINEX_BIND_ADDRESS:-127.0.0.1}:8001:8000"
     environment:
       - BINEX_AGENT_TYPE=planner
       - BINEX_LLM_MODEL=openai/ollama/llama3.2
       - BINEX_LLM_API_BASE=http://litellm-proxy:4000
       - BINEX_LLM_API_KEY=sk-fake
+      - BINEX_AGENT_TOKEN=${BINEX_AGENT_TOKEN:-}
     depends_on:
       litellm-proxy:
         condition: service_healthy
@@ -71,12 +75,13 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "8002:8000"
+      - "${BINEX_BIND_ADDRESS:-127.0.0.1}:8002:8000"
     environment:
       - BINEX_AGENT_TYPE=researcher
       - BINEX_LLM_MODEL=openai/ollama/llama3.2
       - BINEX_LLM_API_BASE=http://litellm-proxy:4000
       - BINEX_LLM_API_KEY=sk-fake
+      - BINEX_AGENT_TOKEN=${BINEX_AGENT_TOKEN:-}
     depends_on:
       litellm-proxy:
         condition: service_healthy
@@ -91,12 +96,13 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "8003:8000"
+      - "${BINEX_BIND_ADDRESS:-127.0.0.1}:8003:8000"
     environment:
       - BINEX_AGENT_TYPE=validator
       - BINEX_LLM_MODEL=openai/ollama/llama3.2
       - BINEX_LLM_API_BASE=http://litellm-proxy:4000
       - BINEX_LLM_API_KEY=sk-fake
+      - BINEX_AGENT_TOKEN=${BINEX_AGENT_TOKEN:-}
     depends_on:
       litellm-proxy:
         condition: service_healthy
@@ -111,12 +117,13 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     ports:
-      - "8004:8000"
+      - "${BINEX_BIND_ADDRESS:-127.0.0.1}:8004:8000"
     environment:
       - BINEX_AGENT_TYPE=summarizer
       - BINEX_LLM_MODEL=openai/ollama/llama3.2
       - BINEX_LLM_API_BASE=http://litellm-proxy:4000
       - BINEX_LLM_API_KEY=sk-fake
+      - BINEX_AGENT_TOKEN=${BINEX_AGENT_TOKEN:-}
     depends_on:
       litellm-proxy:
         condition: service_healthy

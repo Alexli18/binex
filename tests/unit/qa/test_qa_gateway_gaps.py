@@ -51,7 +51,7 @@ class TestConfigGaps:
         assert result is not None
         assert isinstance(result, GatewayConfig)
         assert result.port == 8420
-        assert result.host == "0.0.0.0"
+        assert result.host == "127.0.0.1"
 
     def test_cfg_004_fallback_retry_count_zero_boundary(self):
         """retry_count=0 is valid (no retries, only initial attempt)."""

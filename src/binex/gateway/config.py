@@ -97,7 +97,7 @@ class HealthConfig(BaseModel):
 class GatewayConfig(BaseModel):
     """Central gateway configuration loaded from gateway.yaml."""
 
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8420
     auth: AuthConfig | None = None
     agents: list[AgentEntry] = Field(default_factory=list)

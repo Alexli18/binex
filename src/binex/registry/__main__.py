@@ -8,7 +8,7 @@ import uvicorn
 
 
 def main() -> None:
-    host = os.environ.get("BINEX_REGISTRY_HOST", "0.0.0.0")
+    host = os.environ.get("BINEX_REGISTRY_HOST", "127.0.0.1")
     port = int(os.environ.get("BINEX_REGISTRY_PORT", "8000"))
     uvicorn.run("binex.registry.app:app", host=host, port=port)
 

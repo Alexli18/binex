@@ -89,7 +89,8 @@ non-streaming call.
 Communicates with remote agents over the A2A protocol. The remote agent must
 expose `POST /execute` and `GET /health`. When an optional `gateway` parameter
 is provided, requests are routed through the Gateway instead of directly to the
-agent endpoint.
+agent endpoint. A bearer token is sent to the endpoints listed in
+`BINEX_A2A_TOKENS`.
 
 ```python
 class A2AAgentAdapter:

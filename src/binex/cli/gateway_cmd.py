@@ -98,6 +98,13 @@ def _start_server(config_path: str | None, host: str | None, port: int | None) -
     click.echo(f"  Agents: {agent_count} registered")
     click.echo(f"  Health check: every {health_interval}s")
 
+    if config.auth is None and bind_host not in ("127.0.0.1", "localhost", "::1"):
+        click.echo(
+            f"Warning: anyone who can reach {bind_host}:{bind_port} can use the agents. "
+            "Add an 'auth' block to the gateway config.",
+            err=True,
+        )
+
     # Lazy import to avoid pulling in fastapi/uvicorn at CLI load time
     uvicorn = _import_uvicorn()
     app = create_app(config)
