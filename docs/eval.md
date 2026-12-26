@@ -61,7 +61,7 @@ cases:
       min_similarity: 0.90
     asserts:                   # optional — per-case assertions
       - type: contains
-        node: researcher       # optional — default: terminal node(s)
+        node: researcher       # optional — default: terminal node(s), whose output no other node uses
         value: "quantum"
       - type: not_contains
         value: "error"
@@ -175,7 +175,8 @@ The threshold compares the candidate run against its baseline with the same engi
 Options:
   --parallel N          Run N cases (or trials) concurrently (default: 1)
   --json                Output full EvalResult as JSON
-  --format github       Emit GitHub Actions annotations (::error / ::warning)
+  --format github       Emit GitHub Actions annotations (::error / ::warning);
+                        on stderr together with --json
   --strict-baseline     Exit 1 if any case has no baseline
   --trials N            Run each case N times (default: 1)
   --min-pass-rate R     With --trials: share of trials that must pass (0..1, default: 1.0)

@@ -14,6 +14,7 @@ from binex.trace._compare import (
     compare_contents,
     get_artifact_content,
     get_artifact_contents,
+    round_similarity,
 )
 
 
@@ -42,7 +43,7 @@ def _compute_summary(steps: list[dict[str, Any]]) -> dict[str, Any]:
             (s.get("cost_b", 0.0) or 0.0) - (s.get("cost_a", 0.0) or 0.0)
             for s in steps
         ),
-        "content_similarity": round(avg_similarity, 4),
+        "content_similarity": round_similarity(avg_similarity),
     }
 
 

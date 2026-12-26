@@ -128,12 +128,14 @@ async def _cost_simulate(
             sys.exit(1)
 
         cost_records = await execution_store.list_costs(run_id)
-        all_node_ids = {rec.task_id for rec in cost_records}
+        # A judge keeps its own model
+        all_node_ids = {rec.task_id for rec in cost_records if rec.source != "judge"}
 
         if all_nodes_model:
             target_model = all_nodes_model
             swapped = set(all_node_ids)
             downstream: set[str] = set()
+            graph_used = True
         else:
             assert node is not None and model is not None
             if node not in all_node_ids:
@@ -146,13 +148,13 @@ async def _cost_simulate(
             swapped = {node}
             dag = await _load_dag(execution_store, run)
             downstream = _descendants(dag, node) & all_node_ids if dag else set()
+            graph_used = dag is not None
 
         result = simulate(
             cost_records, target_model=target_model,
             swapped_nodes=swapped, downstream_nodes=downstream,
         )
 
-        graph_used = bool(downstream) or bool(all_nodes_model)
         if json_out:
             _print_simulation_json(run_id, result)
         else:

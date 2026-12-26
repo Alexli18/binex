@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import click
+from pydantic import ValidationError
 
 from binex.cli import get_stores, has_rich
 from binex.cli.bisect_format import (
@@ -17,6 +18,7 @@ from binex.cli.bisect_format import (
     _extract_preview,
     _format_diff_line_rich,
     _format_latency,
+    _no_divergence,
     _node_icon,
     _node_word,
     _print_footer_plain,
@@ -211,10 +213,7 @@ async def _run_bisect(
 def _verdict_plain(dp: Any, report: Any) -> None:
     """Print the verdict section in plain text."""
     if dp is None:
-        click.echo(
-            "\u2713 No differences found "
-            "\u2014 runs are identical."
-        )
+        click.echo(f"\u2713 {_no_divergence(report)}")
     elif dp.divergence_type == "status":
         pattern = ""
         if report.error_context:
@@ -305,19 +304,23 @@ def _node_marker_rich(nc: Any, dp: Any, downstream_set: set[str]) -> str:
 
 def _print_node_error_rich(console: Any, nc: Any, report: Any, cont: str) -> None:
     """Print error context for a node in Rich format."""
+    from rich.markup import escape
+
     if (
         report.error_context
         and report.error_context.node_id == nc.node_id
     ):
         console.print(
             f"{cont}\u2514\u2500\u2500 "
-            f"[red]{report.error_context.error_message}"
+            f"[red]{escape(report.error_context.error_message)}"
             f"[/red]"
         )
 
 
 def _print_node_diff_rich(console: Any, nc: Any, cont: str, show_diff: bool) -> None:
     """Print content diff or preview for a node in Rich format."""
+    from rich.markup import escape
+
     if not (nc.content_diff and nc.status == "content_diff"):
         return
     if show_diff:
@@ -330,24 +333,26 @@ def _print_node_diff_rich(console: Any, nc: Any, cont: str, show_diff: bool) -> 
             # Field-change lines carry no unified-diff markers \u2014 they are
             # already one readable line per changed field.
             for line in nc.content_diff:
-                console.print(f"{cont}\u2514\u2500\u2500 [yellow]{line}[/yellow]")
+                console.print(f"{cont}\u2514\u2500\u2500 [yellow]{escape(line)}[/yellow]")
             return
         if good_lines:
             preview = _content_preview("\n".join(good_lines), 100)
             console.print(
                 f"{cont}\u251c\u2500\u2500 "
-                f"[green]good: \"{preview}\"[/green]"
+                f"[green]good: \"{escape(preview)}\"[/green]"
             )
         if bad_lines:
             preview = _content_preview("\n".join(bad_lines), 100)
             console.print(
                 f"{cont}\u2514\u2500\u2500 "
-                f"[red]bad:  \"{preview}\"[/red]"
+                f"[red]bad:  \"{escape(preview)}\"[/red]"
             )
 
 
 def _print_rich(report: Any, show_diff: bool = False) -> None:
     """Print rich formatted bisect output."""
+    from rich.markup import escape
+
     from binex.cli.ui import get_console
 
     console = get_console()
@@ -357,7 +362,7 @@ def _print_rich(report: Any, show_diff: bool = False) -> None:
 
     # Header
     console.print(
-        f"[bold]Bisect:[/bold] {report.workflow_name}"
+        f"[bold]Bisect:[/bold] {escape(report.workflow_name)}"
     )
     console.print(
         f"[cyan]good[/cyan] {report.good_run_id}  vs  "
@@ -424,7 +429,7 @@ Examples:
 @click.option("--baseline", default=None,
               help="Golden run ID for a diff criterion (else assertions only)")
 @click.option("--min-similarity", type=float, default=1.0, show_default=True,
-              help="Content-similarity floor when --baseline is used")
+              help="Content-similarity floor when --baseline is used (0 to 1)")
 @click.option("--max-latency-delta-ms", type=float, default=None,
               help="Latency-growth ceiling when --baseline is used")
 @click.option("--max-cost-delta", type=float, default=None,
@@ -450,12 +455,16 @@ def history_cmd(
     """
     from binex.bisect_history import BisectError
     from binex.eval.golden import EvalThresholds
+    from binex.eval.loader import format_validation_error
 
-    thresholds = EvalThresholds(
-        min_similarity=min_similarity,
-        max_latency_delta_ms=max_latency_delta_ms,
-        max_cost_delta=max_cost_delta,
-    )
+    try:
+        thresholds = EvalThresholds(
+            min_similarity=min_similarity,
+            max_latency_delta_ms=max_latency_delta_ms,
+            max_cost_delta=max_cost_delta,
+        )
+    except ValidationError as exc:
+        raise click.UsageError(format_validation_error(exc)) from exc
     try:
         result = asyncio.run(_run_history(
             workflow, good, bad, _parse_vars(var), baseline, thresholds,

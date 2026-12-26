@@ -7,6 +7,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from binex.trace.debug_report import run_node_specs
+
 if TYPE_CHECKING:
     from binex.models.execution import ExecutionRecord
     from binex.stores.artifact_store import ArtifactStore
@@ -82,7 +84,8 @@ def find_root_cause(
 ) -> RootCause | None:
     """Find the first failed node in topological (DAG) order."""
     failed_by_task: dict[str, ExecutionRecord] = {
-        rec.task_id: rec for rec in records if rec.status.value == "failed"
+        rec.task_id: rec for rec in records
+        if rec.status.value in ("failed", "timed_out")
     }
     if not failed_by_task:
         return None
@@ -107,6 +110,20 @@ def find_root_cause(
 # ---------------------------------------------------------------------------
 # Cascade detection
 # ---------------------------------------------------------------------------
+
+class _SpecGraph:
+    """Which node needs which, from the workflow a run was started with."""
+
+    def __init__(self, specs: dict[str, dict[str, Any]]) -> None:
+        self._specs = specs
+
+    def dependents(self, node_id: str) -> list[str]:
+        node_id = node_id.split("::")[0]  # a worker of a fan-out node
+        return [
+            other for other, spec in self._specs.items()
+            if node_id in ((spec or {}).get("depends_on") or [])
+        ]
+
 
 def detect_cascade(
     root_node_id: str,
@@ -134,8 +151,8 @@ def detect_cascade(
             if nid in visited:
                 continue
             visited.add(nid)
-            st = status_map.get(nid, "")
-            if st in ("failed", "skipped"):
+            # A node without a record never started
+            if status_map.get(nid, "skipped") in ("failed", "timed_out", "skipped"):
                 affected.append(nid)
             for child in dag.dependents(nid):
                 queue.append(child)
@@ -146,7 +163,7 @@ def detect_cascade(
         rec.task_id
         for rec in records
         if rec.task_id != root_node_id
-        and rec.status.value in ("failed", "skipped")
+        and rec.status.value in ("failed", "timed_out", "skipped")
     ]
 
 
@@ -238,21 +255,28 @@ async def diagnose_run(
 
     # Check if there are any failures or skipped nodes
     has_failures = any(
-        rec.status.value in ("failed", "skipped") for rec in records
+        rec.status.value in ("failed", "timed_out", "skipped") for rec in records
     )
-    if not has_failures:
+    if not has_failures and run.status not in ("failed", "over_budget"):
         return DiagnosticReport(run_id=run_id, status="clean")
 
     # Build topological order from record ordering (first to last)
     dag_order = [rec.task_id for rec in records]
 
     root_cause = find_root_cause(records, dag_order)
+    specs = await run_node_specs(exec_store, run)
     affected: list[str] = []
     if root_cause:
-        affected = detect_cascade(root_cause.node_id, records)
+        graph = _SpecGraph(specs) if specs else None
+        affected = detect_cascade(root_cause.node_id, records, graph)
 
     anomalies = detect_latency_anomalies(records)
     recommendations = generate_recommendations(root_cause, anomalies)
+    if run.status == "over_budget":
+        recommendations.insert(0, (
+            f"The run stopped at its budget after ${run.total_cost:.4f}; "
+            f"{run.skipped_nodes} node(s) did not run. Consider {_ADVICE['budget']}."
+        ))
 
     return DiagnosticReport(
         run_id=run_id,

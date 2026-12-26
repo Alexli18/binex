@@ -18,6 +18,9 @@ divergence) while a flipped verdict scored 0.915 (passed as a match).
 from __future__ import annotations
 
 import difflib
+import os.path
+import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -108,6 +111,8 @@ def compare_contents(a: Any, b: Any) -> tuple[float, list[FieldChange] | None]:
         return 1.0, None
     if is_structured(a) and is_structured(b):
         return compare_structured(a, b)
+    if not isinstance(a, str) and not isinstance(b, str) and a is not None and b is not None:
+        return float(a == b), None  # numbers and booleans are not a bit similar
     return content_similarity(stringify(a), stringify(b)), None
 
 
@@ -120,7 +125,7 @@ def stringify(content: Any) -> str | None:
 
 def get_artifact_content(artifacts: list[Artifact]) -> str | None:
     """Concatenated content of *artifacts* as text, or None if there is none."""
-    parts = [str(art.content) for art in artifacts if art.content]
+    parts = [str(art.content) for art in artifacts if art.content is not None]
     return "\n".join(parts) if parts else None
 
 
@@ -131,7 +136,7 @@ def get_artifact_contents(artifacts: list[Artifact]) -> Any:
     that emits multiple artifacts is still compared element-wise. Returns None
     when there is no content.
     """
-    contents = [art.content for art in artifacts if art.content]
+    contents = [art.content for art in artifacts if art.content is not None]
     if not contents:
         return None
     return contents[0] if len(contents) == 1 else contents
@@ -140,12 +145,68 @@ def get_artifact_contents(artifacts: list[Artifact]) -> Any:
 def content_similarity(a: str | None, b: str | None) -> float:
     """Compute similarity ratio between two strings (0.0 to 1.0).
 
-    Handles None values: both None = 1.0, one None = 0.0.
+    Handles None values: both None = 1.0, one None = 0.0. Only equal strings
+    have a similarity of 1.0.
     """
     if a is None and b is None:
         return 1.0
     if a is None or b is None:
         return 0.0
-    if not a and not b:
+    if a == b:
         return 1.0
-    return difflib.SequenceMatcher(None, a, b).ratio()
+    total = len(a) + len(b)
+    return min(2 * _matching_chars(a, b), total - 1) / total
+
+
+# Limits of the exact comparison: pairs of characters, pairs of equal words
+_CHAR_PAIRS = 1_000_000
+_PART_PAIRS = 200_000
+
+
+def _matching_chars(a: str, b: str) -> int:
+    """How many characters *a* and *b* have in common, in order.
+
+    ``SequenceMatcher`` alone is no use on long texts: by default it ignores
+    every character that is frequent, so a table without one of its 200 rows had a
+    similarity of 0.007, and without that shortcut it takes minutes. So long texts
+    are narrowed down to the parts that differ: by the common start and end, then
+    by lines, then by words.
+    """
+    start = len(os.path.commonprefix([a, b]))
+    a, b = a[start:], b[start:]
+    end = len(os.path.commonprefix([a[::-1], b[::-1]]))
+    a, b = a[:len(a) - end], b[:len(b) - end]
+    return start + end + _matching_middle(a, b)
+
+
+def _matching_middle(a: str, b: str) -> int:
+    if len(a) * len(b) <= _CHAR_PAIRS:
+        blocks = difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+        return sum(block.size for block in blocks)
+
+    for pattern in (r".*\n|.+", r"\S+\s*|\s+"):
+        parts_a, parts_b = re.findall(pattern, a), re.findall(pattern, b)
+        count_a, count_b = Counter(parts_a), Counter(parts_b)
+        if sum(n * count_b[part] for part, n in count_a.items()) > _PART_PAIRS:
+            continue  # too repetitive to align in a reasonable time
+        matching = 0
+        replaced: list[tuple[str, str]] = []
+        matcher = difflib.SequenceMatcher(None, parts_a, parts_b, autojunk=False)
+        for tag, a1, a2, b1, b2 in matcher.get_opcodes():
+            if tag == "equal":
+                matching += sum(map(len, parts_a[a1:a2]))
+            elif tag == "replace":
+                replaced.append(("".join(parts_a[a1:a2]), "".join(parts_b[b1:b2])))
+        if matching:
+            return matching + sum(_matching_chars(x, y) for x, y in replaced)
+    # By now the parts are words: count the sequences of three that both have
+    seen_a, seen_b = (Counter(zip(p, p[1:], p[2:])) for p in (parts_a, parts_b))
+    common = (seen_a & seen_b).total()
+    longest = max(seen_a.total(), seen_b.total(), 1)
+    return int(min(len(a), len(b)) * common / longest)
+
+
+def round_similarity(similarity: float) -> float:
+    """Four digits for display, but 1.0 only for contents that are the same."""
+    rounded = round(similarity, 4)
+    return 0.9999 if rounded == 1.0 and similarity < 1.0 else rounded

@@ -30,6 +30,17 @@ def _describe_change(similarity: float | None) -> str:
     return "slightly changed"
 
 
+def _no_divergence(report: Any) -> str:
+    """The verdict on two runs without a divergence: the same, or close enough."""
+    close = [
+        f"{nc.node_id} (similarity {nc.similarity:.4g})" for nc in report.node_map
+        if nc.similarity is not None and nc.similarity < 1.0
+    ]
+    if not close:
+        return "No differences found \u2014 runs are identical."
+    return f"No divergence found. Outputs differ within tolerance: {', '.join(close)}."
+
+
 def _format_latency(ms: int | None) -> str:
     """Format latency for display."""
     if ms is None:
@@ -175,12 +186,13 @@ _FOOTER_COLORS = {
 
 def _render_verdict_rich(console: Any, report: Any, dp: Any) -> None:
     """Render the verdict panel in Rich format."""
+    from rich.markup import escape
+
     from binex.cli.ui import make_panel
 
     if dp is None:
         console.print(make_panel(
-            "[green]\u2713 No differences found "
-            "\u2014 runs are identical.[/green]",
+            f"[green]\u2713 {escape(_no_divergence(report))}[/green]",
             title="Verdict",
         ))
     elif dp.divergence_type == "status":
@@ -207,12 +219,15 @@ def _render_verdict_rich(console: Any, report: Any, dp: Any) -> None:
         )
         if dp.semantic_reason:
             # With --semantic the ratio is not what decided this \u2014 say what did.
-            lines += f"\n  Judge: {dp.semantic_reason}"
+            lines += f"\n  Judge: {escape(dp.semantic_reason)}"
         console.print(make_panel(lines, title="Verdict"))
 
 
 def _format_diff_line_rich(line: str) -> str:
     """Classify a unified diff line and return Rich-formatted string."""
+    from rich.markup import escape
+
+    line = escape(line)
     if line.startswith("+") and not line.startswith("+++"):
         return f"[green]{line}[/green]"
     if line.startswith("-") and not line.startswith("---"):

@@ -81,7 +81,10 @@ async def run_eval(
     from binex.workflow_spec.validator import validate_workflow
 
     thresholds = thresholds or strict_thresholds()
-    spec = load_workflow(workflow_file, user_vars=user_vars or {})
+    try:
+        spec = load_workflow(workflow_file, user_vars=user_vars or {})
+    except (ValueError, OSError) as exc:
+        raise EvalError(str(exc)) from exc
 
     validation_errors = validate_workflow(spec)
     if validation_errors:
@@ -98,10 +101,13 @@ async def run_eval(
         )
         registry = PluginRegistry()
         registry.discover()
-        register_workflow_adapters(
-            orch.dispatcher, spec, gateway_url=gateway_url,
-            plugin_registry=registry,
-        )
+        try:
+            register_workflow_adapters(
+                orch.dispatcher, spec, gateway_url=gateway_url,
+                plugin_registry=registry,
+            )
+        except (ValueError, ImportError) as exc:
+            raise EvalError(str(exc)) from exc
 
         summary = await orch.run_workflow(spec)
         records = await exec_store.list_records(summary.run_id)

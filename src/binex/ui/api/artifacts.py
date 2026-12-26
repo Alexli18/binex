@@ -11,6 +11,7 @@ from binex.cli import get_stores
 from binex.stores.backends.filesystem import FilesystemArtifactStore
 from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
 from binex.stores.backends.sqlite import SqliteExecutionStore
+from binex.stores.run_artifacts import RunArtifacts
 
 router = APIRouter()
 
@@ -33,7 +34,7 @@ async def get_artifacts(run_id: str) -> dict[str, Any]:
     """
     exec_store, art_store = _get_stores()
     try:
-        artifacts = await art_store.list_by_run(run_id)
+        artifacts = await RunArtifacts(exec_store, art_store).of_run(run_id)
         result = []
         for art in artifacts:
             derived = art.lineage.derived_from if art.lineage.derived_from else None
@@ -65,8 +66,7 @@ async def get_artifact_blob(run_id: str, artifact_id: str) -> Response:
     """Serve a binary artifact's raw payload with its mime type (for previews)."""
     exec_store, art_store = _get_stores()
     try:
-        artifacts = await art_store.list_by_run(run_id)
-        art = next((a for a in artifacts if a.id == artifact_id), None)
+        art = await RunArtifacts(exec_store, art_store).find(run_id, artifact_id)
         if art is None:
             raise HTTPException(status_code=404, detail="artifact not found")
         if not is_binary_artifact(art):

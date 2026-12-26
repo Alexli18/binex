@@ -121,7 +121,7 @@ def test_yes_skips_the_prompt_and_judge_clears_the_node(runner: CliRunner):
     result = _invoke(runner, stores, "--semantic", "--yes")
 
     assert result.exit_code == 0
-    assert "No differences" in result.output or "identical" in result.output
+    assert "No divergence found. Outputs differ within tolerance" in result.output
 
 
 def test_without_the_flag_no_judge_and_node_is_flagged(runner: CliRunner):

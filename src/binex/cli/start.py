@@ -35,6 +35,7 @@ from binex.cli.start_ui import (
     _print_file_created,
     _print_step,
 )
+from binex.stores.run_artifacts import RunArtifacts
 
 # ---------------------------------------------------------------------------
 # YAML generation
@@ -204,7 +205,7 @@ async def _execute(workflow_path: str) -> tuple[Any, Any, Any, Any]:
         for rec in records:
             if rec.error:
                 errors.append((rec.task_id, rec.error))
-        all_artifacts = await artifact_store.list_by_run(summary.run_id)
+        all_artifacts = await RunArtifacts(execution_store, artifact_store).of_run(summary.run_id)
         return spec, summary, errors, all_artifacts
     finally:
         await execution_store.close()

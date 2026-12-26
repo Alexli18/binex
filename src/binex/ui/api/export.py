@@ -16,6 +16,7 @@ from binex.cli import get_stores
 from binex.stores.backends.filesystem import FilesystemArtifactStore
 from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
 from binex.stores.backends.sqlite import SqliteExecutionStore
+from binex.stores.run_artifacts import RunArtifacts
 
 router = APIRouter(prefix="/export", tags=["export"])
 
@@ -126,9 +127,9 @@ async def export_data(body: ExportRequest) -> StreamingResponse | JSONResponse:
         artifacts = None
         if body.include_artifacts:
             artifacts = []
+            found = RunArtifacts(exec_store, artifact_store)
             for run in runs:
-                arts = await artifact_store.list_by_run(run.run_id)
-                artifacts.extend(arts)
+                artifacts.extend(await found.of_run(run.run_id))
 
         if body.format == "json":
             data: dict[str, Any] = {

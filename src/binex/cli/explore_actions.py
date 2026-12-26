@@ -19,6 +19,7 @@ from binex.cli.explore_ui import (
     _show_lineage,
 )
 from binex.cli.explore_utils import _short_id, _time_ago
+from binex.stores.run_artifacts import RunArtifacts
 
 
 async def _action_trace(exec_store: Any, run_id: str) -> None:
@@ -147,7 +148,7 @@ async def _action_cost(exec_store: Any, run_id: str) -> None:
 
 async def _action_artifacts(exec_store: Any, art_store: Any, run_id: str) -> None:
     """Artifact sub-browser: list → select → detail + lineage."""
-    artifacts = await art_store.list_by_run(run_id)
+    artifacts = await RunArtifacts(exec_store, art_store).of_run(run_id)
     if not artifacts:
         click.echo(f"  No artifacts for run '{_short_id(run_id)}'.")
         return
@@ -205,11 +206,7 @@ async def _action_node(exec_store: Any, art_store: Any, run_id: str, records: An
         return []
 
     rec = records[idx]
-    artifacts = await art_store.list_by_run(run_id)
-    node_arts = [
-        a for a in artifacts
-        if a.lineage and a.lineage.produced_by == rec.task_id
-    ]
+    node_arts = await RunArtifacts(exec_store, art_store).outputs(rec)
     costs = await exec_store.list_costs(run_id)
     node_total_cost = sum(c.cost for c in costs if c.task_id == rec.task_id)
 

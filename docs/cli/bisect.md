@@ -52,7 +52,7 @@ Every text node whose output differs at all goes to a judge running at temperatu
 
 Structured content never reaches the judge; the field-wise comparison already answers exactly and for free.
 
-The walk stops at the first meaningful divergence. Nodes after it are consequences rather than causes, so they are not judged and are marked `not judged (downstream of divergence)`.
+The walk stops at the first meaningful divergence. Nodes after it are not judged and are marked `not judged (after the divergence)`.
 
 The same hiring pipeline, with and without the flag:
 
@@ -114,6 +114,8 @@ The judge's reason is shown on its own line in the divergence details (`Judge â€
 |---|---|
 | 0 | Success |
 | 1 | Run not found |
+
+Nodes marked `affected` depend on the root cause. A node of an independent branch can differ on its own; it is shown as changed, without the mark.
 
 ## Examples
 

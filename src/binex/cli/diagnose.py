@@ -81,6 +81,7 @@ def _print_plain(report: Any) -> None:
 
 def render_rich(report: Any) -> None:
     """Print rich formatted diagnose output."""
+    from rich.markup import escape
     from rich.table import Table
 
     from binex.cli.ui import get_console, make_panel
@@ -98,7 +99,7 @@ def render_rich(report: Any) -> None:
     if report.root_cause:
         console.print(make_panel(
             f"[bold]Node:[/bold] {report.root_cause.node_id}\n"
-            f"[bold]Error:[/bold] {report.root_cause.error_message}\n"
+            f"[bold]Error:[/bold] {escape(report.root_cause.error_message)}\n"
             f"[bold]Pattern:[/bold] {report.root_cause.pattern}",
             title="Root Cause",
         ))

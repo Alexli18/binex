@@ -34,11 +34,10 @@ def stringify(content: Any) -> str:
         return content
     if content is None:
         return ""
-    if isinstance(content, dict | list):
-        return json.dumps(content)
-    # Scalars: json.dumps keeps `true`/`null` rather than Python's `True`/`None`,
-    # which matters because the text is compared against YAML-authored literals.
-    return json.dumps(content)
+    # Text stays readable: "Москва", not "\\u041c…" (#264). Scalars: json.dumps
+    # keeps `true`/`null` rather than Python's `True`/`None`, which matters because
+    # the text is compared against YAML-authored literals.
+    return json.dumps(content, ensure_ascii=False)
 
 
 def check_contains(content: str, needle: str) -> bool:

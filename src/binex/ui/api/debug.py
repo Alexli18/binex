@@ -10,9 +10,11 @@ from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
 from binex.cli import get_stores
+from binex.models.artifact import Artifact
 from binex.stores.backends.filesystem import FilesystemArtifactStore
 from binex.stores.backends.memory import InMemoryArtifactStore, InMemoryExecutionStore
 from binex.stores.backends.sqlite import SqliteExecutionStore
+from binex.stores.run_artifacts import RunArtifacts
 from binex.trace.debug_report import declares_assertions, run_node_specs
 
 logger = logging.getLogger(__name__)
@@ -79,23 +81,13 @@ async def _load_workflow_node_specs(
     return {}
 
 
-def _index_artifacts(
-    artifacts: Any,
-) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
-    """Index artifacts by producer node and by artifact ID."""
-    arts_by_node: dict[str, list[dict[str, Any]]] = {}
-    arts_by_id: dict[str, dict[str, Any]] = {}
-    for art in artifacts:
-        art_dict = {
-            "id": art.id,
-            "type": art.type,
-            "content": art.content,
-            "produced_by": art.lineage.produced_by,
-        }
-        producer = art.lineage.produced_by
-        arts_by_node.setdefault(producer, []).append(art_dict)
-        arts_by_id[art.id] = art_dict
-    return arts_by_node, arts_by_id
+def _artifact_dict(art: Artifact) -> dict[str, Any]:
+    return {
+        "id": art.id,
+        "type": art.type,
+        "content": art.content,
+        "produced_by": art.lineage.produced_by,
+    }
 
 
 def _resolve_system_prompt(rec: Any, workflow_specs: dict[str, dict[str, Any]]) -> str | None:
@@ -112,18 +104,12 @@ def _resolve_system_prompt(rec: Any, workflow_specs: dict[str, dict[str, Any]]) 
 def _build_node_data(
     rec: Any,
     workflow_specs: dict[str, dict[str, Any]],
-    arts_by_node: dict[str, list[dict[str, Any]]],
-    arts_by_id: dict[str, dict[str, Any]],
+    inputs: list[Artifact],
+    outputs: list[Artifact],
 ) -> dict[str, Any]:
     """Build a single node debug data dict from an execution record."""
     status_str = rec.status.value if hasattr(rec.status, "value") else str(rec.status)
     duration_s = rec.latency_ms / 1000.0 if rec.latency_ms else 0.0
-
-    input_arts = [
-        arts_by_id[ref]
-        for ref in (rec.input_artifact_refs or [])
-        if ref in arts_by_id
-    ]
 
     return {
         "node_id": rec.task_id,
@@ -135,8 +121,8 @@ def _build_node_data(
         "agent": rec.agent_id,
         "system_prompt": _resolve_system_prompt(rec, workflow_specs),
         "model": rec.model,
-        "input_artifacts": input_arts,
-        "artifacts": arts_by_node.get(rec.task_id, []),
+        "input_artifacts": [_artifact_dict(a) for a in inputs],
+        "artifacts": [_artifact_dict(a) for a in outputs],
         # null although declared: this run did not record the results (#181)
         "assertions_declared": declares_assertions(rec, workflow_specs),
         "assertions": None if rec.assertions is None
@@ -174,13 +160,15 @@ async def get_debug(
             )
 
         records = await exec_store.list_records(run_id)
-        artifacts = await art_store.list_by_run(run_id)
+        artifacts = RunArtifacts(exec_store, art_store)
 
         workflow_specs = await _load_workflow_node_specs(run, exec_store)
-        arts_by_node, arts_by_id = _index_artifacts(artifacts)
 
         nodes = [
-            _build_node_data(rec, workflow_specs, arts_by_node, arts_by_id)
+            _build_node_data(
+                rec, workflow_specs,
+                await artifacts.inputs(rec), await artifacts.outputs(rec),
+            )
             for rec in records
         ]
         nodes = _apply_filters(nodes, node, errors_only)

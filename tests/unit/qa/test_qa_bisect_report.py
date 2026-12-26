@@ -93,12 +93,14 @@ async def _setup_divergent() -> tuple[
     await es.create_run(_run("bad", status="failed"))
 
     # Good run records
-    await es.record(_rec("g1", "good", "A", latency_ms=100))
-    await es.record(_rec("g2", "good", "B", latency_ms=200))
-    await es.record(_rec("g3", "good", "C", latency_ms=150))
+    await es.record(_rec("g1", "good", "A", latency_ms=100, output_refs=["a"]))
+    await es.record(_rec(
+        "g2", "good", "B", latency_ms=200, input_refs=["a"], output_refs=["b"],
+    ))
+    await es.record(_rec("g3", "good", "C", latency_ms=150, input_refs=["b"]))
 
     # Bad run records
-    await es.record(_rec("b1", "bad", "A", latency_ms=110))
+    await es.record(_rec("b1", "bad", "A", latency_ms=110, output_refs=["a"]))
     await es.record(_rec(
         "b2", "bad", "B",
         status=TaskStatus.FAILED, latency_ms=30000,

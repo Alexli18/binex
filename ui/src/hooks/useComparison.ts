@@ -117,7 +117,7 @@ export interface BisectNodeStatus {
   content_diff: string | null;
   /** null for text content, [] when structured content is identical. */
   field_changes?: FieldChange[] | null;
-  /** Judge summary, or "not judged (downstream of divergence)". */
+  /** Judge summary, or "not judged (after the divergence)". */
   semantic_verdict?: string | null;
 }
 

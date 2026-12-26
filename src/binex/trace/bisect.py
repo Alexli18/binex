@@ -198,7 +198,7 @@ async def bisect_report(
 
     all_tasks = _ordered_task_ids(good_records, bad_records)
 
-    node_map, divergence, divergence_idx = await _build_node_map(
+    node_map, divergence = await _build_node_map(
         RunArtifacts(exec_store, art_store), all_tasks, good_by_task, bad_by_task, threshold,
         semantic_judge,
     )
@@ -206,11 +206,12 @@ async def bisect_report(
     error_ctx = _build_error_context(divergence, bad_by_task)
 
     downstream: list[str] = []
-    if divergence_idx is not None:
+    if divergence is not None:
+        # Only what depends on the node: another branch can differ on its own (#263)
+        edges = _infer_edges(good_records) | _infer_edges(bad_records)
+        affected = _descendants(divergence.node_id, edges)
         downstream = [
-            nc.node_id
-            for nc in node_map[divergence_idx + 1:]
-            if nc.status != "match"
+            nc.node_id for nc in node_map if nc.status != "match" and nc.node_id in affected
         ]
 
     return BisectReport(
@@ -251,20 +252,19 @@ async def _build_node_map(
     bad_by_task: dict[str, Any],
     threshold: float,
     semantic_judge: Any | None = None,
-) -> tuple[list[NodeComparison], DivergencePoint | None, int | None]:
+) -> tuple[list[NodeComparison], DivergencePoint | None]:
     """Single pass: build node_map and find first divergence point.
 
-    The judge is dropped once a divergence is found: every node after it is a
-    consequence, not the cause, so paying to classify them would be waste. Those
-    nodes still get their text similarity, marked "not judged".
+    The judge is dropped once a divergence is found: the report names the first
+    one, so paying to classify the nodes after it would be waste. Those nodes
+    still get their text similarity, marked "not judged".
     """
     from binex.trace.bisect_compare import _compare_node, _make_divergence
 
     node_map: list[NodeComparison] = []
     divergence: DivergencePoint | None = None
-    divergence_idx: int | None = None
 
-    for i, task_id in enumerate(all_tasks):
+    for task_id in all_tasks:
         comparison = await _compare_node(
             artifacts, task_id,
             good_by_task.get(task_id),
@@ -273,16 +273,15 @@ async def _build_node_map(
             semantic_judge if divergence is None else None,
         )
         if semantic_judge is not None and divergence is not None:
-            comparison.semantic_verdict = "not judged (downstream of divergence)"
+            comparison.semantic_verdict = "not judged (after the divergence)"
         node_map.append(comparison)
 
         if divergence is None and comparison.status != "match":
             divergence = _make_divergence(
                 task_id, comparison, good_by_task, bad_by_task,
             )
-            divergence_idx = i
 
-    return node_map, divergence, divergence_idx
+    return node_map, divergence
 
 
 async def semantic_candidates(
@@ -358,6 +357,19 @@ def _infer_edges(records: list[Any]) -> set[tuple[str, str]]:
             if producer is not None and producer != r.task_id:
                 edges.add((producer, r.task_id))
     return edges
+
+
+def _descendants(node: str, edges: set[tuple[str, str]]) -> set[str]:
+    """The nodes that depend on *node*, directly or not."""
+    found: set[str] = set()
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        for producer, consumer in edges:
+            if producer == current and consumer not in found:
+                found.add(consumer)
+                pending.append(consumer)
+    return found
 
 
 def _topological(nodes: list[str], edges: set[tuple[str, str]]) -> list[str]:
