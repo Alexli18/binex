@@ -423,6 +423,7 @@ Navigate to **Analyze → Eval** in the `binex ui` dashboard to:
 - See per-case pass/fail grid
 - Click a case to expand it: every assert with its status and reason (for `llm_judge`, what the judge said), threshold violations, judge cost, a link to the run and to its diff with the baseline
 - With `--trials`, see each trial separately, and pass@k / pass^k for the suite
+- Make a run (or one trial) the baseline of its case with **Make baseline**, with the same rule as `binex eval bless --run`: a run of another suite or case is refused. Also as `POST /api/v1/eval/baselines` with `suite`, `case_id`, `run_id`
 - Filter executions by suite, and compare two of them on the **Compare** tab
 
 The header shows the same figures as the CLI: pass rate with its 95% interval (a

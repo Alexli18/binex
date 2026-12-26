@@ -13,11 +13,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
 import litellm
 import pytest
+import yaml
 from click.testing import CliRunner
+from fastapi.testclient import TestClient
 
 from binex.cli.main import cli
+from binex.ui.server import create_app
 
 _real = litellm.acompletion
 
@@ -192,6 +196,46 @@ def test_bless_refuses_when_the_latest_execution_has_no_passing_trial(
     assert "no passing run in the latest execution" in result.output
     with sqlite3.connect(store / "binex.db") as con:
         assert con.execute("SELECT count(*) FROM eval_baselines").fetchone() == (0,)
+
+
+def test_bless_from_the_web_follows_the_rules_of_the_cli(tmp_path: Path, store: Path) -> None:
+    """#179: a trial of this suite and case can be blessed, any other run cannot."""
+    suite = _suite(tmp_path)
+    judge, _ = _verdicts(PASS, FAIL)
+    (case,) = json.loads(_run(str(suite), "--trials", "2", "--json", judge=judge).stdout)["cases"]
+    first = case["trials"][0]["run_id"]
+    client = TestClient(create_app())
+
+    def bless(**changed: str) -> httpx.Response:
+        body = {"suite": name, "case_id": case["case_id"], "run_id": first, **changed}
+        return client.post("/api/v1/eval/baselines", json=body)
+
+    def baselines() -> list[dict[str, str]]:
+        return client.get("/api/v1/eval/baselines", params={"suite": name}).json()["baselines"]
+
+    name = yaml.safe_load(suite.read_text())["name"]
+    for changed in ({"run_id": "run_none"}, {"case_id": "other"}, {"suite": "other"}):
+        refused = bless(**changed)
+        assert refused.status_code == 422
+        assert refused.json()["error_code"] == "bless_refused"
+    assert baselines() == []
+
+    assert bless().status_code == 200
+    assert baselines() == [{"case_id": case["case_id"], "run_id": first}]
+
+    # The next execution is compared with the run blessed in the browser.
+    judge, _ = _verdicts(PASS)
+    (again,) = json.loads(_run(str(suite), "--json", judge=judge).stdout)["cases"]
+    assert again["baseline_run_id"] == first
+
+
+def test_bless_refuses_a_foreign_run_unless_forced(tmp_path: Path, store: Path) -> None:
+    suite = str(_suite(tmp_path))
+    refused = CliRunner().invoke(cli, ["eval", "bless", suite, "--run", "run_none"])
+    assert refused.exit_code == 2
+    assert "Use --force to override" in refused.output
+    forced = CliRunner().invoke(cli, ["eval", "bless", suite, "--run", "run_none", "--force"])
+    assert forced.exit_code == 0, forced.output
 
 
 def test_trial_columns_line_up_with_the_header(tmp_path: Path, store: Path) -> None:

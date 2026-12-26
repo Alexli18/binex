@@ -11,6 +11,7 @@ from typing import Any
 import click
 
 from binex.cli import get_stores
+from binex.eval.baselines import BlessRefusedError, bless_run, latest_passing_trial
 from binex.eval.loader import load_suite
 from binex.eval.models import EvalResult
 from binex.eval.runner import run_suite
@@ -507,39 +508,6 @@ def eval_bless(suite: str, case_id: str | None, run_id: str | None, force: bool)
         asyncio.run(exec_store.close())
 
 
-async def latest_passing_trial(
-    exec_store: Any, suite_name: str, case_id: str,
-) -> str | None:
-    """Run to bless for a case, from the latest suite execution that ran it.
-
-    Returns the run id of that execution's last passing trial (#151), ``""``
-    when it had no passing trial, or ``None`` when no stored result covers the
-    case. Results saved before #151 have no ``trials`` and count as one trial:
-    the case run, passing when its verdict was not ``fail``.
-    """
-    for record in await exec_store.list_eval_results(limit=50, suite_name=suite_name):
-        if record["payload"] is None:
-            click.echo(
-                f"Warning: skipping eval execution '{record['id']}': "
-                "its stored result is damaged",
-                err=True,
-            )
-            continue
-        case = next(
-            (c for c in record["payload"].get("cases", []) if c.get("case_id") == case_id),
-            None,
-        )
-        if case is None:
-            continue
-        trials = case.get("trials") or [{
-            "run_id": case.get("run_id"),
-            "outcome": "fail" if case.get("verdict") == "fail" else "pass",
-        }]
-        passing = [t["run_id"] for t in trials if t.get("outcome") == "pass" and t.get("run_id")]
-        return passing[-1] if passing else ""
-    return None
-
-
 async def _bless_async(
     eval_suite: Any,
     case_id: str | None,
@@ -560,21 +528,15 @@ async def _bless_async(
         case_runs = [r for r in suite_runs if r.eval_case_id == case.id]
 
         if run_id:
-            # Find the specific run
-            match = next((r for r in case_runs if r.run_id == run_id), None)
-            if match is None and not force:
-                click.echo(
-                    f"Error: Run '{run_id}' is not tagged with suite='{eval_suite.name}' "
-                    f"case='{case.id}'. Use --force to override.",
-                    err=True,
-                )
-                sys.exit(2)
             chosen_run_id = run_id
         else:
             if not case_runs:
                 click.echo(f"  {case.id}: no tagged runs found, skipping")
                 continue
-            latest = await latest_passing_trial(exec_store, eval_suite.name, case.id)
+            latest = await latest_passing_trial(
+                exec_store, eval_suite.name, case.id,
+                warn=lambda message: click.echo(f"Warning: {message}", err=True),
+            )
             if latest == "":
                 click.echo(
                     f"  {case.id}: no passing run in the latest execution, skipping "
@@ -584,7 +546,14 @@ async def _bless_async(
             # No eval result recorded for this case: the latest run, as before.
             chosen_run_id = latest or case_runs[-1].run_id
 
-        await exec_store.set_baseline(eval_suite.name, case.id, chosen_run_id)
+        try:
+            # Only a run named by the user is checked; the other was chosen by its tags.
+            await bless_run(
+                exec_store, eval_suite.name, case.id, chosen_run_id, force=force or not run_id,
+            )
+        except BlessRefusedError as exc:
+            click.echo(f"Error: {exc}. Use --force to override.", err=True)
+            sys.exit(2)
         click.echo(f"  Blessed {case.id} → {chosen_run_id}")
 
 

@@ -91,6 +91,43 @@ describe('EvalPage (#177)', () => {
   });
 });
 
+describe('EvalPage baselines (#179)', () => {
+  const BASELINES = '/api/v1/eval/baselines?suite=nightly';
+  const setup = () => {
+    const replies: Record<string, Reply> = {
+      [LIST]: { body: { executions: [exec('e1', 'nightly')] } },
+      [`${LIST}/e1`]: { body: {
+        id: 'e1', suite_name: 'nightly', total: 1, failed: 0,
+        cases: [caseResult('c1', { run_id: 'run_new', baseline_run_id: 'run_old' })],
+      } },
+      [BASELINES]: { body: { baselines: [{ case_id: 'c1', run_id: 'run_old' }] } },
+      '/api/v1/eval/baselines': { status: 422, body: { error: 'Run is not tagged' } },
+    };
+    renderPage(replies);
+    return replies;
+  };
+  const posts = () => vi.mocked(fetch).mock.calls.filter(([, options]) => options?.method === 'POST');
+
+  it('blesses a run only after a confirmation, and shows a refusal', async () => {
+    const replies = setup();
+    fireEvent.click(await screen.findByRole('button', { name: 'c1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Make baseline' }));
+    expect(screen.getByText('Compare future runs with this one instead of run_old?')).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Run is not tagged');
+
+    replies['/api/v1/eval/baselines'] = { body: {} };
+    replies[BASELINES] = { body: { baselines: [{ case_id: 'c1', run_id: 'run_new' }] } };
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText('Current baseline')).toBeInTheDocument();
+    expect(screen.getByText(/baseline has changed since this execution/)).toHaveTextContent('run_new');
+    expect(JSON.parse(posts()[1][1]!.body as string))
+      .toEqual({ suite: 'nightly', case_id: 'c1', run_id: 'run_new' });
+  });
+});
+
 describe('EvalPage details (#179)', () => {
   const show = async (result: object, listed = {}) => {
     renderPage({

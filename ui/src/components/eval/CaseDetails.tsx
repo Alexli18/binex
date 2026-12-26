@@ -1,9 +1,12 @@
 import { Link } from 'react-router-dom';
 import { VerdictBadge } from '@/components/common/VerdictBadge';
+import { BlessRun } from './BlessRun';
 import { money } from './format';
+import { useBaselines } from './hooks';
 import type { CaseResult, RunOutcome } from './types';
 
-function RunBlock({ run, baselineRunId }: { run: RunOutcome; baselineRunId: string | null }) {
+function RunBlock({ run, suite, result }: { run: RunOutcome; suite: string; result: CaseResult }) {
+  const baselineRunId = result.baseline_run_id;
   const asserts = run.assert_results ?? [];
   const problems = [...(run.violated_thresholds ?? []), ...(run.error ? [run.error] : [])];
   return (
@@ -17,6 +20,7 @@ function RunBlock({ run, baselineRunId }: { run: RunOutcome; baselineRunId: stri
             Compare with baseline
           </Link>
         )}
+        {run.run_id && <BlessRun suite={suite} caseId={result.case_id} runId={run.run_id} />}
         {run.cost != null && (
           <span className="text-[#80808a]">
             Cost {money(run.cost)}{!!run.judge_cost && `, of which judges ${money(run.judge_cost)}`}
@@ -45,17 +49,24 @@ function RunBlock({ run, baselineRunId }: { run: RunOutcome; baselineRunId: stri
 }
 
 /** Asserts with reasons, and every trial with its own run, for one case. */
-export function CaseDetails({ result }: { result: CaseResult }) {
+export function CaseDetails({ result, suite }: { result: CaseResult; suite: string }) {
   const trials = result.trials ?? [];
-  if (trials.length <= 1) return <RunBlock run={result} baselineRunId={result.baseline_run_id} />;
+  const now = useBaselines(suite).data?.get(result.case_id);
   return (
     <div className="space-y-4">
-      {trials.map((t) => (
+      {now && now !== result.baseline_run_id && (
+        <p className="text-xs text-[#80808a]">
+          {result.baseline_run_id ? 'The baseline has changed since this execution: ' : 'Baseline set after this execution: '}
+          <Link className="text-amber-400 hover:underline" to={`/runs/${now}`}>{now}</Link>
+        </p>
+      )}
+      {trials.length <= 1 && <RunBlock run={result} suite={suite} result={result} />}
+      {trials.length > 1 && trials.map((t) => (
         <section key={t.trial} aria-label={`Trial ${t.trial}`} className="border-l-2 border-[#333338] pl-3">
           <div className="flex items-center gap-2 mb-1.5 text-xs text-[#f0f0f0]">
             Trial {t.trial} <VerdictBadge value={t.outcome} />
           </div>
-          <RunBlock run={t} baselineRunId={result.baseline_run_id} />
+          <RunBlock run={t} suite={suite} result={result} />
         </section>
       ))}
     </div>
