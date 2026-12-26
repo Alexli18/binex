@@ -8,9 +8,13 @@
 
 ### Security
 
-- `docker/docker-compose.yml` (`binex dev`) and `docker/docker-compose.webui.yml` publish their ports on `127.0.0.1` only. Until now every port was open on all interfaces of the host without authentication, among them the Web UI and the LiteLLM proxy, which use your provider keys. `BINEX_BIND_ADDRESS=0.0.0.0` opens the Web UI and the agents again. If you ran one of these files on a host that others can reach, check your provider accounts and consider replacing the keys.
+- `docker/docker-compose.yml` (`binex dev`) and `docker/docker-compose.webui.yml` publish their ports on `127.0.0.1` only. Until now every port was open on all interfaces of the host without authentication. This matters most for the Web UI: whoever reached it could run workflows with your provider keys. If you ran `docker-compose.webui.yml` on a host that others can reach, check your provider accounts and consider replacing the keys. `BINEX_BIND_ADDRESS=0.0.0.0` opens the Web UI and the agents again.
 - `binex gateway` and `python -m binex.registry` listen on `127.0.0.1` by default instead of `0.0.0.0`. **If other hosts use your gateway, set `host` in `gateway.yaml` or pass `--host`.** The gateway warns when it is open to the network without `auth`.
 - The reference agents can require a bearer token (`BINEX_AGENT_TOKEN`). `a2a://` nodes and the gateway send the tokens listed in `BINEX_A2A_TOKENS`, each only to its own agent.
+
+### Fixes
+
+- `binex dev` starts again. The image of the agents could not be built since v0.3.0, because its Dockerfile did not copy `README.md`.
 
 ## v0.11.1
 
