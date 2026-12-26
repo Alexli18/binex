@@ -6,13 +6,16 @@ import asyncio
 import signal
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from binex.scheduler.engine import scan_directory
+from binex.scheduler.models import SchedulerState
 from binex.scheduler.state import DEFAULT_STATE_PATH, load_state, save_state
 
 router = APIRouter(prefix="/scheduler", tags=["scheduler"])
@@ -26,6 +29,22 @@ def _get_state_path() -> Path:
     return DEFAULT_STATE_PATH
 
 
+def _history(state: SchedulerState, limit: int) -> list[dict[str, Any]]:
+    """The last *limit* entries, newest first."""
+    return [
+        {
+            "workflow": e.workflow,
+            "timestamp": e.timestamp.isoformat(),
+            "run_id": e.run_id,
+            "status": e.status,
+            "reason": e.reason,
+            "duration_s": e.duration_s,
+            "cost": e.cost,
+        }
+        for e in reversed(state.history[-limit:])
+    ]
+
+
 @router.get("/status")
 async def scheduler_status() -> JSONResponse:
     """Return scheduler status and discovered workflows."""
@@ -36,7 +55,11 @@ async def scheduler_status() -> JSONResponse:
     pid = _scheduler_process.pid if running and _scheduler_process else None
 
     state = load_state(state_path)
-    workflows = scan_directory(Path("."))
+    workflows = await asyncio.to_thread(scan_directory, Path("."))
+    # The history is in the order of the events, so the last entry of a name wins.
+    last = {e.workflow: e for e in state.history if e.status != "skipped"}
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    today = [e for e in state.history if e.timestamp >= midnight]
 
     return JSONResponse({
         "running": running,
@@ -47,9 +70,18 @@ async def scheduler_status() -> JSONResponse:
                 "path": wf.path,
                 "schedule": wf.schedule,
                 "next_run": wf.next_run.isoformat(),
+                "last_run": last[wf.name].timestamp.isoformat() if wf.name in last else None,
+                "last_status": last[wf.name].status if wf.name in last else None,
             }
             for wf in workflows
         ],
+        "history": _history(state, 50),
+        "stats": {
+            "active_workflows": len(workflows),
+            "runs_today": sum(e.status != "skipped" for e in today),
+            "skipped_today": sum(e.status == "skipped" for e in today),
+            "cost_today": sum(e.cost or 0.0 for e in today),
+        },
         "registered_count": len(state.registered),
     })
 
@@ -58,24 +90,7 @@ async def scheduler_status() -> JSONResponse:
 async def scheduler_history(limit: int = Query(50, ge=1, le=1000)) -> JSONResponse:
     """Return execution/skip history."""
     state_path = _get_state_path()
-    state = load_state(state_path)
-    entries = state.history[-limit:]
-    entries.reverse()
-
-    return JSONResponse({
-        "history": [
-            {
-                "workflow": e.workflow,
-                "timestamp": e.timestamp.isoformat(),
-                "run_id": e.run_id,
-                "status": e.status,
-                "reason": e.reason,
-                "duration_s": e.duration_s,
-                "cost": e.cost,
-            }
-            for e in entries
-        ],
-    })
+    return JSONResponse({"history": _history(load_state(state_path), limit)})
 
 
 class StartRequest(BaseModel):

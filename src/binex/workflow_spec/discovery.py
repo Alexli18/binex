@@ -66,6 +66,12 @@ def scan_workflow_files(base: Path) -> list[str]:
     return scan_yaml_files(base, ("nodes",))
 
 
+def is_excluded(relative: Path) -> bool:
+    """Is this file hidden or in a folder of dependencies, not of the project?"""
+    top = relative.parts[0]
+    return top.startswith(".") or (len(relative.parts) > 1 and top in _EXCLUDED_DIRS)
+
+
 def scan_yaml_files(base: Path, keys: Sequence[str]) -> list[str]:
     """Return relative paths of YAML files with all top-level *keys*.
 
@@ -75,10 +81,7 @@ def scan_yaml_files(base: Path, keys: Sequence[str]) -> list[str]:
     found: list[str] = []
     for p in sorted(base.rglob("*.yaml")):
         rel = str(p.relative_to(base))
-        if rel.startswith("."):
-            continue
-        top_dir = rel.split("/")[0] if "/" in rel else None
-        if top_dir in _EXCLUDED_DIRS:
+        if is_excluded(p.relative_to(base)):
             continue
         if _has_top_level_keys(p, keys):
             found.append(rel)
@@ -145,8 +148,13 @@ def resolve_workflow_path(path: str, base: Path | None = None) -> Path | None:
     if str(resolved).startswith(str(base.resolve())) and resolved.exists():
         return resolved
 
-    # Built-in examples: path may be "examples/simple.yaml"
+    # Built-in examples: path may be "examples/simple.yaml", or the full path
+    # that a run of an example has stored.
     examples_dir = get_examples_dir()
+    if examples_dir and Path(path).is_absolute():
+        resolved = Path(path).resolve()
+        if resolved.is_relative_to(examples_dir.resolve()) and resolved.exists():
+            return resolved
     if examples_dir and path.startswith("examples/"):
         rel = path[len("examples/"):]
         resolved = (examples_dir / rel).resolve()

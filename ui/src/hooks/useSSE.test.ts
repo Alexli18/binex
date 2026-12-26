@@ -193,4 +193,20 @@ describe('useSSE', () => {
     });
     expect(result.current.pendingPrompt).toBeNull();
   });
+
+  it('keeps the questions of nodes that ask at the same time', () => {
+    const { result } = renderHook(() => useSSE('run-1'));
+    const es = MockEventSource.instances[0];
+    const ask = (id: string) => es._emit(
+      'human:prompt_needed',
+      { type: 'human:prompt_needed', prompt_id: id, prompt_type: 'input', node_id: id, message: id, artifacts: [] },
+      id,
+    );
+    act(() => { es._open(); ask('p1'); ask('p2'); });
+    expect(result.current.pendingPrompt).toMatchObject({ prompt_id: 'p1' });
+    act(() => result.current.clearPrompt());
+    expect(result.current.pendingPrompt).toMatchObject({ prompt_id: 'p2' });
+    act(() => result.current.clearPrompt());
+    expect(result.current.pendingPrompt).toBeNull();
+  });
 });

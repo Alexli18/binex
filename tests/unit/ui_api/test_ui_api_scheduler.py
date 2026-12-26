@@ -81,6 +81,8 @@ async def test_status_not_running(client, state_path):
             "path": "/tmp/a.yaml",
             "schedule": "0 2 * * *",
             "next_run": "2026-01-02T02:00:00+00:00",
+            "last_run": None,
+            "last_status": None,
         }
     ]
 

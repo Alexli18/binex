@@ -189,6 +189,8 @@ def create_app(*, dev: bool = False) -> FastAPI:
         # SPA fallback: serve index.html for any GET request that doesn't match /api/*
         @app.get("/{full_path:path}")
         async def spa_fallback(request: Request, full_path: str) -> FileResponse:
+            if full_path.startswith("api/"):  # a page would look like a success
+                raise APIError(404, "not_found", f"No such endpoint: /{full_path}")
             # Try to serve the exact static file first
             file_path = STATIC_DIR / full_path
             if full_path and file_path.is_file():

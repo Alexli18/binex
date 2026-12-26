@@ -1,6 +1,9 @@
 """E2E: Export page — run selection, format toggle, file download."""
 
 
+import json
+import zipfile
+
 import pytest
 from playwright.sync_api import expect
 from tests.e2e_playwright.pages.export_page import ExportFormat, ExportPage
@@ -16,8 +19,12 @@ def test_export_selected_runs(export_page: ExportPage, export_format: ExportForm
 
     download = export_page.download(export_format)
 
-    assert download.suggested_filename == f"binex-export.{export_format.name.lower()}"
-    assert download.path().stat().st_size > 0
+    if export_format is ExportFormat.CSV:
+        assert download.suggested_filename == "binex-export.zip"
+        assert "runs.csv" in zipfile.ZipFile(download.path()).namelist()
+    else:
+        assert download.suggested_filename == "binex-export.json"
+        assert json.loads(download.path().read_text())["runs"]
 
 
 def test_export_last_n(export_page: ExportPage) -> None:

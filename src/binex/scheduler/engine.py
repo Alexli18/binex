@@ -15,6 +15,7 @@ from croniter import croniter  # type: ignore[import-untyped]
 
 from binex.scheduler.models import ScheduledWorkflow, SchedulerState
 from binex.scheduler.state import record_run, record_skip, save_state
+from binex.workflow_spec.discovery import is_excluded
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,8 @@ def scan_directory(directory: Path) -> list[ScheduledWorkflow]:
     results: list[ScheduledWorkflow] = []
     for pattern in ("**/*.yaml", "**/*.yml"):
         for path in directory.rglob(pattern.split("/", 1)[1]):
+            if is_excluded(path.relative_to(directory)):
+                continue
             try:
                 data = yaml.safe_load(path.read_text(encoding="utf-8"))
             except Exception:

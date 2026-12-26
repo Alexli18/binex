@@ -89,10 +89,11 @@ def test_start_on_a_taken_port_says_why_it_failed(client: TestClient) -> None:
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         taken.listen()
-        _write_config(taken.getsockname()[1])
+        port = taken.getsockname()[1]
+        _write_config(port)
         reply = client.post("/api/v1/gateway/start", json={})
-    assert reply.status_code == 502
-    assert "address already in use" in reply.json()["error"]
+    assert reply.status_code == 409
+    assert f"already listens on http://127.0.0.1:{port}" in reply.json()["error"]
     assert client.get("/api/v1/gateway/process-status").json()["running"] is False
 
 

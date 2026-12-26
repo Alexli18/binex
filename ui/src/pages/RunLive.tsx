@@ -241,6 +241,7 @@ export default function RunLive() {
       {/* Human-in-the-loop prompt modal */}
       {pendingPrompt && runId && (
         <HumanPromptModal
+          key={pendingPrompt.prompt_id}
           prompt={pendingPrompt}
           runId={runId}
           onDone={clearPrompt}
@@ -252,6 +253,7 @@ export default function RunLive() {
       {/* CAO agent waiting-for-input modal */}
       {pendingCaoPrompt && (
         <CaoInputModal
+          key={`${pendingCaoPrompt.terminal_id}-${pendingCaoPrompt.prompt_number}`}
           prompt={pendingCaoPrompt}
           onDone={clearCaoPrompt}
           onCancelRun={handleCancel}

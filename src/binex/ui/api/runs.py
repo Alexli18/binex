@@ -513,6 +513,23 @@ async def replay_call_endpoint(
     })
 
 
+@router.get("/{run_id}/previous")
+async def get_previous_run(run_id: str) -> JSONResponse:
+    """The run of the same workflow that started last before this one."""
+    run = await _stored_run(run_id)
+    exec_store, _ = _get_stores()
+    try:
+        earlier = [
+            r for r in await exec_store.list_runs()
+            if r.workflow_name == run.workflow_name and r.started_at < run.started_at
+        ]
+    finally:
+        await exec_store.close()
+    if not earlier:
+        raise APIError(404, "no_previous_run", f"Run '{run_id}' is the first of its workflow")
+    return JSONResponse({"run_id": max(earlier, key=lambda r: r.started_at).run_id})
+
+
 @router.get("/{run_id}/files-changed")
 async def get_files_changed(run_id: str) -> JSONResponse:
     """Per-node file changes from the run's git workspace, if it has one (#75)."""

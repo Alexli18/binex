@@ -98,6 +98,16 @@ async def fetch_agents(target: GatewayTarget) -> list[dict[str, Any]]:
     return agents
 
 
+async def _is_taken(target: GatewayTarget) -> bool:
+    url = httpx.URL(target.url)
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(url.host, url.port), 2)
+    except (OSError, TimeoutError):
+        return False
+    writer.close()
+    return True
+
+
 def _refused(message: str) -> JSONResponse:
     return JSONResponse(status_code=422, content={"error": message})
 
@@ -129,6 +139,10 @@ async def gateway_start(req: GatewayStartRequest) -> JSONResponse:
         cmd.extend(["--port", str(req.port)])
 
     target = GatewayTarget.of(config, req.host, req.port)
+    if await _is_taken(target):
+        return JSONResponse(status_code=409, content={
+            "error": f"Something already listens on {target.url}, perhaps another gateway",
+        })
     # A file, not a pipe: nobody reads a pipe while the gateway runs, and a full one blocks it.
     with tempfile.TemporaryFile() as stderr:
         process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=stderr)

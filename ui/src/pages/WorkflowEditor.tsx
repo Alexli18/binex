@@ -16,6 +16,8 @@ import { api } from '../lib/api';
 import { toast } from 'sonner';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { Input } from '@/components/ui/input';
+import { ErrorState } from '@/components/layout/ErrorState';
+import { LoadingState } from '@/components/layout/LoadingState';
 
 // ---------------------------------------------------------------------------
 // Main orchestrator
@@ -28,7 +30,7 @@ export default function WorkflowEditor() {
   const fileParam = searchParams.get('file');
   const { data: workflows, isLoading: loadingList } = useWorkflows();
   const [selectedPath, setSelectedPath] = useState<string | null>(fileParam);
-  const { data: workflowData } = useWorkflow(selectedPath);
+  const { data: workflowData, error: loadError } = useWorkflow(selectedPath);
   const saveMutation = useSaveWorkflow();
   const { begin: beginRun, isPending: isStarting, dialog: variablesDialog } = useStartRun({
     onError: (message) => toast.error(`Run failed: ${message}`),
@@ -64,6 +66,13 @@ export default function WorkflowEditor() {
   // The text the graph was built from; visual edits are patched into it.
   const baseRef = useRef('');
   const loadedPathRef = useRef<string | null>(null);
+  // The same for rendering: until the file is here there is nothing to edit or save.
+  const [loadedPath, setLoadedPath] = useState<string | null>(null);
+  const markLoaded = useCallback((path: string | null) => {
+    loadedPathRef.current = path;
+    setLoadedPath(path);
+  }, []);
+  const isLoaded = selectedPath === null || loadedPath === selectedPath;
   // Remounts the canvas with a new graph: nodes keep their form state by id.
   const [graphVersion, setGraphVersion] = useState(0);
 
@@ -90,7 +99,7 @@ export default function WorkflowEditor() {
     if (workflowData?.content == null) return;
     const fetched = workflowData.content;
     const samePath = loadedPathRef.current === selectedPath;
-    loadedPathRef.current = selectedPath;
+    markLoaded(selectedPath);
     // A refetch of what we loaded or saved must not discard edits made since.
     if (samePath && fetched === latest.current.originalContent) return;
     setOriginalContent(fetched);
@@ -102,7 +111,7 @@ export default function WorkflowEditor() {
       // The parse error is shown by the debounced effect; there is no graph to edit.
       setMode('yaml');
     }
-  }, [workflowData, selectedPath, showGraph]);
+  }, [workflowData, selectedPath, showGraph, markLoaded]);
 
   // Sync selectedPath with URL query param whenever it changes
   // Also clear stale content so old file data is never shown
@@ -242,13 +251,20 @@ export default function WorkflowEditor() {
 
   const handleSave = useCallback(() => {
     if (!selectedPath) return;
+    if (!isLoaded) {
+      toast.error(`Not saved: ${selectedPath} is not loaded`);
+      return;
+    }
     const content = flushVisual();
     if (content === null) return;
     saveMutation.mutate(
       { path: selectedPath, content },
-      { onSuccess: () => { setOriginalContent(content); toast.success('Workflow saved'); } },
+      {
+        onSuccess: () => { setOriginalContent(content); toast.success('Workflow saved'); },
+        onError: (err) => toast.error(`Not saved: ${err.message}`),
+      },
     );
-  }, [selectedPath, flushVisual, saveMutation]);
+  }, [selectedPath, isLoaded, flushVisual, saveMutation]);
 
   const handleSaveAs = useCallback(
     (path: string) => {
@@ -258,19 +274,26 @@ export default function WorkflowEditor() {
         { path, content },
         {
           onSuccess: () => {
-            loadedPathRef.current = path;
+            markLoaded(path);
             setSelectedPath(path);
             setOriginalContent(content);
             setShowSaveAs(false);
             toast.success('Workflow saved');
           },
+          onError: (err) => toast.error(`Not saved: ${err.message}`),
         },
       );
     },
-    [flushVisual, saveMutation],
+    [flushVisual, saveMutation, markLoaded],
   );
 
   const handleRun = useCallback(async () => {
+    if (!isLoaded) {
+      toast.error(`Not started: ${selectedPath} is not loaded`);
+      return;
+    }
+    const notSaved = (err: unknown) =>
+      toast.error(`Not started, the workflow could not be saved: ${err instanceof Error ? err.message : err}`);
     const content = flushVisual();
     if (content === null) return;
     let pathToRun = selectedPath;
@@ -279,18 +302,18 @@ export default function WorkflowEditor() {
       try {
         await api.put(`/workflows/${tempPath}`, { content });
         pathToRun = tempPath;
-        loadedPathRef.current = tempPath;
+        markLoaded(tempPath);
         setSelectedPath(tempPath);
         setOriginalContent(content);
-      } catch { return; }
+      } catch (err) { notSaved(err); return; }
     } else if (content !== originalContent) {
       try {
         await api.put(`/workflows/${pathToRun}`, { content });
         setOriginalContent(content);
-      } catch { return; }
+      } catch (err) { notSaved(err); return; }
     }
     beginRun({ workflowPath: pathToRun, title: `Run ${pathToRun}` });
-  }, [selectedPath, flushVisual, originalContent, beginRun]);
+  }, [selectedPath, isLoaded, flushVisual, originalContent, beginRun, markLoaded]);
 
   // Keyboard shortcuts: Cmd+S to save, Cmd+Enter to run, Cmd+O to open files
   useKeyboardShortcuts(useMemo(() => [
@@ -361,7 +384,13 @@ export default function WorkflowEditor() {
 
       <WorkflowEditorProvider value={{ mcpServerNames: Object.keys(mcpServers) }}>
       <div className="flex flex-1 min-h-0">
-        {mode === 'visual' ? (
+        {!isLoaded ? (
+          <div className="flex-1 min-w-0 p-6">
+            {loadError
+              ? <ErrorState title={`Could not open ${selectedPath}`} message={loadError.message} />
+              : <LoadingState message="Loading workflow..." />}
+          </div>
+        ) : mode === 'visual' ? (
           <EditorCanvas
             key={graphVersion}
             rfNodes={rfNodes}
@@ -432,7 +461,7 @@ export default function WorkflowEditor() {
                   setSelectedPath(null);
                   setContent('');
                   setOriginalContent('');
-                  loadedPathRef.current = null;
+                  markLoaded(null);
                   showGraph('', yamlToRfGraph(''));
                   setGraphError(null);
                   setMode('visual');
@@ -465,6 +494,7 @@ export default function WorkflowEditor() {
                   onClick={() => {
                     setFilesOpen(false);
                     if (f === selectedPath) return;
+                    markLoaded(null);
                     setSelectedPath(f);
                     setContent('');
                     setOriginalContent('');

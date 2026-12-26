@@ -11,17 +11,22 @@ import { Input } from '@/components/ui/input';
 
 type Mode = 'dsl' | 'template' | 'blank';
 
-const BLANK_YAML = `name: my-workflow
+const BLANK_YAML = `version: 1
+name: my-workflow
 description: A new workflow
 
 nodes:
   step_1:
     agent: "llm://openai/gpt-4o-mini"
-    prompt: "Your prompt here"
+    system_prompt: "Your prompt here"
+    outputs: [result]
 
   step_2:
     agent: "llm://openai/gpt-4o-mini"
-    prompt: "Next step"
+    system_prompt: "Next step"
+    inputs:
+      previous: "\${step_1.result}"
+    outputs: [result]
     depends_on:
       - step_1
 `;

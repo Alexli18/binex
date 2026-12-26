@@ -71,7 +71,7 @@ export default function ExportPage() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `binex-export.${format}`;
+        a.download = format === 'csv' ? 'binex-export.zip' : 'binex-export.json'; // CSV: one file per table
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);

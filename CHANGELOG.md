@@ -19,6 +19,12 @@
 ### Fixes
 
 - The YAML editor of the web UI works without internet access. It downloaded Monaco from a CDN and ran it from there; now Monaco (0.58.0) is part of Binex and loads when the YAML editor is opened. The built UI grows from 2.8 MB to 7.3 MB. (#242)
+- The editor no longer empties a file. Cmd+S while a file was loading, or when it could not be read, saved an empty text over it. A file that cannot be opened now shows the reason, and a failed Save or Run says so instead of doing nothing. Undo stays within the open file. (#252)
+- If several nodes ask for your input at the same time, the live page shows the questions one after another. It kept only the last one, and the run waited for the others until the page was reloaded. (#252)
+- The Scheduler page shows the history, today's numbers and the last run of each workflow. It expected data that the server did not send. The scheduler no longer searches `node_modules`, `.venv` and other dependency folders at the top of the project for workflows. (#252)
+- The "Blank" template sends its prompts to the model. It used a field that Binex ignores. (#252)
+- The Lineage page works for replayed and resumed runs and shows the outputs they reused. (#252)
+- "Compare with previous" works, a CSV export is saved as the `.zip` it is, "Edit" opens the built-in example that was run, and "Start Gateway" says when the port is already in use. An unknown `/api/` address returns 404 instead of the page. (#252)
 - `binex run` no longer warns "--var not referenced in workflow" about a variable that the workflow uses. It looked for the variables after their values had been put in place, and only in `inputs`. (#252)
 - `binex bisect` shows a node that ran in under a millisecond as `0ms`, not as `skipped`. (#252)
 - `binex debug` and the Debug view call a skipped node by its name instead of `<skipped-1>`. Runs without a stored workflow snapshot keep the number. (#252)
