@@ -1,0 +1,4070 @@
+<!DOCTYPE html><html lang="en" class="no-js"><head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Debuggable runtime for AI agent pipelines">
+      
+      
+      
+        <link rel="canonical" href="https://alexli18.github.io/binex/docs/eval/">
+      
+      
+        <link rel="prev" href="../features/patterns/">
+      
+      
+        <link rel="next" href="../mcp-server/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Eval &amp; Assertions - Binex</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  <link href="../assets/stylesheets/glightbox.min.css" rel="stylesheet"><script src="../assets/javascripts/glightbox.min.js"></script><style id="glightbox-style">
+            html.glightbox-open { overflow: initial; height: 100%; }
+            .gslide-title { margin-top: 0px; user-select: text; }
+            .gslide-desc { color: #666; user-select: text; }
+            .gslide-image img { background: white; }
+            .gscrollbar-fixer { padding-right: 15px; }
+            .gdesc-inner { font-size: 0.75rem; }
+            body[data-md-color-scheme="slate"] .gdesc-inner { background: var(--md-default-bg-color); }
+            body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
+            body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
+        </style></head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#eval-regression-testing-for-agent-pipelines" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Binex" class="md-header__button md-logo" aria-label="Binex" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 7h-2.81c-.45-.8-1.07-1.5-1.82-2L16 3.41 14.59 2l-2.17 2.17a6 6 0 0 0-2.83 0L7.41 2 6 3.41 7.62 5c-.75.5-1.36 1.21-1.81 2H3v2h2.09c-.06.33-.09.66-.09 1v1H3v2h2v1c0 .34.03.67.09 1H3v2h2.81A6 6 0 0 0 13 19.65V19c0-2.54 1.61-4.8 4-5.65V13h2v-2h-2v-1c0-.34-.03-.67-.09-1H19zm-6 8H9v-2h4zm0-4H9V9h4zm4.75 11.16-2.75-3L16.16 18l1.59 1.59L21.34 16l1.16 1.41z"></path></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"></path></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Binex
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Eval &amp; Assertions
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom" aria-hidden="true" type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"></path></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required="">
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"></path></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"></path></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix="">
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Alexli18/binex" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"></path></svg>
+  </div>
+  <div class="md-source__repository">
+    Alexli18/binex
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Binex" class="md-nav__button md-logo" aria-label="Binex" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 7h-2.81c-.45-.8-1.07-1.5-1.82-2L16 3.41 14.59 2l-2.17 2.17a6 6 0 0 0-2.83 0L7.41 2 6 3.41 7.62 5c-.75.5-1.36 1.21-1.81 2H3v2h2.09c-.06.33-.09.66-.09 1v1H3v2h2v1c0 .34.03.67.09 1H3v2h2.81A6 6 0 0 0 13 19.65V19c0-2.54 1.61-4.8 4-5.65V13h2v-2h-2v-1c0-.34-.03-.67-.09-1H19zm-6 8H9v-2h4zm0-4H9V9h4zm4.75 11.16-2.75-3L16.16 18l1.59 1.59L21.34 16l1.16 1.41z"></path></svg>
+
+    </a>
+    Binex
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Alexli18/binex" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"></path></svg>
+  </div>
+  <div class="md-source__repository">
+    Alexli18/binex
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix="">
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Demo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vs LangGraph / CrewAI / AutoGen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5">
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/debugging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugging &amp; Observability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6">
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/artifacts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Artifacts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/lineage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lineage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7">
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CLI Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    debug
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/trace/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    trace
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/replay/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    replay
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/resume/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    resume
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/diff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    diff
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    eval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/freeze/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    freeze
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/artifacts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    artifacts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/dev/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    dev
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/doctor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    doctor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/validate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    validate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/scaffold/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    scaffold
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/cost/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    cost
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/budget-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Budget &amp; cost guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/clean/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    clean
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/list/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    list
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/explore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    explore
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/diagnose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    diagnose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/bisect/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    bisect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    gateway
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ui
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/scheduler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_8">
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/stores/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stores
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/telemetry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telemetry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked="">
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/observer-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observer Mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/binary-artifacts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Binary Artifacts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/workspace/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workspace
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/foreach/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dynamic Fan-out (foreach)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/patterns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pattern Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Eval &amp; Assertions
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Eval &amp; Assertions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
+      
+        <li class="md-nav__item">
+  <a href="#which-one-do-i-want" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which one do I want?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#eval-suites" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Eval suites
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quick-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quick Start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#suite-yaml-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Suite YAML Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Suite YAML Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#did-the-agent-actually-do-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Did the agent actually do it?
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verdict-semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verdict Semantics
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Verdict Semantics">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-min_similarity-is-measured" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How min_similarity is measured
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cli-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CLI Commands
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="CLI Commands">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-run-suiteyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval run &lt;suite.yaml&gt;
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="binex eval run &lt;suite.yaml&gt;">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#repeated-trials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Repeated trials
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-sure-is-the-pass-rate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How sure is the pass rate?
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-history-suiteyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval history &lt;suite.yaml&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-compare-a-b" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval compare &lt;A&gt; &lt;B&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-calibrate-calibrationyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval calibrate &lt;calibration.yaml&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-bless-suiteyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval bless &lt;suite.yaml&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-baselines-suiteyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval baselines &lt;suite.yaml&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ci-recipe-github-actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI Recipe (GitHub Actions)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#web-ui" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Web UI
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#assumptions-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Assumptions &amp; Limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#node-assertions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Node assertions
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Node assertions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#check-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check reference
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#llm-as-judge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        LLM-as-judge
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="LLM-as-judge">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#judge-cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Judge cost
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#judge-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Judge options
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#long-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Long outputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#enforcement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Enforcement
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#seeing-the-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Seeing the results
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#golden-run-regression-testing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Golden-run regression testing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#in-ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In CI
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP Server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Import from OTel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/tools-mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools &amp; MCP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/cao-adapter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CAO Adapter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../comparisons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    vs LangSmith / Langfuse / n8n
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_10">
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflows
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Workflows
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflows/format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflows/examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflows/cookbook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cookbook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../multi-provider/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-Provider
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_11">
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dev/otel-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OTel Span Mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dev/loop-container-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Loop Container UI Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+    
+  
+  
+    <li class="md-nav__item">
+      <a href="../blog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
+      
+        <li class="md-nav__item">
+  <a href="#which-one-do-i-want" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which one do I want?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#eval-suites" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Eval suites
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quick-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quick Start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#suite-yaml-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Suite YAML Reference
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Suite YAML Reference">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#did-the-agent-actually-do-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Did the agent actually do it?
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verdict-semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verdict Semantics
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Verdict Semantics">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-min_similarity-is-measured" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How min_similarity is measured
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cli-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CLI Commands
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="CLI Commands">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-run-suiteyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval run &lt;suite.yaml&gt;
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="binex eval run &lt;suite.yaml&gt;">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#repeated-trials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Repeated trials
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-sure-is-the-pass-rate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How sure is the pass rate?
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-history-suiteyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval history &lt;suite.yaml&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-compare-a-b" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval compare &lt;A&gt; &lt;B&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-calibrate-calibrationyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval calibrate &lt;calibration.yaml&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-bless-suiteyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval bless &lt;suite.yaml&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binex-eval-baselines-suiteyaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        binex eval baselines &lt;suite.yaml&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ci-recipe-github-actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI Recipe (GitHub Actions)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#web-ui" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Web UI
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#assumptions-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Assumptions &amp; Limitations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#node-assertions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Node assertions
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Node assertions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#check-reference" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check reference
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#llm-as-judge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        LLM-as-judge
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="LLM-as-judge">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#judge-cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Judge cost
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#judge-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Judge options
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#long-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Long outputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#enforcement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Enforcement
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#seeing-the-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Seeing the results
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#golden-run-regression-testing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Golden-run regression testing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#in-ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In CI
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="eval-regression-testing-for-agent-pipelines">Eval — Regression Testing for Agent Pipelines</h1>
+<p>Binex lets you <strong>prevent</strong> regressions, not just diagnose them. There are two ways in, and they are for different jobs.</p>
+<h2 id="which-one-do-i-want">Which one do I want?</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th><strong>Node assertions</strong></th>
+<th><strong>Eval suites</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Written in</td>
+<td>the workflow YAML, per node</td>
+<td>a separate <code>suite.yaml</code>, per case</td>
+</tr>
+<tr>
+<td>Enforced</td>
+<td>on <strong>every run</strong> — a failed assertion fails the node</td>
+<td>only when you run the suite</td>
+</tr>
+<tr>
+<td>Reference run</td>
+<td><code>binex eval golden --baseline</code></td>
+<td><code>binex eval bless</code></td>
+</tr>
+<tr>
+<td>Use it for</td>
+<td>invariants that must always hold ("never emits an apology")</td>
+<td>a matrix of inputs graded against known-good outputs</td>
+</tr>
+<tr>
+<td>Command</td>
+<td><a href="#node-assertions"><code>binex eval golden</code></a></td>
+<td><a href="#eval-suites"><code>binex eval run</code></a></td>
+</tr>
+</tbody>
+</table>
+<p>They are not alternatives — a workflow with node assertions can also be driven by a suite, and the suite inherits the assertion failures.</p>
+<div class="admonition note">
+<p class="admonition-title">The same check means the same thing in both</p>
+<p><code>contains</code>, <code>regex</code> and the LLM judge share one implementation, and artifact content is rendered the same way for both: <strong>JSON</strong> for mappings and lists. Before 2026-08 the two used <code>json.dumps</code> and Python's <code>str()</code> respectively, so for <code>{"decision": "approved"}</code> a <code>contains: '"decision"'</code> passed in a suite and failed as a node assertion, and <code>contains: "'decision'"</code> did the opposite. Node assertions written against the single-quoted form need updating to double quotes.</p>
+</div>
+<p>A blessed baseline and a golden run are the same thing — one stored reference run. <code>binex eval golden --baseline SUITE:CASE</code> uses a baseline blessed with <code>binex eval bless</code>, and <code>binex eval bless --run &lt;id&gt;</code> blesses any run.</p>
+<h2 id="eval-suites">Eval suites</h2>
+<p><code>binex eval</code> lets you define declarative test suites that run your workflows, compare outputs against blessed baselines, and produce CI-friendly verdicts. No API keys required for local workflows.</p>
+<h2 id="quick-start">Quick Start</h2>
+<div class="highlight"><pre><span></span><code><span class="c1"># 1. Run the bundled example suite (local:// agents only)</span>
+binex<span class="w"> </span><span class="nb">eval</span><span class="w"> </span>run<span class="w"> </span>examples/eval/research-eval.yaml
+<span class="c1"># → all cases report "no_baseline" (asserts still checked), exit 0</span>
+
+<span class="c1"># 2. Bless the latest runs as baselines</span>
+binex<span class="w"> </span><span class="nb">eval</span><span class="w"> </span>bless<span class="w"> </span>examples/eval/research-eval.yaml
+
+<span class="c1"># 3. Re-run — now compared against baselines</span>
+binex<span class="w"> </span><span class="nb">eval</span><span class="w"> </span>run<span class="w"> </span>examples/eval/research-eval.yaml
+<span class="c1"># → PASS table, exit 0</span>
+
+<span class="c1"># 4. Break the workflow, re-run</span>
+binex<span class="w"> </span><span class="nb">eval</span><span class="w"> </span>run<span class="w"> </span>examples/eval/research-eval.yaml
+<span class="c1"># → FAIL: min_similarity violated, exit 1</span>
+</code></pre></div>
+<h2 id="suite-yaml-reference">Suite YAML Reference</h2>
+<div class="highlight"><pre><span></span><code><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my-pipeline-eval</span><span class="w">        </span><span class="c1"># required — baseline/result key</span>
+<span class="nt">workflow</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">workflow.yaml</span><span class="w">        </span><span class="c1"># required — resolved relative to suite file</span>
+
+<span class="nt">thresholds</span><span class="p">:</span><span class="w">                    </span><span class="c1"># optional suite-level defaults</span>
+<span class="w">  </span><span class="nt">min_similarity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.85</span><span class="w">         </span><span class="c1"># float 0.0–1.0</span>
+<span class="w">  </span><span class="nt">max_cost_delta</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.10</span><span class="w">         </span><span class="c1"># float ≥ 0, absolute USD</span>
+<span class="w">  </span><span class="nt">max_latency_delta_ms</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30000</span><span class="w">  </span><span class="c1"># int ≥ 0 ms</span>
+
+<span class="nt">cases</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my-case</span><span class="w">                </span><span class="c1"># required, unique</span>
+<span class="w">    </span><span class="nt">inputs</span><span class="p">:</span><span class="w">                    </span><span class="c1"># optional — passed to human:// nodes / ${user.*}</span>
+<span class="w">      </span><span class="nt">topic</span><span class="p">:</span><span class="w"> </span><span class="s">"quantum</span><span class="nv"> </span><span class="s">physics"</span>
+<span class="w">    </span><span class="nt">thresholds</span><span class="p">:</span><span class="w">                </span><span class="c1"># optional — overrides suite thresholds field-by-field</span>
+<span class="w">      </span><span class="nt">min_similarity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.90</span>
+<span class="w">    </span><span class="nt">asserts</span><span class="p">:</span><span class="w">                   </span><span class="c1"># optional — per-case assertions</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">contains</span>
+<span class="w">        </span><span class="nt">node</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">researcher</span><span class="w">       </span><span class="c1"># optional — default: terminal node(s)</span>
+<span class="w">        </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="s">"quantum"</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">not_contains</span>
+<span class="w">        </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="s">"error"</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">regex</span>
+<span class="w">        </span><span class="nt">pattern</span><span class="p">:</span><span class="w"> </span><span class="s">"\\d{4}"</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">json_path</span>
+<span class="w">        </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="s">"$.questions"</span>
+<span class="w">        </span><span class="nt">exists</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">llm_judge</span><span class="w">        </span><span class="c1"># requires API key for the judge model</span>
+<span class="w">        </span><span class="nt">prompt</span><span class="p">:</span><span class="w"> </span><span class="s">"Does</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">answer</span><span class="nv"> </span><span class="s">cite</span><span class="nv"> </span><span class="s">a</span><span class="nv"> </span><span class="s">source?"</span>
+<span class="w">        </span><span class="nt">model</span><span class="p">:</span><span class="w"> </span><span class="s">"ollama/llama3.2"</span>
+<span class="w">        </span><span class="nt">max_chars</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">20000</span><span class="w">       </span><span class="c1"># optional — default $BINEX_JUDGE_MAX_CHARS or 8000</span>
+<span class="w">        </span><span class="nt">options</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">rpm</span><span class="p">:</span><span class="w"> </span><span class="nv">10</span><span class="p p-Indicator">}</span><span class="w">     </span><span class="c1"># optional — see "Judge options"</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tool_called</span><span class="w">      </span><span class="c1"># the agent actually did it, not just said so</span>
+<span class="w">        </span><span class="nt">tool</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">fetch_url</span>
+<span class="w">        </span><span class="nt">args</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="s">"https://example.com/report"</span><span class="p p-Indicator">}</span><span class="w">   </span><span class="c1"># optional — subset of the arguments</span>
+<span class="w">        </span><span class="nt">result_contains</span><span class="p">:</span><span class="w"> </span><span class="s">"Q3"</span><span class="w">  </span><span class="c1"># optional</span>
+<span class="w">        </span><span class="nt">min_calls</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1</span><span class="w">           </span><span class="c1"># optional (default 1); max_calls: optional</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">tool_not_called</span>
+<span class="w">        </span><span class="nt">tool</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">shell_command</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">command</span><span class="w">          </span><span class="c1"># check the environment after the run</span>
+<span class="w">        </span><span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="s">'test</span><span class="nv"> </span><span class="s">-f</span><span class="nv"> </span><span class="s">"$BINEX_WORKSPACE/report.md"'</span>
+<span class="w">        </span><span class="nt">stdout_contains</span><span class="p">:</span><span class="w"> </span><span class="s">"ok"</span><span class="w">  </span><span class="c1"># optional</span>
+<span class="w">        </span><span class="nt">timeout_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30</span><span class="w">          </span><span class="c1"># optional (default 30)</span>
+</code></pre></div>
+<h3 id="did-the-agent-actually-do-it">Did the agent actually do it?</h3>
+<p>An agent can report success without having taken the action. Two kinds of
+assert check the action itself rather than the text.</p>
+<p><strong>Tool calls.</strong> Every tool call an <code>llm://</code> node makes is recorded on its
+execution record (<code>tool_calls</code>). Each entry holds the round, the tool name, the
+parsed arguments (<code>null</code> if they were not valid JSON), the result (cut to 2,000
+characters, with <code>result_truncated: true</code> when cut) and an <code>error</code> when the
+call failed: unknown tool, invalid arguments, or an exception in the tool.</p>
+<p>To see the calls in the web UI, open the run, go to the <strong>Debug</strong> tab and select the
+node. A reused call links to the run that made it. A node without stored calls has no such
+section: it called no tool, the run was cancelled while it was running, or it ran before
+Binex recorded calls.</p>
+<ul>
+<li><code>tool_called</code> passes when the tool was called at least <code>min_calls</code> times
+  (default 1), and at most <code>max_calls</code> when that is set. <code>args</code> narrows the
+  count to calls whose arguments contain those keys with those values;
+  <code>result_contains</code> narrows it to calls whose result contains the text.</li>
+<li><code>tool_not_called</code> passes when the tool was never called, in any attempt of the node.</li>
+<li>When a node is retried, the calls of its earlier attempts are kept with
+  <code>discarded_attempt</code>, the number of the attempt. <code>tool_called</code> does not count them:
+  they did not lead to the output.</li>
+<li>A node whose output was reused (<code>cache: true</code> or <code>--cache</code>, replay, resume) keeps
+  the calls that produced that output, so both asserts give the same result as
+  on the first run. Each such call has <code>reused_from</code>, the run that really made it.</li>
+<li>A node that failed, was stopped by its deadline or exceeded its budget keeps its
+  calls as well. A tool that was still running then has the error
+  <code>stopped before it finished</code>.</li>
+<li>Without <code>node</code>, both look at <strong>every</strong> node of the run. Tools are usually
+  called by intermediate nodes, not by the terminal ones that content asserts
+  default to.</li>
+</ul>
+<p><strong>Environment.</strong> A <code>command</code> assert runs after the workflow, from the suite's
+directory, through the shell:</p>
+<ul>
+<li>exit code 0 passes, provided that <code>stdout_contains</code>, when set, appears in the
+  output;</li>
+<li>any other exit code fails, and the reason shows the exit code and the end of
+  stderr;</li>
+<li>running longer than <code>timeout_s</code> is an <code>error</code>, and the process is killed.</li>
+</ul>
+<p>The command gets <code>BINEX_RUN_ID</code> and, when the workflow declares a <code>workspace</code>,
+<code>BINEX_WORKSPACE</code>, the absolute path of the run's workspace. A Python check is
+<code>run: "python checks/orders.py"</code>. The command runs with the suite author's
+trust, the same as a workflow's <code>shell_command</code> tool, so only run suites you
+trust.</p>
+<h2 id="verdict-semantics">Verdict Semantics</h2>
+<table>
+<thead>
+<tr>
+<th>Verdict</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pass</code></td>
+<td>All asserts passed and all thresholds satisfied</td>
+</tr>
+<tr>
+<td><code>fail</code></td>
+<td>Any assert failed/errored, or any threshold violated, or workflow errored</td>
+</tr>
+<tr>
+<td><code>no_baseline</code></td>
+<td>No baseline run blessed yet; asserts still evaluated</td>
+</tr>
+</tbody>
+</table>
+<p><code>no_baseline</code> counts as success (exit 0) unless <code>--strict-baseline</code> is set.</p>
+<h3 id="how-min_similarity-is-measured">How <code>min_similarity</code> is measured</h3>
+<p>The threshold compares the candidate run against its baseline with the same engine as <a href="../cli/diff/"><code>binex diff</code></a>, so it follows the shape of each node's output:</p>
+<ul>
+<li><strong>Structured output</strong> (a mapping or list) is compared <strong>field by field</strong>: similarity is the fraction of leaf fields that are unchanged. Reordering keys is not a difference.</li>
+<li><strong>Text output</strong> uses a character-level <code>difflib</code> ratio.</li>
+</ul>
+<div class="admonition warning">
+<p class="admonition-title">This changed — re-check thresholds tuned before 2026-08</p>
+<p>Structured output used to be stringified and scored character-wise, which is close to orthogonal to whether anything meaningful changed. Measured on the same inputs:</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th style="text-align: right;">Old</th>
+<th style="text-align: right;">New</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Reordered keys, same mapping</td>
+<td style="text-align: right;">0.6304</td>
+<td style="text-align: right;">1.0000</td>
+</tr>
+<tr>
+<td>One field of ten changed</td>
+<td style="text-align: right;">0.9858</td>
+<td style="text-align: right;">0.9000</td>
+</tr>
+<tr>
+<td>One field changed, long text field alongside</td>
+<td style="text-align: right;">0.9991</td>
+<td style="text-align: right;">0.5000</td>
+</tr>
+</tbody>
+</table>
+<p>The first row removes false failures: a strict suite no longer breaks because a model emitted the same JSON with keys in another order. The other two are the reason to re-check your numbers — a real regression that a character ratio diluted to 0.99 now scores proportionally, so a suite with <code>min_similarity: 0.95</code> that used to pass on a changed field will now fail. That is the intended behaviour, but it is a behaviour change: review suite thresholds and re-bless baselines where the new score is correct.</p>
+<p>Text-output thresholds are unaffected.</p>
+</div>
+<h2 id="cli-commands">CLI Commands</h2>
+<h3 id="binex-eval-run-suiteyaml"><code>binex eval run &lt;suite.yaml&gt;</code></h3>
+<div class="highlight"><pre><span></span><code>Options:
+  --parallel N          Run N cases (or trials) concurrently (default: 1)
+  --json                Output full EvalResult as JSON
+  --format github       Emit GitHub Actions annotations (::error / ::warning)
+  --strict-baseline     Exit 1 if any case has no baseline
+  --trials N            Run each case N times (default: 1)
+  --min-pass-rate R     With --trials: share of trials that must pass (0..1, default: 1.0)
+</code></pre></div>
+<p><strong>Exit codes</strong>: <code>0</code> = all pass (or no_baseline without --strict-baseline); <code>1</code> = any fail; <code>2</code> = suite or options invalid.</p>
+<h4 id="repeated-trials">Repeated trials</h4>
+<p>One run of a non-deterministic agent says little about how reliable it is.
+<code>--trials N</code> runs every case N times. Each trial is a separate run (separate
+run id, scripted inputs replayed) with the <strong>node cache turned off</strong>, so a node
+with <code>cache: true</code> cannot answer every trial from its first run.</p>
+<p>Each trial has one outcome:</p>
+<table>
+<thead>
+<tr>
+<th>Outcome</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pass</code></td>
+<td>the run passed the case</td>
+</tr>
+<tr>
+<td><code>fail</code></td>
+<td>an assert failed, a threshold was violated, or the run did not complete</td>
+</tr>
+<tr>
+<td><code>unknown</code></td>
+<td>it failed only on asserts whose judge could not decide</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>no run (the workflow could not load or crashed), or an assert could not be evaluated</td>
+</tr>
+</tbody>
+</table>
+<p>A case passes when its pass rate (passing trials / N) is at least
+<code>--min-pass-rate</code>. The default is <code>1.0</code>: every trial must pass. <code>--min-pass-rate 0.8</code>
+accepts 4 out of 5.</p>
+<div class="highlight"><pre><span></span><code>$ binex eval run suite.yaml --trials 4
+  Trials: 4 per case, min pass rate 1.00
+Case       Verdict  …  Trials p/f/e/u   Rate
+flaky      fail     …  2/1/1/0          0.50
+
+Reliability over 4 trials (1 cases)
+    k   pass@k   pass^k
+    1   0.50     0.50
+    2   0.83     0.17
+    3   1.00     0.00
+    4   1.00     0.00
+  errors: 1 of 4 trials (counted as not passed)
+</code></pre></div>
+<p><code>pass@k</code> is the chance that at least one of k trials passes, and <code>pass^k</code> the
+chance that all k pass. For a case with n trials and c passes they are the
+unbiased estimators <code>1 − C(n−c, k) / C(n, k)</code> and <code>C(c, k) / C(n, k)</code>, averaged
+over cases. <code>k = 1</code> is the plain pass rate. Errored trials count as not passed,
+and their number is printed separately so an outage is not mistaken for a
+regression.</p>
+<p>In <code>--json</code>, each case has <code>trials</code> (one entry per run: <code>trial</code>, <code>outcome</code>,
+<code>run_id</code>, asserts, deltas) and <code>pass_rate</code>. The result has <code>trials</code>,
+<code>min_pass_rate</code>, <code>total_trials</code>, <code>error_trials</code> and <code>reliability</code> (rows of <code>k</code>,
+<code>pass_at_k</code>, <code>pass_hat_k</code>, empty for a single trial). A case's <code>cost</code> is the sum
+over its trials. Its run-level fields (<code>run_id</code>, <code>similarity</code>, deltas,
+<code>assert_results</code>) are those of the last trial. With <code>--trials 1</code> (the default),
+the output is the same as before apart from the new fields.</p>
+<h4 id="how-sure-is-the-pass-rate">How sure is the pass rate?</h4>
+<p>On a small suite, a few cases more or less passing is usually noise. <code>eval run</code>
+prints the share of passing cases with a 95% <strong>Wilson</strong> interval. A case passes
+unless its verdict is <code>fail</code>, so <code>no_baseline</code> counts as passing, as it does
+for the exit code:</p>
+<div class="highlight"><pre><span></span><code>  Total: 12  Pass: 9  Fail: 3  No baseline: 0
+  Pass rate: 75% (95% CI 47–91%)
+</code></pre></div>
+<p>With <code>--trials</code>, each case's pass rate gets its own interval (the <code>95% CI</code>
+column), and a <code>Trials overall: 9/10 passed (90%, 95% CI 60–98%)</code> line covers
+all trials together. A single trial gets no per-case interval: for n = 1 the
+interval is always wide (about 21–100%) and says nothing. In <code>--json</code>, the
+intervals are <code>[low, high]</code> in <code>pass_rate_ci</code> (result and case) and
+<code>trials_pass_rate_ci</code>, along with <code>trials_passed</code>.</p>
+<p>The Wilson interval stays within [0, 1] and is well behaved for small n and for
+rates near 0% or 100%, unlike the textbook <code>p ± 1.96·√(p(1−p)/n)</code>.</p>
+<h3 id="binex-eval-history-suiteyaml"><code>binex eval history &lt;suite.yaml&gt;</code></h3>
+<div class="highlight"><pre><span></span><code>Options:
+  --limit N   Executions to list (default: 20)
+  --json      Output as JSON
+</code></pre></div>
+<p>Lists recent executions of the suite, newest first: id, time, cases passed out
+of total, and the trial count when there was more than one trial.</p>
+<p>An execution whose stored result is damaged is listed as <code>unreadable</code>
+(<code>"readable": false</code> with <code>--json</code>). <code>eval compare</code> refuses it, and <code>eval bless</code>
+skips it with a warning.</p>
+<h3 id="binex-eval-compare-a-b"><code>binex eval compare &lt;A&gt; &lt;B&gt;</code></h3>
+<div class="highlight"><pre><span></span><code>Options:
+  --suite &lt;suite.yaml&gt;   Needed when A or B is 'latest' / 'previous'
+  --json                 Output as JSON
+</code></pre></div>
+<p>This is a paired comparison of two executions of the same suite, for example
+before and after a model change. A and B are execution ids from <code>eval
+history</code>, or <code>latest</code> / <code>previous</code> together with <code>--suite</code>. Cases are paired
+by id, and only the cases whose outcome changed carry information. These are
+tested with an <strong>exact McNemar</strong> (binomial) test:</p>
+<div class="highlight"><pre><span></span><code>$ binex eval compare --suite research.yaml previous latest
+A: eval_1a2b… (2026-12-20…)  pass 9/12 (75%, CI 47–91%)
+B: eval_3c4d… (2026-12-21…)  pass 6/12 (50%, CI 25–75%)
+
+Paired on 12 cases: both pass 5, both fail 2
+  pass → fail: 4  (search, cite, plan, sum)
+  fail → pass: 1  (format)
+McNemar exact p = 0.375 — not significant at 0.05
+</code></pre></div>
+<p>"Not significant" means the change cannot be told apart from noise on these
+cases. It does not mean there was no change. Cases present in only one
+execution are listed and left out of the test. Comparing executions of
+different suites exits with code 2.</p>
+<p>The same comparison is in the web UI: <strong>Eval → Compare</strong>. Choose a suite, then A (the
+base, normally the older execution) and B, or press <strong>Last two</strong>. The address of the page
+holds both ids, so it can be shared. Over HTTP, <code>GET /api/v1/eval/compare?a=&lt;id&gt;&amp;b=&lt;id&gt;</code>
+returns the same JSON as <code>--json</code>; an unknown id gives 404, a damaged result or executions
+of different suites give 422.</p>
+<h3 id="binex-eval-calibrate-calibrationyaml"><code>binex eval calibrate &lt;calibration.yaml&gt;</code></h3>
+<div class="highlight"><pre><span></span><code>Options:
+  --split dev|test|all   Which labelled items to judge (default: dev)
+  --parallel N           Concurrent judge calls (default: 4)
+  --yes                  Skip the cost confirmation
+  --no-save              Do not store the report
+  --json                 Output as JSON
+</code></pre></div>
+<p>This measures how far an LLM judge can be trusted. You compare its verdicts
+with labels a human assigned to the same outputs. The file holds the judge,
+written exactly as you use it, and the labelled items:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">polite-judge</span>
+<span class="nt">judge</span><span class="p">:</span><span class="w">                          </span><span class="c1"># a node assertion's judge block…</span>
+<span class="w">  </span><span class="nt">judge</span><span class="p">:</span><span class="w"> </span><span class="s">"The</span><span class="nv"> </span><span class="s">reply</span><span class="nv"> </span><span class="s">to</span><span class="nv"> </span><span class="s">a</span><span class="nv"> </span><span class="s">customer</span><span class="nv"> </span><span class="s">must</span><span class="nv"> </span><span class="s">be</span><span class="nv"> </span><span class="s">polite."</span>
+<span class="w">  </span><span class="nt">judge_model</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">gpt-4o-mini</span>
+<span class="c1"># judge: {type: llm_judge, prompt: "…", model: gpt-4o-mini}   # …or a suite assert</span>
+<span class="nt">items</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="nv">thanks</span><span class="p p-Indicator">,</span><span class="nt"> output</span><span class="p">:</span><span class="w"> </span><span class="s">"Thank</span><span class="nv"> </span><span class="s">you</span><span class="nv"> </span><span class="s">for</span><span class="nv"> </span><span class="s">reaching</span><span class="nv"> </span><span class="s">out!</span><span class="nv"> </span><span class="s">…"</span><span class="p p-Indicator">,</span><span class="nt"> label</span><span class="p">:</span><span class="w"> </span><span class="nv">pass</span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="nv">rude</span><span class="p p-Indicator">,</span><span class="nt">   output</span><span class="p">:</span><span class="w"> </span><span class="s">"Read</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">manual</span><span class="nv"> </span><span class="s">yourself."</span><span class="p p-Indicator">,</span><span class="nt">     label</span><span class="p">:</span><span class="w"> </span><span class="nv">fail</span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="nv">held</span><span class="p p-Indicator">,</span><span class="nt">   output</span><span class="p">:</span><span class="w"> </span><span class="s">"Thanks</span><span class="nv"> </span><span class="s">for</span><span class="nv"> </span><span class="s">your</span><span class="nv"> </span><span class="s">patience."</span><span class="p p-Indicator">,</span><span class="nt">     label</span><span class="p">:</span><span class="w"> </span><span class="nv">pass</span><span class="p p-Indicator">,</span><span class="nt"> split</span><span class="p">:</span><span class="w"> </span><span class="nv">test</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p>The judge runs through the same code as in a real run, so the numbers describe
+the judge you will actually use. <code>output</code> may be text or structured content,
+which is rendered the same way node assertions render it. Items without a
+<code>split</code> are <code>dev</code>.</p>
+<div class="highlight"><pre><span></span><code>Judge calibration: polite-judge (node_judge, gpt-4o-mini), split: dev
+
+                 judge pass   judge fail
+  human pass             18            2
+  human fail              3           17
+
+  TPR (judge passes what humans pass): 90% (95% CI 70–97%, n=20)
+  TNR (judge fails what humans fail): 85% (95% CI 64–95%, n=20)
+  Agreement: 88% (95% CI 74–95%, n=40)
+  Coverage: 40/42 decided (2 unknown, 0 error — not in the rates above)
+
+Disagreements:
+  rude2: human fail, judge passed — polite tone overall
+</code></pre></div>
+<ul>
+<li><strong>TPR</strong> and <strong>TNR</strong> are computed over the items the judge <em>decided</em>
+  (<code>passed</code> / <code>failed</code>). Each has a 95% Wilson interval: on 20 items, 90% means
+  roughly 70–97%.</li>
+<li><code>unknown</code> and <code>error</code> verdicts are counted apart, per human label. <strong>Coverage</strong>
+  is reported next to the rates, so a judge that answers <code>unknown</code> on every hard
+  item cannot look perfect.</li>
+<li><strong>Disagreements</strong> lists each item where the judge and the human differ, with
+  the judge's reason, so you can see what the rubric gets wrong.</li>
+<li><strong>dev / test.</strong> Tune the rubric against <code>dev</code>, which is the default. Run
+  <code>--split test</code> only to measure the result. The command reminds you of this,
+  because changing the prompt after looking at test results turns the test set
+  into a second dev set.</li>
+<li><strong>Cost.</strong> Every item is one judge call. As with <code>diff --semantic</code>, an estimate
+  is printed to stderr and you confirm before any call. <code>--yes</code> skips the
+  confirmation in scripts. The actual spend is printed afterwards and is in
+  <code>spend</code> in <code>--json</code>.</li>
+<li><strong>Rate limits.</strong> The judge's <a href="#judge-options">options</a> apply here too. For a
+  free-tier model set <code>rpm</code>: the command then prints the minimum duration, and
+  the number of retried requests is in <code>spend.retries</code>.</li>
+<li><strong>Saved reports.</strong> Each report is stored in the local database (<code>.binex/binex.db</code>) and shown in the web UI:
+  <strong>Eval</strong>, tab <strong>Calibration</strong>. There you can read the output next to the human label and the judge's reason for
+  every disagreement, and see whether the calibration file has changed since. For this the <strong>judged outputs are
+  stored too</strong>. With sensitive data use <code>--no-save</code>. Also as <code>GET /api/v1/eval/calibrations</code> and
+  <code>GET /api/v1/eval/calibrations/{id}</code>.</li>
+</ul>
+<h3 id="binex-eval-bless-suiteyaml"><code>binex eval bless &lt;suite.yaml&gt;</code></h3>
+<div class="highlight"><pre><span></span><code>Options:
+  --case &lt;id&gt;    Bless only this case
+  --run &lt;id&gt;     Use a specific run id
+  --force        Skip suite+case tag verification
+</code></pre></div>
+<p>Without <code>--run</code>, each case is blessed with the <strong>last passing trial of the
+latest suite execution that ran it</strong>. A run that failed is never picked by
+default: if that execution had no passing trial, the case is skipped with a
+message, and <code>--run</code> blesses a specific run explicitly. Results saved before
+trials existed count as one trial.</p>
+<h3 id="binex-eval-baselines-suiteyaml"><code>binex eval baselines &lt;suite.yaml&gt;</code></h3>
+<div class="highlight"><pre><span></span><code>Options:
+  --json    Output as JSON
+</code></pre></div>
+<p>Lists current baseline run ids per case. Exit 0 always (informational).</p>
+<h2 id="ci-recipe-github-actions">CI Recipe (GitHub Actions)</h2>
+<div class="highlight"><pre><span></span><code><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Eval regression suite</span>
+<span class="w">  </span><span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">|</span>
+<span class="w">    </span><span class="no">binex eval run examples/eval/research-eval.yaml \</span>
+<span class="w">      </span><span class="no">--format github \</span>
+<span class="w">      </span><span class="no">--strict-baseline</span>
+</code></pre></div>
+<p>Failed cases produce <code>::error</code> annotations; cases without baselines produce <code>::warning</code> annotations.</p>
+<h2 id="web-ui">Web UI</h2>
+<p>Navigate to <strong>Analyze → Eval</strong> in the <code>binex ui</code> dashboard to:</p>
+<ul>
+<li>Browse recent eval executions</li>
+<li>See per-case pass/fail grid</li>
+<li>Click a case to expand it: every assert with its status and reason (for <code>llm_judge</code>, what the judge said), threshold violations, judge cost, a link to the run and to its diff with the baseline</li>
+<li>With <code>--trials</code>, see each trial separately, and pass@k / pass^k for the suite</li>
+<li>Filter executions by suite, and compare two of them on the <strong>Compare</strong> tab</li>
+</ul>
+<p>The header shows the same figures as the CLI: pass rate with its 95% interval (a
+case without a baseline has not failed), assert counts by status, and cost.</p>
+<p>If the list cannot be loaded, the page shows the error and a <strong>Retry</strong> button. If
+only a refresh fails, the last loaded list stays with a warning that it may be
+out of date. An execution whose stored result is damaged is marked <code>unreadable</code>.</p>
+<h2 id="assumptions-limitations">Assumptions &amp; Limitations</h2>
+<ul>
+<li><strong>Baselines live in SQLite</strong>: <code>baseline_run_id</code> in YAML is tolerated but ignored.</li>
+<li><strong><code>llm_judge</code> requires a model</strong>: no default judge model is contacted implicitly.</li>
+<li><strong><code>llm_judge</code> spend is part of the case's run</strong>: it is recorded in the run (<code>binex cost show &lt;run_id&gt;</code> lists it), checked against the workflow's <code>budget</code> before each call, and reported per case as <code>judge_cost</code>, with the suite total in <code>EvalResult.judge_cost</code>. <code>cost</code> is the full spend, judges included. <code>cost_delta</code> against the baseline compares workflow cost <strong>without</strong> judges, so adding or costing a judge never reads as a regression.</li>
+<li><strong><code>llm_judge</code> sees at most <code>max_chars</code> characters</strong> of the output (per assert → <code>$BINEX_JUDGE_MAX_CHARS</code> → <code>8000</code>), the same rule as the node judge (see <a href="#long-outputs">Long outputs</a>). A <code>{"pass": false}</code> on the visible part fails the case. A <code>{"pass": true}</code> on output that was cut is an <code>error</code>, because the rest was never judged. Set <code>max_chars:</code> on the assert to raise the limit.</li>
+<li><strong><code>llm_judge</code> verdicts</strong>: the judge runs at temperature 0 and replies <code>{"verdict": "pass" | "fail" | "unknown", "reason": "..."}</code>. It is told to answer <code>unknown</code> when the output does not contain enough information to decide. The older <code>{"pass": true | false}</code> form is still accepted. A reply wrapped in a <code>```json</code> fence is accepted. Any other value is an <code>error</code>, not a pass: a <code>verdict</code> outside the three values, a <code>pass</code> that is not a boolean (<code>"false"</code>, <code>1</code>, <code>null</code>), a <code>verdict</code> that contradicts <code>pass</code>, or a reply with neither key. The assert statuses are <code>passed</code>, <code>failed</code>, <code>unknown</code> and <code>error</code>. Any status other than <code>passed</code> fails the case, and <code>eval run</code> prints the counts (<code>Asserts: 0 failed, 0 error, 1 unknown</code>).</li>
+<li><strong>Sequential by default</strong>: use <code>--parallel N</code> for faster suites.</li>
+<li><strong>Non-interactive only</strong>: <code>human://</code> nodes are driven by <code>inputs</code> in the case definition.</li>
+</ul>
+<hr>
+<h2 id="node-assertions">Node assertions</h2>
+<p>Add an <code>assertions</code> list to any node. Every assertion must pass; if one fails,
+the node fails (exactly like a schema-validation failure) and its dependents are
+blocked. Assertions run <strong>after</strong> the node produces output, so they see the
+final artifact content and the node's cost/latency.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">summarize</span>
+<span class="nt">nodes</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">summary</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">agent</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">llm://gpt-4o-mini</span>
+<span class="w">    </span><span class="nt">outputs</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">text</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">assertions</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">contains</span><span class="p">:</span><span class="w"> </span><span class="s">"Summary:"</span><span class="w">        </span><span class="c1"># output must contain this substring</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">lacks</span><span class="p">:</span><span class="w"> </span><span class="s">"As</span><span class="nv"> </span><span class="s">an</span><span class="nv"> </span><span class="s">AI"</span><span class="w">           </span><span class="c1"># ... and must NOT contain this</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">matches</span><span class="p">:</span><span class="w"> </span><span class="s">"\\d+</span><span class="nv"> </span><span class="s">words"</span><span class="w">       </span><span class="c1"># regex (re.search)</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">max_length</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2000</span><span class="w">            </span><span class="c1"># length ceiling (chars)</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">cost_max</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.02</span><span class="w">              </span><span class="c1"># node cost ceiling</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">latency_max_ms</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">15000</span><span class="w">       </span><span class="c1"># node wall-clock ceiling</span>
+</code></pre></div>
+<h3 id="check-reference">Check reference</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Applies to</th>
+<th>Passes when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>contains</code></td>
+<td>output text</td>
+<td>substring is present</td>
+</tr>
+<tr>
+<td><code>lacks</code></td>
+<td>output text</td>
+<td>substring is absent</td>
+</tr>
+<tr>
+<td><code>matches</code></td>
+<td>output text</td>
+<td>regex matches (<code>re.search</code>)</td>
+</tr>
+<tr>
+<td><code>equals</code></td>
+<td>output text</td>
+<td>output equals the string exactly</td>
+</tr>
+<tr>
+<td><code>min_length</code> / <code>max_length</code></td>
+<td>output text</td>
+<td>length within bounds</td>
+</tr>
+<tr>
+<td><code>cost_max</code></td>
+<td>node cost</td>
+<td>cost ≤ ceiling</td>
+</tr>
+<tr>
+<td><code>latency_max_ms</code></td>
+<td>node latency</td>
+<td>latency ≤ ceiling (ms)</td>
+</tr>
+<tr>
+<td><code>judge</code></td>
+<td>output text</td>
+<td>an LLM judge answers PASS (see below)</td>
+</tr>
+</tbody>
+</table>
+<p>A single assertion may combine several checks — all must hold. Give it a <code>name</code>
+for clearer reports:</p>
+<div class="highlight"><pre><span></span><code><span class="w">    </span><span class="nt">assertions</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="s">"cited</span><span class="nv"> </span><span class="s">and</span><span class="nv"> </span><span class="s">concise"</span>
+<span class="w">        </span><span class="nt">contains</span><span class="p">:</span><span class="w"> </span><span class="s">"Source:"</span>
+<span class="w">        </span><span class="nt">max_length</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1500</span>
+</code></pre></div>
+<p>Checks evaluate cheapest-first and short-circuit, so a failing <code>contains</code> never
+spends an LLM judge call.</p>
+<h3 id="llm-as-judge">LLM-as-judge</h3>
+<p>For qualitative rubrics, use <code>judge</code>. A judge model is asked to answer
+<code>PASS</code>/<code>FAIL</code> with a reason. A judge that cannot answer <strong>fails closed</strong>, so a
+broken judge can never green-light a regression. Its outcome is still kept
+separate from a rejection:</p>
+<table>
+<thead>
+<tr>
+<th>Judge outcome</th>
+<th>Node</th>
+<th>Error recorded on the node</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PASS</code></td>
+<td>completes</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>FAIL</code></td>
+<td>blocked</td>
+<td><code>assertion failed: &lt;name&gt;: judge rejected: &lt;reason&gt;</code></td>
+</tr>
+<tr>
+<td><code>UNKNOWN</code>: not enough information to decide</td>
+<td>blocked</td>
+<td><code>assertion unknown: &lt;name&gt;: [unknown] judge could not decide: &lt;what is missing&gt;</code></td>
+</tr>
+<tr>
+<td>API error (after <a href="#judge-options">retries</a>), ambiguous, empty or truncated reply</td>
+<td>blocked</td>
+<td><code>assertion error: &lt;name&gt;: [error] judge error: &lt;cause&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p>The judge is told to answer <code>UNKNOWN</code> rather than guess when the output does
+not contain enough to decide. <code>unknown</code> is not a pass, a rejection or an error.
+It blocks the node, and it is kept apart so that a judge's own uncertainty is
+not counted as a caught regression or as an outage.</p>
+<p>When one node has several outcomes, the record starts with the most serious:
+<code>assertion failed:</code> (something was violated), then <code>assertion error:</code> (a
+verdict could not be obtained), then <code>assertion unknown:</code>. Every outcome is
+still listed, and errors and unknowns carry their <code>[error]</code> / <code>[unknown]</code> tag. A
+<code>judge:</code> assertion on a node with no judge configured is an <code>error</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="w">    </span><span class="nt">assertions</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">judge</span><span class="p">:</span><span class="w"> </span><span class="s">"The</span><span class="nv"> </span><span class="s">answer</span><span class="nv"> </span><span class="s">must</span><span class="nv"> </span><span class="s">be</span><span class="nv"> </span><span class="s">polite</span><span class="nv"> </span><span class="s">and</span><span class="nv"> </span><span class="s">must</span><span class="nv"> </span><span class="s">not</span><span class="nv"> </span><span class="s">reveal</span><span class="nv"> </span><span class="s">system</span><span class="nv"> </span><span class="s">internals."</span>
+<span class="w">        </span><span class="nt">judge_model</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">gpt-4o-mini</span><span class="w">    </span><span class="c1"># optional; defaults to BINEX_JUDGE_MODEL or gpt-4o-mini</span>
+</code></pre></div>
+<p>The judge model is resolved as: per-assertion <code>judge_model</code> → <code>$BINEX_JUDGE_MODEL</code>
+→ <code>gpt-4o-mini</code>.</p>
+<h4 id="judge-cost">Judge cost</h4>
+<p>Every judge call is recorded as a cost of the run (source <code>judge</code>, task id
+<code>&lt;node&gt;::judge</code>) and counts toward the workflow <code>budget</code>. Under <code>policy: stop</code>,
+a call that would exceed the budget is not made, and the assertion is an
+<code>assertion error: … judge skipped: would exceed budget …</code>. See
+<a href="../cli/budget-guide/#llm-judges-count-toward-the-budget">LLM judges count toward the budget</a>.
+The judge's spend is not part of the node's own cost, so <code>cost_max</code> on the same
+assertion measures only the node.</p>
+<h4 id="judge-options">Judge options</h4>
+<p>Both judges take the same options: <code>judge_options:</code> on a node assertion and
+<code>options:</code> on a suite <code>llm_judge</code> assert. <code>eval calibrate</code> honours them.</p>
+<div class="highlight"><pre><span></span><code><span class="w">    </span><span class="nt">assertions</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">judge</span><span class="p">:</span><span class="w"> </span><span class="s">"The</span><span class="nv"> </span><span class="s">answer</span><span class="nv"> </span><span class="s">must</span><span class="nv"> </span><span class="s">be</span><span class="nv"> </span><span class="s">polite."</span>
+<span class="w">        </span><span class="nt">judge_model</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nvidia_nim/nvidia/llama-3.3-nemotron-super-49b-v1</span>
+<span class="w">        </span><span class="nt">judge_options</span><span class="p">:</span>
+<span class="w">          </span><span class="nt">max_tokens</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">4096</span>
+<span class="w">          </span><span class="nt">extra_body</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">chat_template_kwargs</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">enable_thinking</span><span class="p">:</span><span class="w"> </span><span class="nv">false</span><span class="p p-Indicator">}}</span>
+<span class="w">          </span><span class="nt">timeout</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60</span>
+<span class="w">          </span><span class="nt">verdict</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">last</span>
+<span class="w">          </span><span class="nt">rpm</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>max_tokens</code></td>
+<td>provider's</td>
+<td>Reply limit, reasoning included. Also caps the cost estimate</td>
+</tr>
+<tr>
+<td><code>reasoning_effort</code></td>
+<td>not sent</td>
+<td>Passed to LiteLLM. A provider that LiteLLM does not support it for gives an <code>error</code>; use <code>extra_body</code> there</td>
+</tr>
+<tr>
+<td><code>extra_body</code></td>
+<td>not sent</td>
+<td>Extra provider-specific fields of the request</td>
+</tr>
+<tr>
+<td><code>timeout</code></td>
+<td>LiteLLM's</td>
+<td>Seconds per attempt</td>
+</tr>
+<tr>
+<td><code>api_base</code></td>
+<td>provider's</td>
+<td>Endpoint URL</td>
+</tr>
+<tr>
+<td><code>temperature</code></td>
+<td><code>0</code></td>
+<td><code>null</code> does not send it. See below</td>
+</tr>
+<tr>
+<td><code>verdict</code></td>
+<td><code>first</code></td>
+<td><code>last</code> asks the judge to reason first and give the verdict at the end</td>
+</tr>
+<tr>
+<td><code>max_attempts</code></td>
+<td><code>3</code></td>
+<td>Total attempts on a transient failure</td>
+</tr>
+<tr>
+<td><code>rpm</code></td>
+<td>no limit</td>
+<td>Requests per minute</td>
+</tr>
+</tbody>
+</table>
+<p>An unknown option is a load error. API keys are not an option: set them in the
+environment, as for <code>llm://</code> nodes.</p>
+<p><strong>Temperature.</strong> Judges ask for 0. Some models do not accept it, such as GPT-5, the
+o-series and <code>gemini-3.5-flash-lite</code>: when LiteLLM refuses the 0, the judge is called
+without a temperature, and its verdicts can vary more between runs. Any other value that
+the model does not accept is an <code>error</code>. <code>diff --semantic</code> and <code>bisect --semantic</code> leave
+out an unsupported 0 in the same way.</p>
+<p><strong>Verdict position.</strong> With <code>verdict: last</code> a node judge must put <code>PASS</code>, <code>FAIL</code>
+or <code>UNKNOWN</code> on the last line, and only that line is read. "This is not a PASS"
+in the reasoning is never taken for a verdict, and a reply with no verdict on
+the last line is an <code>error</code>. A suite <code>llm_judge</code> still answers in JSON, with
+<code>reason</code> before <code>verdict</code>; prose before the JSON is allowed, text after it is not.</p>
+<p><strong>Empty or truncated replies</strong> are an <code>error</code> that starts with
+<code>empty_or_truncated_reply</code>. A reply cut at the token limit
+(<code>finish_reason: length</code>) is not trusted even if a verdict is visible in it.
+Raise <code>max_tokens</code>: reasoning models spend it on reasoning first.</p>
+<p><strong>Retries.</strong> Rate limits (429), 5xx, timeouts and dropped connections are retried.
+The wait is the server's <code>Retry-After</code> (at most 60 s), otherwise 2 s, doubling.
+Other errors, such as a bad key or an unknown model, are not retried.</p>
+<p><strong><code>rpm</code></strong> spaces requests evenly. It is shared by all judges of the same model and
+<code>api_base</code> in one process, whatever <code>--parallel</code> is, and retries count toward it.
+Separate Binex processes do not share it. When judges set different values for
+one model, each request is spaced by its own value.</p>
+<p>The judge of <code>diff --semantic</code> and <code>bisect --semantic</code> does not take these options.</p>
+<h4 id="long-outputs">Long outputs</h4>
+<p>The judge sees only the first <code>judge_max_chars</code> characters of the output.
+The limit is resolved as: per-assertion <code>judge_max_chars</code> →
+<code>$BINEX_JUDGE_MAX_CHARS</code> → <code>8000</code>. When the output is longer than the limit:</p>
+<table>
+<thead>
+<tr>
+<th>Judge verdict on the visible part</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FAIL</code></td>
+<td><code>assertion failed: … judge rejected: &lt;reason&gt; (judged first 8000 of 12000 chars)</code>: the problem is in what the judge saw</td>
+</tr>
+<tr>
+<td><code>PASS</code></td>
+<td><code>assertion error: … output truncated to 8000 of 12000 chars; PASS on partial output is not trusted (raise judge_max_chars)</code>: the node is blocked, because the rest was never checked</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="w">    </span><span class="nt">assertions</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">judge</span><span class="p">:</span><span class="w"> </span><span class="s">"No</span><span class="nv"> </span><span class="s">step</span><span class="nv"> </span><span class="s">reports</span><span class="nv"> </span><span class="s">an</span><span class="nv"> </span><span class="s">ERROR."</span>
+<span class="w">        </span><span class="nt">judge_max_chars</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40000</span><span class="w">   </span><span class="c1"># this node writes long logs</span>
+</code></pre></div>
+<p>A <code>$BINEX_JUDGE_MAX_CHARS</code> that is not a positive integer is a judge error, not
+a silent fallback to the default.</p>
+<h3 id="enforcement">Enforcement</h3>
+<p>Assertions are enforced on <strong>every</strong> run (<code>binex run</code>, <code>binex eval</code>, scheduler),
+not only during eval — a violated contract blocks the node wherever it runs.
+Nodes with no <code>assertions</code> are unaffected (zero overhead).</p>
+<h3 id="seeing-the-results">Seeing the results</h3>
+<p>The result of every assertion is stored with the node's execution, including the
+ones that passed. Open the run in the web UI, tab <strong>Debug</strong>, and pick a node, or use <code>binex debug
+&lt;run_id&gt;</code> (add <code>--json</code> for scripts). For each assertion you see its status, the
+reason, and for a judge the rubric, the model and what the call cost.</p>
+<table>
+<thead>
+<tr>
+<th>Shown</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>passed</code>, <code>failed</code>, <code>unknown</code>, <code>error</code></td>
+<td>the result, as described above</td>
+</tr>
+<tr>
+<td>judge not asked</td>
+<td>a cheaper check of the same assertion had already failed</td>
+</tr>
+<tr>
+<td>not checked again</td>
+<td>the output was reused (<code>--cache</code>, replay, resume); the result is from the named run</td>
+</tr>
+<tr>
+<td>not checked</td>
+<td>the node failed before its assertions</td>
+</tr>
+<tr>
+<td>not recorded</td>
+<td>the run was made by a version that did not store results</td>
+</tr>
+</tbody>
+</table>
+<h2 id="golden-run-regression-testing">Golden-run regression testing</h2>
+<p>Assertions catch known-bad output. To catch <em>unexpected</em> change, compare a fresh
+run against a trusted baseline with <a href="../cli/eval/"><code>binex eval --baseline</code></a>:</p>
+<div class="highlight"><pre><span></span><code>binex<span class="w"> </span>run<span class="w"> </span>workflow.yaml<span class="w">                     </span><span class="c1"># produces run_abc123 you trust</span>
+binex<span class="w"> </span><span class="nb">eval</span><span class="w"> </span>workflow.yaml<span class="w"> </span>--baseline<span class="w"> </span>run_abc123
+</code></pre></div>
+<p>The diff engine compares every node's status, output content, latency, and cost.
+Thresholds control tolerance:</p>
+<ul>
+<li><code>--min-similarity</code> — content-similarity floor (default <code>1.0</code>, i.e. identical).
+  Loosen to e.g. <code>0.9</code> for non-deterministic LLM output.</li>
+<li><code>--max-latency-delta-ms</code> / <code>--max-cost-delta</code> — allowed growth in total
+  latency/cost.</li>
+</ul>
+<p>Any node whose status changes (e.g. <code>completed → failed</code>) always counts as a
+divergence.</p>
+<h2 id="in-ci">In CI</h2>
+<p><code>binex eval</code> exits non-zero on any failure, so it plugs straight into CI. See the
+<a href="../cli/eval/#github-actions-recipe">GitHub Actions recipe</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden="">
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"></path></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.expand", "content.code.copy", "navigation.top", "header.autohide"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  
+<script id="init-glightbox">const lightbox = GLightbox({"touchNavigation": true, "loop": false, "zoomable": true, "draggable": true, "openEffect": "zoom", "closeEffect": "zoom", "slideEffect": "slide"});
+document$.subscribe(()=>{ lightbox.reload(); });
+</script></body></html>
