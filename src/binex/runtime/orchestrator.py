@@ -31,6 +31,7 @@ from binex.runtime._node_executor import (
     record_execution,
     reused_assertions,
     reused_tool_calls,
+    with_unused_ids,
 )
 from binex.runtime.back_edge import evaluate_back_edge, evaluate_when
 from binex.runtime.budget import (
@@ -100,6 +101,7 @@ class Orchestrator:
             dispatcher.event_callback = self._emit_event
         self.dispatcher = dispatcher
         self._pending_feedback: dict[str, list[Artifact]] = {}
+        self._used_artifact_ids: dict[str, set[str]] = {}  # node_id -> ids (#235)
         self._active_run = False
         # Dynamic fan-out (#77): per-run foreach bookkeeping.
         self._foreach_groups: dict[str, Any] = {}  # aggregator_id -> ForeachGroup
@@ -242,6 +244,7 @@ class Orchestrator:
         self._worker_group = {}
         self._tolerated_failures = set()
         self._pending_feedback = {}
+        self._used_artifact_ids = {}
 
         # Judge spend (#147): recorded, and checked against the budget per call.
         # Only built when a node has a judge — it pulls in litellm (slow import).
@@ -327,6 +330,7 @@ class Orchestrator:
         node_artifacts_history: dict[str, list[list[Artifact]]] = {}
         for node_id, artifacts in seeded.items():
             node_artifacts[node_id] = list(artifacts)
+            self._used_artifact_ids[node_id] = {a.id for a in artifacts}
             scheduler.mark_completed(node_id)
         accumulated_cost = prior_cost
         budget_exceeded = False
@@ -1207,6 +1211,7 @@ class Orchestrator:
         """Reuse a cached result: no execution, $0 cost, distinct trace event."""
         entry, artifacts = hit
         node_artifacts[node_id] = artifacts
+        self._used_artifact_ids.setdefault(node_id, set()).update(a.id for a in artifacts)
         last_round = is_last_round(
             node_spec, scheduler.get_execution_count(node_id), artifacts,
         )
@@ -1395,6 +1400,9 @@ class Orchestrator:
             # A cache hit takes the calls from here, so discarded attempts too
             first = result.artifacts[0]
             first.metadata = {**(first.metadata or {}), "tool_calls": calls}
+        used = self._used_artifact_ids.setdefault(node_id, set())
+        result.artifacts = with_unused_ids(result.artifacts, used, input_artifacts)
+        used.update(a.id for a in result.artifacts)
         for art in result.artifacts:
             await self.artifact_store.store(art)
         node_artifacts[node_id] = result.artifacts

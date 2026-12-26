@@ -34,6 +34,38 @@ def collect_input_artifacts(
     return inputs
 
 
+def with_unused_ids(
+    artifacts: list[Artifact], used: set[str], inputs: list[Artifact],
+) -> list[Artifact]:
+    """*artifacts* of a node, renamed if the node already used their ids in this run.
+
+    Some adapters name an artifact after its node, and the next round of a loop
+    must not overwrite the last one (#235): ``x`` is followed by ``x-r2``, ``x-r3``.
+    """
+    renamed: dict[str, str] = {}
+    for artifact in artifacts:
+        if artifact.id in used:
+            number = 2
+            while f"{artifact.id}-r{number}" in used:
+                number += 1
+            renamed[artifact.id] = f"{artifact.id}-r{number}"
+    if not renamed:
+        return artifacts
+    # An output may be derived from another output of this round. An id that is
+    # also an input means that input: the previous round.
+    input_ids = {a.id for a in inputs}
+    return [
+        a.model_copy(update={
+            "id": renamed.get(a.id, a.id),
+            "lineage": a.lineage.model_copy(update={"derived_from": [
+                ref if ref in input_ids else renamed.get(ref, ref)
+                for ref in a.lineage.derived_from
+            ]}),
+        })
+        for a in artifacts
+    ]
+
+
 async def record_execution(
     execution_store: ExecutionStore,
     *,

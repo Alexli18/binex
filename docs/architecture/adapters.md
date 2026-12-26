@@ -222,6 +222,8 @@ nodes:
 
 **Data mapping**: single input artifact's `content` is passed directly; multiple artifacts are merged into a `{"artifact_id": content}` dict. Output is wrapped into an artifact (dicts are JSON-serialized).
 
+The output artifact is named `{node_id}_output`. If the node runs again in the same run (a `back_edge` loop), the next outputs are `{node_id}_output-r2`, `{node_id}_output-r3` and so on, so every round is kept. This applies to every adapter that repeats an id. A chain that reads several inputs from the dict should not rely on the exact id inside a loop.
+
 **Sync/async**: if the object has the async method, it's called directly. Otherwise, the sync method is run in a thread via `asyncio.to_thread()`.
 
 ## Plugin System
