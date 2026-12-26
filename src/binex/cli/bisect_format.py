@@ -34,8 +34,6 @@ def _format_latency(ms: int | None) -> str:
     """Format latency for display."""
     if ms is None:
         return "-"
-    if ms == 0:
-        return "skipped"
     if ms >= 10000:
         return f"{ms / 1000:.1f}s"
     return f"{ms}ms"

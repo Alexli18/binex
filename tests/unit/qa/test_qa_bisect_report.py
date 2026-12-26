@@ -560,7 +560,7 @@ class TestBisectHelpers:
         assert _format_latency(30000) == "30.0s"
 
     def test_format_latency_zero(self):
-        assert _format_latency(0) == "skipped"
+        assert _format_latency(0) == "0ms"  # ran in under a millisecond
 
     def test_format_latency_none(self):
         assert _format_latency(None) == "-"

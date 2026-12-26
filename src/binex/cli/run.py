@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 import click
+import yaml
 
 from binex.cli import get_stores, render_terminal_artifacts
 from binex.cli.adapter_registry import register_workflow_adapters
@@ -71,7 +73,7 @@ def run_cmd(
     if frozen:
         _check_frozen(spec, lockfile)
 
-    _warn_var_mismatches(spec, user_vars)
+    _warn_var_mismatches(workflow_file, user_vars)
 
     errors = validate_workflow(spec)
     if errors:
@@ -393,17 +395,15 @@ def _parse_vars(var_tuples: tuple[str, ...]) -> dict[str, str]:
     return result
 
 
-def _warn_var_mismatches(spec: Any, user_vars: dict[str, str]) -> None:
-    """Warn about --var keys that don't match workflow ${user.*} references."""
-    import re
+def _warn_var_mismatches(workflow_file: str, user_vars: dict[str, str]) -> None:
+    """Warn about --var keys that don't match workflow ${user.*} references.
 
-    referenced: set[str] = set()
-    for node in spec.nodes.values():
-        for v in (node.inputs or {}).values():
-            if isinstance(v, str):
-                referenced.update(re.findall(r"\$\{user\.(\w+)\}", v))
+    Reads the file: in the loaded workflow the given values are already in place.
+    """
+    from binex.runtime.user_vars import used_variables
 
-    provided = set(user_vars.keys())
+    referenced = set(used_variables(yaml.safe_load(Path(workflow_file).read_text())))
+    provided = set(user_vars)
     extra = provided - referenced
     missing = referenced - provided
 

@@ -19,6 +19,9 @@
 ### Fixes
 
 - The YAML editor of the web UI works without internet access. It downloaded Monaco from a CDN and ran it from there; now Monaco (0.58.0) is part of Binex and loads when the YAML editor is opened. The built UI grows from 2.8 MB to 7.3 MB. (#242)
+- `binex run` no longer warns "--var not referenced in workflow" about a variable that the workflow uses. It looked for the variables after their values had been put in place, and only in `inputs`. (#252)
+- `binex bisect` shows a node that ran in under a millisecond as `0ms`, not as `skipped`. (#252)
+- `binex debug` and the Debug view call a skipped node by its name instead of `<skipped-1>`. Runs without a stored workflow snapshot keep the number. (#252)
 - The web UI makes no requests to Google Fonts: its font is part of Binex. (#251)
 - The Gateway page of the web UI works. It looked for the gateway on a fixed port that the gateway did not use, "Start Gateway" started it on the port of the UI itself, where it stopped at once without a word, and the list of agents was always empty. The page now takes the address and the API key from the project's `gateway.yaml`, lists the agents, and says why a gateway cannot be reached or started. Its example of a `gateway.yaml` had fields that the gateway does not read. (#250)
 - Binex can use its own gateway when API keys are on. A project with a `gateway.yaml` that has an `auth` block failed on every `a2a://` node; the gateway embedded in `binex run` no longer asks for a key. For a standalone gateway, `binex run --gateway` and `binex gateway agents` send the key from the new variable `BINEX_GATEWAY_API_KEY`. (#244)

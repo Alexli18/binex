@@ -110,8 +110,23 @@ def _infer_skipped_nodes(
     recorded_count: int,
     total_nodes: int,
     failed_ids: list[str],
+    recorded: set[str],
+    specs: dict[str, dict[str, Any]],
 ) -> list[NodeReport]:
-    """Infer skipped nodes from the difference between total and recorded counts."""
+    """Nodes without a record, by name if the run's workflow snapshot is stored."""
+    if specs:
+        # A fan-out node has no record of its own, only its workers "<node>::<item>".
+        started = recorded | {node_id.split("::")[0] for node_id in recorded}
+        return [
+            NodeReport(
+                node_id=node_id,
+                agent_id=str((spec or {}).get("agent") or ""),
+                status="skipped",
+                blocked_by=list(failed_ids),
+            )
+            for node_id, spec in specs.items()
+            if node_id not in started
+        ]
     skipped_count = max(0, total_nodes - recorded_count)
     return [
         NodeReport(
@@ -147,10 +162,11 @@ async def build_debug_report(
         delta = run.completed_at - run.started_at
         duration_ms = int(delta.total_seconds() * 1000)
 
-    nodes, failed_node_ids = _build_node_reports(
-        records, art_index, await run_node_specs(exec_store, run),
-    )
-    nodes.extend(_infer_skipped_nodes(len(records), run.total_nodes, failed_node_ids))
+    specs = await run_node_specs(exec_store, run)
+    nodes, failed_node_ids = _build_node_reports(records, art_index, specs)
+    nodes.extend(_infer_skipped_nodes(
+        len(records), run.total_nodes, failed_node_ids, {r.task_id for r in records}, specs,
+    ))
 
     return DebugReport(
         run_id=run.run_id,
