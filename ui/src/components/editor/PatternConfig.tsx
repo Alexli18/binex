@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import { CollapsibleSection } from './CollapsibleSection';
 import { ModelSelect } from './ModelSelect';
 import { PatternStepEditor } from './PatternStepEditor';
@@ -152,7 +151,7 @@ export function PatternConfig({ patternType, config, onChange }: PatternConfigPr
   const def = PATTERN_CONFIG[patternType];
   if (!def) return null;
 
-  const steps = useMemo(() => buildSteps(def, config), [def, config]);
+  const steps = buildSteps(def, config);
 
   const globalModel = (config.model as string) ?? '';
   const stepsConfig = (config.steps as Record<string, StepConfig>) ?? {};
@@ -243,7 +242,6 @@ export function PatternConfig({ patternType, config, onChange }: PatternConfigPr
               return (
                 <PatternStepEditor
                   key={step.key}
-                  stepKey={step.key}
                   label={step.label}
                   model={stepCfg.model ?? ''}
                   prompt={stepCfg.prompt ?? ''}

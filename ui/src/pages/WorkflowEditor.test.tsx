@@ -34,7 +34,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('WorkflowEditor: saving', () => {
   it('does not empty a file that is still loading', async () => {
-    let arrive = (_: Response) => {};
+    let arrive: (response: Response) => void = () => {};
     show(() => new Promise((resolve) => { arrive = resolve; }));
     expect(await screen.findByText('Loading workflow...')).toBeInTheDocument();
     pressSave();

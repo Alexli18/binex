@@ -50,12 +50,12 @@ class MockEventSource {
 beforeEach(() => {
   MockEventSource.instances = [];
   vi.useFakeTimers();
-  (globalThis as any).EventSource = MockEventSource;
+  vi.stubGlobal('EventSource', MockEventSource);
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  delete (globalThis as any).EventSource;
+  vi.unstubAllGlobals();
 });
 
 describe('useSSE', () => {
