@@ -237,7 +237,7 @@ export default function Sidebar() {
         fontSize: 9,
         color: "#4a4a52",
       }}>
-        {!collapsed && <span>v0.11.1 · MIT</span>}
+        {!collapsed && <span>v0.11.2 · MIT</span>}
         <HelpPanel />
       </div>
     </aside>
