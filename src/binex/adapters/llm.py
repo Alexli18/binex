@@ -11,7 +11,7 @@ from typing import Any
 
 import litellm
 
-from binex.adapters.base import ChargedAdapterError
+from binex.adapters.base import ChargedAdapterError, literal_inputs
 from binex.llm_retry import call_with_retry, no_sdk_retry
 from binex.llm_retry import fallback_reason as _fallback_reason
 from binex.llm_runtime import quiet_litellm
@@ -676,12 +676,8 @@ class LLMAdapter:
             return self._prompt_template
 
         parts: list[str] = []
-        if task.inputs:
-            for key, value in task.inputs.items():
-                # Skip unresolved ${node.output} references
-                if isinstance(value, str) and "${" in value:
-                    continue
-                parts.append(f"{key}: {value}")
+        for key, value in literal_inputs(task).items():
+            parts.append(f"{key}: {value}")
         for art in input_artifacts:
             if _is_binary(art):
                 # Binaries are routed by _build_user_content; a descriptor stands

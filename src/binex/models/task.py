@@ -61,6 +61,8 @@ class TaskNode(BaseModel):
     deadline_source: str | None = None  # where the limit was set, for the error text
     tools: list[Any] = Field(default_factory=list)
     config: dict[str, Any] = Field(default_factory=dict)
+    # What the node's adapter was built with, see adapters.base.adapter_settings
+    adapter_settings: dict[str, Any] | None = None
 
 
 __all__ = ["RetryPolicy", "TaskNode", "TaskStatus"]

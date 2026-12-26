@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from binex.adapters.base import literal_inputs
 from binex.agent_tokens import auth_headers, gateway_headers, gateway_refusal
 from binex.models.agent import AgentHealth
 from binex.models.artifact import Artifact, Lineage
@@ -23,25 +24,55 @@ class _A2ABase:
     """What a direct and a gateway-routed A2A adapter have in common."""
 
     def __init__(self, endpoint: str, routing_hints: RoutingHints | None) -> None:
-        self._endpoint = endpoint.rstrip("/")
+        from binex.gateway.router import explicit_endpoint
+
+        endpoint = endpoint.rstrip("/")
+        self._endpoint = explicit_endpoint(endpoint) or endpoint
         self._routing_hints = routing_hints
         self._client = httpx.AsyncClient()
+
+    @staticmethod
+    def _payload_artifacts(
+        task: TaskNode, input_artifacts: list[Artifact],
+    ) -> list[dict[str, Any]]:
+        """What the agent gets to work on: the upstream outputs, then the values
+        of the node's own ``inputs`` as one more artifact (#267)."""
+        artifacts = [
+            {"id": a.id, "type": a.type, "content": a.content} for a in input_artifacts
+        ]
+        inputs = literal_inputs(task)
+        if inputs:
+            artifacts.append({"id": f"{task.id}_inputs", "type": "inputs", "content": inputs})
+        return artifacts
+
+    def _limit_s(self, task: TaskNode) -> float:
+        """How long one request may take: ``routing.timeout_ms``, else the node's
+        deadline, else 30 s."""
+        from binex.gateway.fallback import DEFAULT_TIMEOUT_S
+
+        if self._routing_hints is not None and self._routing_hints.timeout_ms is not None:
+            return self._routing_hints.timeout_ms / 1000
+        if task.deadline_ms:
+            # A little longer, so that the dispatcher ends it and names the deadline
+            return task.deadline_ms / 1000 + 1
+        return DEFAULT_TIMEOUT_S
 
     def _routing_request(
         self, task: TaskNode, input_artifacts: list[Artifact], trace_id: str,
     ) -> RoutingRequest:
-        from binex.gateway.router import RoutingRequest
+        from binex.gateway.router import RoutingHints, RoutingRequest
 
+        hints = self._routing_hints or RoutingHints()
         return RoutingRequest(
             agent_uri=f"a2a://{self._endpoint}",
             task_id=task.id,
             skill=task.node_id,
+            system_prompt=task.system_prompt,
             trace_id=trace_id,
-            artifacts=[
-                {"id": a.id, "type": a.type, "content": a.content}
-                for a in input_artifacts
-            ],
-            routing=self._routing_hints,
+            artifacts=self._payload_artifacts(task, input_artifacts),
+            routing=hints.model_copy(
+                update={"timeout_ms": int(self._limit_s(task) * 1000)},
+            ),
         )
 
     def _build_result(
@@ -110,6 +141,13 @@ class _A2ABase:
         await self._client.aclose()
 
 
+def _error_text(response: httpx.Response) -> str:
+    try:
+        return str(response.json()["error"])
+    except (ValueError, KeyError, TypeError):
+        return f"HTTP {response.status_code}"
+
+
 class A2AAgentAdapter(_A2ABase):
     """Adapter for remote A2A-compatible agents.
 
@@ -148,20 +186,32 @@ class A2AAgentAdapter(_A2ABase):
         # ── Direct HTTP path (original behaviour) ────────────────────
         payload = {
             "task_id": task.id,
+            "skill": task.node_id,
             "system_prompt": task.system_prompt,
             "trace_id": trace_id,
-            "artifacts": [
-                {"id": a.id, "type": a.type, "content": a.content}
-                for a in input_artifacts
-            ],
+            "artifacts": self._payload_artifacts(task, input_artifacts),
         }
 
-        response = await self._client.post(
-            f"{self._endpoint}/execute",
-            json=payload,
-            headers=self._auth_headers,
-            timeout=30.0,
-        )
+        if "://" not in self._endpoint:
+            raise ValueError(
+                f"'a2a://{self._endpoint}' names a capability, which needs a gateway "
+                "(gateway.yaml or --gateway). The address of an agent has a port: "
+                "a2a://localhost:8001 or a2a://https://agent.example.com"
+            )
+        limit_s = self._limit_s(task)
+        try:
+            response = await self._client.post(
+                f"{self._endpoint}/execute",
+                json=payload,
+                headers=self._auth_headers,
+                timeout=limit_s,
+            )
+        except httpx.TimeoutException as exc:
+            from binex.gateway.fallback import describe_failure
+
+            raise type(exc)(
+                f"{self._endpoint}: {describe_failure(exc, limit_s)}", request=exc.request,
+            ) from exc
         response.raise_for_status()
         data = response.json()
 
@@ -207,11 +257,14 @@ class A2AExternalGatewayAdapter(_A2ABase):
             f"{self._gateway_url}/route",
             json=req.model_dump(),
             headers=gateway_headers(),
-            timeout=30.0,
+            # The gateway limits every attempt itself and may make several
+            timeout=httpx.Timeout(None, connect=10.0),
         )
         # The gateway's own answer: a 401 from an agent arrives as 502.
         if response.status_code == 401:
             raise PermissionError(gateway_refusal(self._gateway_url))
+        if response.status_code in (404, 502):
+            raise RuntimeError(f"Gateway at {self._gateway_url}: {_error_text(response)}")
         response.raise_for_status()
         data = response.json()
 

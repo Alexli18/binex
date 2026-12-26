@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from binex.adapters.base import BUILTIN_AGENT_PREFIXES
+from binex.adapters.base import BUILTIN_AGENT_PREFIXES, adapter_settings
 from binex.adapters.local import LocalPythonAdapter
 from binex.models.artifact import Artifact, Lineage
 from binex.models.task import TaskNode
@@ -139,10 +139,13 @@ def _register_a2a_adapter(
 
         routing_hints = RoutingHints(**node.routing)
 
+    settings = adapter_settings(agent, node)
     if gateway_url is not None:
-        _register_a2a_external(dispatcher, agent, endpoint, gateway_url, routing_hints)
+        _register_a2a_external(
+            dispatcher, agent, endpoint, gateway_url, routing_hints, settings,
+        )
     else:
-        _register_a2a_embedded(dispatcher, agent, endpoint, routing_hints)
+        _register_a2a_embedded(dispatcher, agent, endpoint, routing_hints, settings)
 
 
 def _register_a2a_external(
@@ -151,6 +154,7 @@ def _register_a2a_external(
     endpoint: str,
     gateway_url: str,
     routing_hints: Any,
+    settings: dict[str, Any] | None,
 ) -> None:
     from binex.adapters.a2a import A2AExternalGatewayAdapter
 
@@ -161,6 +165,7 @@ def _register_a2a_external(
             gateway_url=gateway_url,
             routing_hints=routing_hints,
         ),
+        settings,
     )
 
 
@@ -169,6 +174,7 @@ def _register_a2a_embedded(
     agent: str,
     endpoint: str,
     routing_hints: Any,
+    settings: dict[str, Any] | None,
 ) -> None:
     from binex.adapters.a2a import A2AAgentAdapter
 
@@ -190,6 +196,7 @@ def _register_a2a_embedded(
             gateway=gateway,
             routing_hints=routing_hints,
         ),
+        settings,
     )
 
 
@@ -233,6 +240,7 @@ def _register_cao_adapter(
             event_callback=event_callback,
             human_input_fn=human_input_fn,
         ),
+        adapter_settings(agent, node),
     )
 
 
@@ -288,7 +296,7 @@ def _register_plugin_adapter(
             adapter = plugin_registry.resolve(agent, node.config)
 
     if adapter is not None:
-        dispatcher.register_adapter(agent, adapter)
+        dispatcher.register_adapter(agent, adapter, adapter_settings(agent, node))
     else:
         available = [f"{p}://" for p in sorted(BUILTIN_AGENT_PREFIXES)]
         if plugin_registry is not None:
@@ -317,7 +325,8 @@ def register_workflow_adapters(
     """Register adapters for all agents in a workflow spec.
 
     Handles local://, llm://, human://, and a2a:// prefixes.
-    Skips agents already registered in the dispatcher.
+    Skips agents already registered in the dispatcher. Nodes with the same agent
+    but other ``cao:``, ``routing:`` or plugin ``config:`` get an adapter each (#272).
 
     If *mcp_manager* is None but ``spec.mcp_servers`` is non-empty,
     a new :class:`McpClientManager` is created automatically.
@@ -354,7 +363,7 @@ def register_workflow_adapters(
     for node in spec.nodes.values():
         agent = agent_swaps.get(node.id, node.agent) if agent_swaps else node.agent
 
-        if agent in dispatcher._adapters:
+        if dispatcher.has_adapter(agent, adapter_settings(agent, node)):
             continue
 
         prefix = agent.split("://")[0] if "://" in agent else None

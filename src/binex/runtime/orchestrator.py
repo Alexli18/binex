@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import click
 import yaml
 
-from binex.adapters.base import ChargedAdapterError
+from binex.adapters.base import ChargedAdapterError, adapter_settings
 from binex.graph.dag import DAG
 from binex.graph.scheduler import Scheduler
 from binex.models.artifact import Artifact, Lineage
@@ -243,7 +243,7 @@ class Orchestrator:
             await mcp_mgr.close_all()
 
         # Close CAO adapter HTTP clients if any
-        for adapter in self.dispatcher._adapters.values():
+        for adapter in self.dispatcher.adapters():
             close_fn = getattr(adapter, "close", None)
             if close_fn is not None and callable(close_fn):
                 try:
@@ -1440,6 +1440,7 @@ class Orchestrator:
             deadline_ms=deadline_ms,
             deadline_source=deadline_source,
             config=config,
+            adapter_settings=adapter_settings(node_spec.agent, node_spec),
         )
         return task
 

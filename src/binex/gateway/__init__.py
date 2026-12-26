@@ -15,7 +15,13 @@ from binex.gateway.config import (
 from binex.gateway.fallback import execute_with_fallback
 from binex.gateway.health import HealthChecker
 from binex.gateway.registry import AgentRegistry
-from binex.gateway.router import Router, RoutingHints, RoutingRequest, RoutingResult
+from binex.gateway.router import (
+    Router,
+    RoutingHints,
+    RoutingRequest,
+    RoutingResult,
+    explicit_endpoint,
+)
 
 
 class Gateway:
@@ -93,12 +99,12 @@ class Gateway:
         if payload.startswith("a2a://"):
             payload = payload.removeprefix("a2a://")
 
-        is_explicit = "://" in payload
+        explicit = explicit_endpoint(payload)
 
-        if is_explicit:
+        if explicit is not None:
             # Explicit URL — single candidate, no registry
             agents = [
-                AgentEntry(name=payload, endpoint=payload, capabilities=[])
+                AgentEntry(name=explicit, endpoint=explicit, capabilities=[])
             ]
         else:
             endpoints = self._router.resolve(request.agent_uri, hints=hints)

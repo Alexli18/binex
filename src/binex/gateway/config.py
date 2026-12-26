@@ -51,6 +51,11 @@ class AgentEntry(BaseModel):
     capabilities: list[str] = Field(default_factory=list)
     priority: int = 0
 
+    @field_validator("endpoint")
+    @classmethod
+    def without_trailing_slash(cls, v: str) -> str:
+        return v.rstrip("/")  # paths are appended: "…//execute" is a 404 (#267)
+
 
 class FallbackConfig(BaseModel):
     """Retry and failover behavior."""

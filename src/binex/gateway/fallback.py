@@ -11,6 +11,18 @@ from binex.agent_tokens import auth_headers
 from binex.gateway.config import AgentEntry, FallbackConfig
 from binex.gateway.router import RoutingHints, RoutingRequest, RoutingResult
 
+DEFAULT_TIMEOUT_S = 30.0
+
+
+def describe_failure(exc: Exception, timeout_s: float) -> str:
+    """What went wrong with a request; httpx's timeouts have no text of their own."""
+    if isinstance(exc, httpx.TimeoutException):
+        return (
+            f"no answer within {timeout_s:g} s "
+            "(raise routing.timeout_ms or deadline_ms of the node)"
+        )
+    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+
 
 async def execute_with_fallback(
     agents: list[AgentEntry],
@@ -37,7 +49,7 @@ async def execute_with_fallback(
     if overrides is not None and overrides.failover is not None:
         failover = overrides.failover
 
-    timeout = 30.0
+    timeout = DEFAULT_TIMEOUT_S
     if overrides is not None and overrides.timeout_ms is not None:
         timeout = overrides.timeout_ms / 1000.0
     elif request.routing is not None and request.routing.timeout_ms is not None:
@@ -47,6 +59,7 @@ async def execute_with_fallback(
     http_payload: dict[str, Any] = {
         "task_id": request.task_id,
         "skill": request.skill,
+        "system_prompt": request.system_prompt,
         "trace_id": request.trace_id,
         "artifacts": request.artifacts,
     }
@@ -84,7 +97,7 @@ async def execute_with_fallback(
                     attempts=total_attempts,
                 )
             except Exception as exc:
-                agent_errors.append(f"attempt {attempt + 1}: {exc}")
+                agent_errors.append(describe_failure(exc, timeout))
 
         # All retries exhausted for this agent
         attempt_log.append({
@@ -98,7 +111,7 @@ async def execute_with_fallback(
 
     # All candidates exhausted
     details = "; ".join(
-        f"{entry['agent']}({len(entry['errors'])} failures)"
+        f"{entry['agent']}({len(entry['errors'])} failures): {entry['errors'][-1]}"
         for entry in attempt_log
     )
     raise RuntimeError(

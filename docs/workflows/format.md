@@ -541,11 +541,11 @@ nodes:
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `prefer` | `str` | `"highest_priority"` | Selection strategy (`highest_priority`, `lowest_latency`, `round_robin`) |
-| `timeout_ms` | `int` | `null` | Override request timeout for this node |
+| `timeout_ms` | `int` | `null` | Limit for one request. Without it the `deadline_ms` of the node applies, else 30 seconds. Works without a Gateway too |
 | `retry_count` | `int` | `null` | Override retry count for this node |
 | `failover` | `bool` | `null` | Override failover setting for this node |
 
-Routing overrides only apply when a Gateway is configured. Without a Gateway, the `routing` field is ignored.
+The other overrides need a Gateway and are ignored without one. Each node keeps its own overrides, also when several nodes use the same agent.
 
 ## Tools
 

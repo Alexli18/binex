@@ -50,6 +50,7 @@ class TestRunReplayLocalAgents:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.dispatcher.has_adapter.return_value = False
             engine.restore_variables = AsyncMock(return_value=spec)
             engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
             engine.execute = AsyncMock(return_value=summary)
@@ -91,6 +92,7 @@ class TestRunReplayLLMAgent:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.dispatcher.has_adapter.return_value = False
             engine.restore_variables = AsyncMock(return_value=spec)
             engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
             engine.execute = AsyncMock(return_value=summary)
@@ -122,6 +124,7 @@ class TestRunReplayA2AAgent:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.dispatcher.has_adapter.return_value = False
             engine.restore_variables = AsyncMock(return_value=spec)
             engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
             engine.execute = AsyncMock(return_value=summary)
@@ -152,6 +155,7 @@ class TestRunReplayAgentSwap:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.dispatcher.has_adapter.return_value = False
             engine.restore_variables = AsyncMock(return_value=spec)
             engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
             engine.execute = AsyncMock(return_value=summary)
@@ -181,6 +185,7 @@ class TestRunReplayStoreClose:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.dispatcher.has_adapter.return_value = False
             engine.restore_variables = AsyncMock(return_value=spec)
             engine.prepare_replay = AsyncMock(return_value=MagicMock(warnings=[]))
             engine.execute = AsyncMock(return_value=summary)
@@ -204,6 +209,7 @@ class TestRunReplayStoreClose:
         ):
             engine = MockEngine.return_value
             engine.dispatcher = MagicMock()
+            engine.dispatcher.has_adapter.return_value = False
             engine.restore_variables = AsyncMock(return_value=spec)
             engine.prepare_replay = AsyncMock(side_effect=ValueError("step not found"))
 

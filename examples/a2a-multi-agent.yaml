@@ -4,13 +4,15 @@
 #
 # IMPORTANT: A2A agents must be running before you execute this workflow.
 # Each agent exposes two endpoints:
-#   POST /execute  — receives {task_id, skill, trace_id, artifacts}, returns {artifacts}
+#   POST /execute  — receives {task_id, skill, system_prompt, trace_id, artifacts},
+#                    returns {artifacts}. The `inputs` of a node arrive as the last
+#                    artifact, of type "inputs".
 #   GET  /health   — health check
 #
 # To start an A2A agent, run it as a FastAPI service on the specified port.
 # See the Binex documentation for details on implementing A2A agents.
 #
-# Agent prefix:  a2a://<host>:<port>
+# Agent prefix:  a2a://<host>:<port>  (or a full URL: a2a://https://agent.example.com)
 # Example:       a2a://localhost:8001
 #
 # NOTE: This example will fail unless the agents are actually running.
