@@ -9,6 +9,7 @@ apply to silence, not total duration. See issue #78.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -27,18 +28,11 @@ class ProgressReporter:
         on_progress: Callable[[float, str], None] | None = None,
     ) -> None:
         self._on_progress = on_progress
-        self.last_beat: float = self._now()
-
-    @staticmethod
-    def _now() -> float:
-        try:
-            return asyncio.get_event_loop().time()
-        except RuntimeError:
-            return 0.0
+        self.last_beat: float = time.monotonic()  # may be reported from a thread
 
     def report(self, fraction: float, message: str = "") -> None:
         """Report progress: fraction in [0, 1] plus an optional status message."""
-        self.last_beat = self._now()
+        self.last_beat = time.monotonic()
         if self._on_progress is not None:
             self._on_progress(max(0.0, min(1.0, fraction)), message)
 
@@ -63,31 +57,26 @@ async def run_with_heartbeat(
     """Await ``coro``, cancelling it if it goes silent for too long.
 
     The node is considered hung when no progress has been reported for
-    ``heartbeat_timeout_s``. ``deadline_s`` is an optional hard total-duration
-    cap that still applies.
+    ``heartbeat_timeout_s``. ``deadline_s`` is a hard limit of the total duration.
+    An error of the node itself, also a ``TimeoutError``, is raised as it is.
     """
     task = asyncio.ensure_future(coro)
-    loop = asyncio.get_event_loop()
-    deadline = (loop.time() + deadline_s) if deadline_s else None
-
-    while True:
-        try:
-            return await asyncio.wait_for(
-                asyncio.shield(task), timeout=heartbeat_timeout_s,
-            )
-        except asyncio.CancelledError:
-            # The shield keeps the node alive through our timeouts, but a
-            # cancelled run must stop it too (#182).
-            task.cancel()
-            raise
-        except TimeoutError:
-            idle = loop.time() - reporter.last_beat
-            if idle >= heartbeat_timeout_s:
+    deadline = (time.monotonic() + deadline_s) if deadline_s else None
+    try:
+        while True:
+            silent_at = reporter.last_beat + heartbeat_timeout_s
+            wake = silent_at if deadline is None else min(silent_at, deadline)
+            done, _ = await asyncio.wait({task}, timeout=max(0.0, wake - time.monotonic()))
+            if done:
+                return task.result()
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
                 await _cancel(task)
-                raise HeartbeatTimeoutError(
-                    f"no progress for {heartbeat_timeout_s:.0f}s"
-                ) from None
-            if deadline is not None and loop.time() >= deadline:
+                raise TimeoutError("deadline exceeded")
+            if now >= reporter.last_beat + heartbeat_timeout_s:
                 await _cancel(task)
-                raise TimeoutError("deadline exceeded") from None
-            # A recent heartbeat kept it alive — keep waiting.
+                raise HeartbeatTimeoutError(f"no progress for {heartbeat_timeout_s:g}s")
+    except asyncio.CancelledError:
+        # asyncio.wait leaves the node running, but a cancelled run must stop it (#182)
+        task.cancel()
+        raise

@@ -57,6 +57,11 @@ def _check_foreach(
     for node_id, node in spec.nodes.items():
         if not node.foreach:
             continue
+        if node.back_edge is not None:
+            errors.append(
+                f"Node '{node_id}': a foreach node cannot have a back_edge; "
+                "put it on the node that reviews the result"
+            )
         if node.foreach == node_id:
             errors.append(f"Node '{node_id}': foreach cannot reference itself")
         elif node.foreach not in node_ids:

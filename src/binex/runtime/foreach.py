@@ -108,25 +108,15 @@ def aggregator_node_id(foreach_id: str) -> str:
 
 
 def build_worker_spec(foreach_node: NodeSpec, worker_id: str) -> NodeSpec:
-    """Clone the foreach node into a single-item worker (no foreach/deps)."""
-    return NodeSpec(
-        id=worker_id,
-        agent=foreach_node.agent,
-        system_prompt=foreach_node.system_prompt,
-        inputs=dict(foreach_node.inputs),
-        outputs=list(foreach_node.outputs),
-        depends_on=[],  # the item is injected as an input artifact
-        config=dict(foreach_node.config),
-        retry_policy=foreach_node.retry_policy,
-        deadline_ms=foreach_node.deadline_ms,
-        heartbeat_timeout_ms=foreach_node.heartbeat_timeout_ms,
-        tools=list(foreach_node.tools),
-        output_schema=foreach_node.output_schema,
-        cache=foreach_node.cache,
-        repair=foreach_node.repair,
-        fallbacks=list(foreach_node.fallbacks),
-        assertions=list(foreach_node.assertions),
-    )
+    """Clone the foreach node into a worker for one item.
+
+    It keeps every setting (#259) except those of the node as a whole: the item
+    comes as an input artifact, and the condition was met before the expansion.
+    """
+    return foreach_node.model_copy(deep=True, update={
+        "id": worker_id, "foreach": None, "depends_on": [], "when": None,
+        "back_edge": None,
+    })
 
 
 def build_aggregator_spec(
@@ -146,9 +136,10 @@ def estimate_expansion_cost(
 ) -> float | None:
     """Rough pre-flight cost of the workers, or None if not estimable.
 
-    Uses the node's per-item budget hint (``budget.max_cost``) as the per-worker
-    estimate — the only honest number we have before running anything.
+    Per worker, the node's ``cost.estimate``, else its budget (``budget.max_cost``).
     """
+    if foreach_node.cost is not None:
+        return foreach_node.cost.estimate * n_items
     from binex.models.cost import NodeBudget
 
     budget = foreach_node.budget
@@ -181,8 +172,10 @@ def build_aggregate_content(
 
 def make_item_artifact(run_id: str, worker_id: str, item: Any) -> Artifact:
     """The per-worker input artifact carrying its single item."""
+    # In a loop, a worker with the same key can get another item
+    identity = f"{worker_id}{json.dumps(item, sort_keys=True, default=str)}"
     return Artifact(
-        id=f"art_item_{hashlib.sha256(worker_id.encode()).hexdigest()[:12]}",
+        id=f"art_item_{hashlib.sha256(identity.encode()).hexdigest()[:12]}",
         run_id=run_id,
         type="foreach_item",
         content=item,

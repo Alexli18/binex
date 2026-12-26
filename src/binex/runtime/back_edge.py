@@ -58,21 +58,23 @@ async def evaluate_back_edge(
     *,
     interactive: bool = True,
     pattern_done: bool = False,
-) -> None:
+) -> list[str]:
     """Evaluate back_edge after successful node execution. Resets chain if triggered.
 
     *pattern_done*: the last round of a pattern is over, so there is nothing to
     evaluate, or to ask the user.
+
+    Returns the nodes that run again.
     """
     if pattern_done:
         scheduler.restart_execution_count(node_id)
-        return
+        return []
     back_edge = spec.nodes[node_id].back_edge
     if back_edge is None:
-        return
+        return []
 
     if not evaluate_when(back_edge.when, node_artifacts):
-        return
+        return []
 
     iteration = scheduler.get_execution_count(node_id)
     if iteration >= back_edge.max_iterations:
@@ -92,7 +94,7 @@ async def evaluate_back_edge(
             )
         if decision == "f":
             scheduler.mark_failed(node_id)
-        return
+        return []
 
     loop = pattern_loop(spec.nodes[node_id])
     if loop is not None:
@@ -114,3 +116,4 @@ async def evaluate_back_edge(
     for nid in reset_nodes:
         old = node_artifacts.pop(nid, [])
         node_artifacts_history.setdefault(nid, []).append(old)
+    return reset_nodes
