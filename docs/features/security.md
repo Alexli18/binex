@@ -99,9 +99,11 @@ others need it, put a proxy with authentication in front of it.
 
 **Up to v0.11.1** both compose files published every port on all interfaces of the
 host, without authentication, and `binex gateway` listened on all interfaces by
-default. In `binex dev` this includes the LiteLLM proxy, which receives your
-provider keys. If you ran either compose file on a host that others can reach,
+default. If you ran `docker-compose.webui.yml` on a host that others can reach,
 check the usage of your provider accounts and consider replacing the keys.
+`binex dev` itself did not start from v0.3.0 to v0.11.1, because the image of the
+agents could not be built. If you started its LiteLLM proxy on its own, or fixed
+the build yourself, the same advice applies.
 
 ### Tokens for A2A agents
 
