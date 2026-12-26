@@ -80,6 +80,49 @@ explicit `--host 0.0.0.0` decision.
 | calculator | Code execution | AST whitelist |
 | http_request | SSRF | No mitigation (by design — agents need HTTP) |
 
+## Network exposure
+
+Everything Binex starts is reachable from your own computer only, unless you ask
+for more:
+
+| What | Port | Authentication | How to open it |
+|---|---|---|---|
+| `binex ui` | 8420 | none | `--host 0.0.0.0` |
+| Web UI in Docker (`docker-compose.webui.yml`) | 8420 | none | `BINEX_BIND_ADDRESS=0.0.0.0` |
+| Reference agents (`binex dev`) | 8001–8004 | optional token | `BINEX_BIND_ADDRESS=0.0.0.0` |
+| Ollama, LiteLLM proxy, registry (`binex dev`) | 11434, 4000, 8000 | none | not supported |
+| `binex gateway` | 8420 | optional API keys | `host` in `gateway.yaml` or `--host` |
+| `binex collect` | 4318 | none | `--host 0.0.0.0` |
+
+Whoever reaches the Web UI can create and run workflows with your API keys. If
+others need it, put a proxy with authentication in front of it.
+
+**Up to v0.11.1** both compose files published every port on all interfaces of the
+host, without authentication, and `binex gateway` listened on all interfaces by
+default. If you ran `docker-compose.webui.yml` on a host that others can reach,
+check the usage of your provider accounts and consider replacing the keys.
+`binex dev` itself did not start from v0.3.0 to v0.11.1, because the image of the
+agents could not be built. If you started its LiteLLM proxy on its own, or fixed
+the build yourself, the same advice applies.
+
+### Tokens for A2A agents
+
+A reference agent started with `BINEX_AGENT_TOKEN` answers `401` to every request
+without `Authorization: Bearer <token>`; only `/health` stays open. Without the
+variable the agent is open to everyone who can reach it.
+
+`BINEX_A2A_TOKENS` tells Binex which token to send to which agent. It applies to
+`a2a://` nodes and to `binex gateway`:
+
+```bash
+export BINEX_AGENT_TOKEN=$(openssl rand -hex 32)   # for the agents
+export BINEX_A2A_TOKENS="http://localhost:8001=$BINEX_AGENT_TOKEN,http://localhost:8002=$BINEX_AGENT_TOKEN"
+```
+
+An entry is matched by scheme, host and port, so a token never goes to an agent
+that is not listed. The token itself is sent as plain text over `http://`; use
+`https://` outside your own computer.
+
 ## Recommendations
 
 - Run binex in a sandboxed environment when using untrusted agents

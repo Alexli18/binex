@@ -90,6 +90,7 @@ binex ui
 binex ui --port 9000
 
 # Headless mode (CI, remote server)
+# The UI has no login: whoever reaches it can run workflows with your API keys
 binex ui --host 0.0.0.0 --no-browser
 
 # Development mode (requires `cd ui && npm run dev` in another terminal)

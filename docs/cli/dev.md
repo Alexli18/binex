@@ -34,6 +34,19 @@ The command looks for `docker-compose.yml` in `./docker/docker-compose.yml` rela
     | Validator Agent | 8003 | `GET /health` |
     | Summarizer Agent | 8004 | `GET /health` |
 
+## Network access
+
+All ports are published on `127.0.0.1` only. `BINEX_BIND_ADDRESS=0.0.0.0` opens the
+four agents to the network; set `BINEX_AGENT_TOKEN` with it, because without a token
+they run every request they get:
+
+```bash
+BINEX_BIND_ADDRESS=0.0.0.0 BINEX_AGENT_TOKEN=$(openssl rand -hex 32) binex dev
+```
+
+Ollama, the LiteLLM proxy and the registry have no authentication and stay on
+`127.0.0.1`. See [Network exposure](../features/security.md#network-exposure).
+
 ## Options
 
 | Option | Type | Description |
@@ -142,7 +155,7 @@ Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docke
 
 ```
 Error starting services:
-Bind for 0.0.0.0:8000 failed: port is already allocated
+Bind for 127.0.0.1:8000 failed: port is already allocated
 ```
 
 **Fix:** Stop the conflicting process or change the port mapping in `docker/docker-compose.yml`. Find what is using the port:

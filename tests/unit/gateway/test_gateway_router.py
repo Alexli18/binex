@@ -741,7 +741,7 @@ def httpx_mock():
         async def __aexit__(self, *args):
             pass
 
-        async def post(self, url, *, json=None, timeout=None):
+        async def post(self, url, *, json=None, headers=None, timeout=None):
             resp = mock._find_response(url)
             if resp is None:
                 raise httpx_mod.ConnectError(f"No mock for {url}")

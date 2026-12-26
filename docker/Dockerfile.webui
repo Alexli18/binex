@@ -4,7 +4,7 @@
 # Build from the repo root:
 #   docker build -f docker/Dockerfile.webui -t binex-webui .
 # Run:
-#   docker run -p 8420:8420 -v binex-data:/data binex-webui
+#   docker run -p 127.0.0.1:8420:8420 -v binex-data:/data binex-webui
 # Or use docker/docker-compose.webui.yml.
 
 # ---------------------------------------------------------------------------

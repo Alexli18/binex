@@ -95,6 +95,7 @@ nav:
     - MCP Server: mcp-server.md
     - Import from OTel: import.md
     - Tools & MCP: features/tools-mcp.md
+    - Security: features/security.md
     - CAO Adapter: features/cao-adapter.md
     - vs LangSmith / Langfuse / n8n: comparisons.md
   - Workflows:

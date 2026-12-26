@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Annotated, Any, Protocol
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Header, HTTPException
 
+from binex.agent_tokens import is_authorized, required_token
 from binex.models.artifact import Artifact, Lineage
 
 
@@ -19,10 +20,21 @@ class ReferenceAgent(Protocol):
 
 
 def create_agent_app(name: str, get_agent: Callable[[], ReferenceAgent]) -> FastAPI:
-    """App of the agent *name*; ``get_agent`` is called on every request."""
+    """App of the agent *name*; ``get_agent`` is called on every request.
+
+    With ``BINEX_AGENT_TOKEN`` set, everything but ``/health`` requires it.
+    """
+    token = required_token()
+
+    async def check_token(authorization: Annotated[str | None, Header()] = None) -> None:
+        if token is not None and not is_authorized(authorization, token):
+            raise HTTPException(
+                401, "Invalid or missing token", headers={"WWW-Authenticate": "Bearer"},
+            )
+
     app = FastAPI(title=f"Binex {name.capitalize()} Agent")
 
-    @app.post("/execute")
+    @app.post("/execute", dependencies=[Depends(check_token)])
     async def execute(payload: dict[str, Any]) -> dict[str, Any]:
         task_id = payload.get("task_id", "unknown")
         run_id = payload.get("run_id", f"run_{uuid.uuid4().hex[:8]}")
@@ -45,7 +57,7 @@ def create_agent_app(name: str, get_agent: Callable[[], ReferenceAgent]) -> Fast
             ]
         }
 
-    @app.post("/cancel")
+    @app.post("/cancel", dependencies=[Depends(check_token)])
     async def cancel(payload: dict[str, Any]) -> dict[str, Any]:
         return {"status": "acknowledged"}
 

@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from binex.agent_tokens import auth_headers
 from binex.gateway.config import AgentEntry, FallbackConfig
 from binex.gateway.router import RoutingHints, RoutingRequest, RoutingResult
 
@@ -55,6 +56,7 @@ async def execute_with_fallback(
 
     for agent in agents:
         agent_errors: list[str] = []
+        headers = auth_headers(agent.endpoint)
 
         for attempt in range(retry_count + 1):  # initial + retries
             total_attempts += 1
@@ -68,6 +70,7 @@ async def execute_with_fallback(
                 response = await http_client.post(
                     f"{agent.endpoint}/execute",
                     json=http_payload,
+                    headers=headers,
                     timeout=timeout,
                 )
                 response.raise_for_status()

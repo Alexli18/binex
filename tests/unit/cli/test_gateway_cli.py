@@ -112,6 +112,7 @@ class TestGatewayStart:
 
         assert result.exit_code == 0, result.output
         assert "disabled" in result.output
+        assert "Warning" not in result.output
 
     def test_start_custom_host_port(self, tmp_path):
         config_path = _gateway_yaml(tmp_path)
@@ -127,6 +128,7 @@ class TestGatewayStart:
         call_kwargs = mock_uv.run.call_args
         assert call_kwargs[1]["host"] == "0.0.0.0"
         assert call_kwargs[1]["port"] == 7777
+        assert "Warning: anyone who can reach 0.0.0.0:7777" in result.output
 
     def test_start_health_check_interval(self, tmp_path):
         config_path = _gateway_yaml(tmp_path)

@@ -19,6 +19,20 @@
 - A node stopped by its deadline says so: how long the limit was and where it was set. The error text was empty, and `binex diagnose` could not recognize a timeout. (#217)
 - `BINEX_DEFAULT_DEADLINE_MS`, `BINEX_DEFAULT_MAX_RETRIES`, `BINEX_DEFAULT_BACKOFF` and `BINEX_REGISTRY_URL` are removed. They never had an effect; if one is set, Binex now says so on stderr. The matching attributes of `binex.settings.Settings` are gone too. (#217)
 
+## v0.11.2
+
+*2026-12-26 — Security release: Binex no longer opens ports to the network by default. If you use the Docker Compose files, `binex dev` or `binex gateway`, please upgrade. The database schema does not change.*
+
+### Security
+
+- `docker/docker-compose.yml` (`binex dev`) and `docker/docker-compose.webui.yml` publish their ports on `127.0.0.1` only. Until now every port was open on all interfaces of the host without authentication. This matters most for the Web UI: whoever reached it could run workflows with your provider keys. If you ran `docker-compose.webui.yml` on a host that others can reach, check your provider accounts and consider replacing the keys. `BINEX_BIND_ADDRESS=0.0.0.0` opens the Web UI and the agents again.
+- `binex gateway` and `python -m binex.registry` listen on `127.0.0.1` by default instead of `0.0.0.0`. **If other hosts use your gateway, set `host` in `gateway.yaml` or pass `--host`.** The gateway warns when it is open to the network without `auth`.
+- The reference agents can require a bearer token (`BINEX_AGENT_TOKEN`). `a2a://` nodes and the gateway send the tokens listed in `BINEX_A2A_TOKENS`, each only to its own agent.
+
+### Fixes
+
+- `binex dev` starts again. The image of the agents could not be built since v0.3.0, because its Dockerfile did not copy `README.md`.
+
 ## v0.11.1
 
 *2026-12-22 — Fixes `binex eval run --parallel`, which could fail cases that never ran, or hang. If you use `--parallel`, in CI above all, please upgrade. The database schema does not change.*

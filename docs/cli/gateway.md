@@ -32,7 +32,7 @@ When invoked without a subcommand, `binex gateway` starts the server. Use `statu
 | Option | Type | Description |
 |---|---|---|
 | `--config` | `Path` | Path to `gateway.yaml` config file. If omitted, searches `.binex/gateway.yaml` then `./gateway.yaml`. |
-| `--host` | `string` | Override bind host (default from config: `0.0.0.0`). |
+| `--host` | `string` | Override bind host (default from config: `127.0.0.1`). |
 | `--port` | `int` | Override bind port (default from config: `8420`). |
 
 ### status
@@ -54,7 +54,7 @@ When invoked without a subcommand, `binex gateway` starts the server. Use `statu
 ```bash
 $ binex gateway --config gateway.yaml
 
-A2A Gateway starting on 0.0.0.0:8420
+A2A Gateway starting on 127.0.0.1:8420
   Auth: api_key (2 keys configured)
   Agents: 3 registered
   Health check: every 30s
@@ -80,7 +80,7 @@ Error: No gateway config found. Provide --config or create gateway.yaml.
 ### Example Configuration
 
 ```yaml
-host: "0.0.0.0"
+host: "127.0.0.1"   # "0.0.0.0" opens the gateway to the network; keep the auth block then
 port: 8420
 
 auth:
@@ -117,6 +117,9 @@ health:
 ```
 
 Environment variables referenced as `${VAR}` are resolved at load time. If a referenced variable is not set, the command exits with an error.
+
+Agents that require a token get it from `BINEX_A2A_TOKENS`, see
+[Tokens for A2A agents](../features/security.md#tokens-for-a2a-agents).
 
 ## Gateway Status
 
