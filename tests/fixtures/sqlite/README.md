@@ -11,6 +11,7 @@ Do not edit them by hand — regenerate with the release itself.
 | `binex-v0.10.0.db` | `binex==0.10.0` from PyPI | one `binex hello` run (`hello-world`, completed, 2 execution records); `user_version = 19` |
 | `binex-v0.11.0.db` | `binex==0.11.0` from PyPI | one `binex hello` run (`hello-world`, completed, 2 execution records); `user_version = 21` |
 | `binex-v0.11.2.db` | `binex==0.11.2` from PyPI | one `binex hello` run (`hello-world`, completed, 2 execution records); `user_version = 21` |
+| `binex-v0.11.3.db` | `binex==0.11.3` from PyPI | one `binex hello` run (`hello-world`, completed, 2 execution records); `user_version = 22` |
 
 Regenerate (then add a row for each new release):
 

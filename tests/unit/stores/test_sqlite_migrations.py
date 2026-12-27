@@ -97,7 +97,7 @@ def _legacy_db(db: Path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("release", ["0.8.1", "0.9.0", "0.10.0", "0.11.0", "0.11.2"])
+@pytest.mark.parametrize("release", ["0.8.1", "0.9.0", "0.10.0", "0.11.0", "0.11.2", "0.11.3"])
 async def test_released_database_upgrades_and_keeps_runs(tmp_path, release):
     db = tmp_path / "binex.db"
     shutil.copyfile(_FIXTURES / f"binex-v{release}.db", db)
