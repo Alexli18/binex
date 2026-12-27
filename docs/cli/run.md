@@ -302,7 +302,7 @@ Error: Invalid var format: topic quantum computing (expected key=value)
 
 ## Environment Variables
 
-Binex loads `.env` from the current directory at startup (via `python-dotenv`). This is the standard way to configure API keys:
+Binex loads `.env` at startup from the current directory or the nearest directory above it (via `python-dotenv`). This is the standard way to configure API keys:
 
 ```bash
 # .env

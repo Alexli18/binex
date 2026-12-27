@@ -86,11 +86,11 @@ Search the web using DuckDuckGo and return results.
 Read file contents from the workflow working directory.
 
 - **Parameters**: `path` (string, required)
-- **Restrictions**: Relative paths only. Rejects `..` and absolute paths. Path must resolve within the current working directory.
+- **Restrictions**: Relative paths only. Rejects `..` and absolute paths. Path must resolve within the current working directory. Files with API keys (`.env*`, `gateway.yaml`, `.binex/`) are refused. A path that does not exist there is looked up in the output folder of `write_file`.
 
 ### write_file
 
-Write content to a file in the workflow working directory.
+Write content to a file in the output folder: `output/` in the working directory, or the folder in `BINEX_OUTPUT_DIR`. `report.md` and `output/report.md` name the same file.
 
 - **Parameters**: `path` (string, required), `content` (string, required)
 - **Restrictions**: Relative paths only. Rejects `..` and absolute paths. Maximum file size 10MB. Creates parent directories automatically.
@@ -100,7 +100,7 @@ Write content to a file in the workflow working directory.
 Execute a shell command with safety constraints.
 
 - **Parameters**: `command` (string, required)
-- **Restrictions**: 30-second timeout. Output truncated at 10KB. Runs via `subprocess.run(shell=True)` in the current working directory.
+- **Restrictions**: 30-second timeout. Output truncated at 10KB. Runs without a shell in the current working directory. Only allowlisted programs, only files of the project, no API keys in the environment: see [Security](security.md).
 
 ### json_parse
 
@@ -251,11 +251,11 @@ tools:
 
 ## Security Notes
 
-- **read_file / write_file**: Reject path traversal (`..`) and absolute paths. All paths must resolve within the current working directory.
+- **read_file / write_file**: Reject path traversal (`..`) and absolute paths. `read_file` reads only within the current working directory and no files with API keys, `write_file` writes only into the output folder.
 - **write_file**: Maximum content size is 10MB.
-- **shell_command**: Runs with `shell=True` (intentional for workflow automation). Has a 30-second timeout and 10KB output limit.
+- **shell_command**: Runs allowlisted programs without a shell. Has a 30-second timeout and 10KB output limit.
 - **calculator**: Uses restricted `eval` with empty `__builtins__` — only math functions are exposed.
-- **fetch_url / http_request / web_search**: No SSRF protection (by design, same as A2A adapter).
+- **fetch_url / http_request**: Connect to public addresses only, unless `BINEX_ALLOW_PRIVATE_URLS=1`. The A2A adapter has no such check.
 - **MCP servers**: Binex does not sandbox MCP server processes. Only connect to trusted servers.
 
 ## Full Example

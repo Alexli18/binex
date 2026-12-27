@@ -18,10 +18,10 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Literal
 
-from binex.tools.builtins import names_git_data
+from binex.tools.project_files import names_git_data, names_secrets
 
 DEFAULT_BASE_DIR = ".binex/workspaces"
 _MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -150,13 +150,19 @@ class Workspace:
 
         ``.git`` may be a file that points to the user's repository (worktree,
         submodule): commits of the run would land there. The stores of Binex hold
-        this very workspace, so copying them never ends.
+        this very workspace, so copying them never ends. Files with API keys stay out
+        because the model can read the copy.
         """
         base = self.root.parent.resolve()
-        return {
-            name for name in names
-            if name in (".git", ".binex") or (Path(folder) / name).resolve() == base
-        }
+
+        def left_out(name: str) -> bool:
+            source = (Path(folder) / name).resolve()  # a link is copied as its target
+            return (
+                name == ".git" or source == base
+                or names_secrets(PurePath(name)) or names_secrets(PurePath(source.name))
+            )
+
+        return {name for name in names if left_out(name)}
 
     def _init_git(self) -> None:
         # A cloned repo already has git. Configure identity so commits never

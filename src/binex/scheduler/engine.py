@@ -19,6 +19,7 @@ from croniter import croniter  # type: ignore[import-untyped]
 from binex.models.execution import RunSummary
 from binex.scheduler.models import ScheduledWorkflow, SchedulerState
 from binex.scheduler.state import load_state, record_run, record_skip, save_state
+from binex.tools.project_files import in_output_folder
 from binex.workflow_spec.discovery import is_excluded
 
 logger = logging.getLogger(__name__)
@@ -52,12 +53,15 @@ def read_scheduled(path: Path) -> ScheduledWorkflow | None:
 
 
 def scan_directory(directory: Path) -> list[ScheduledWorkflow]:
-    """Recursively scan directory for workflow files with a schedule field."""
+    """Recursively scan directory for workflow files with a schedule field.
+
+    Not in the output folder: what a model writes there must not start by itself.
+    """
     return [
         found
         for pattern in ("*.yaml", "*.yml")
         for path in directory.rglob(pattern)
-        if not is_excluded(path.relative_to(directory))
+        if not is_excluded(path.relative_to(directory)) and not in_output_folder(path)
         and (found := read_scheduled(path)) is not None
     ]
 

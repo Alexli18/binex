@@ -49,7 +49,7 @@ tagged `node: <id>`. That single decision buys four things at once:
 | `source` | Meaning |
 |---|---|
 | `empty` | Start from an empty git repo (default) |
-| `copy` | Seed from a local directory (`path:`), without its `.git` and `.binex` |
+| `copy` | Seed from a local directory (`path:`), without its `.git`, `.binex` and files with API keys (`.env*`, `gateway.yaml`) |
 | `git` | Clone a repository (`path:` = URL, optional `ref:`) |
 
 Shorthand: `workspace: ./some/dir` is `source: copy, path: ./some/dir`.
