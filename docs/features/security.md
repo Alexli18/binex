@@ -26,12 +26,20 @@ Binex built-in tools run with the permissions of the orchestrator process. Two t
   are refused: `find -exec`, `-ok`, `-delete`, `-fprint` and `-fls`, `sort -o` and
   `--compress-program`, an output file for `uniq`, `file -C`. A program is not
   started by the path of a file in the project (`./date`). Up to v0.11.2 all of
-  this was possible. The commands can still **read** every file that the process can read.
+  this was possible.
+- **Files:** the commands read only files of the project (and of the output folder of
+  `write_file`), and none of the [files with keys](#files-with-api-keys). A recursive
+  `grep` leaves those out; its options must come before the pattern. Up to v0.11.3
+  the commands could read every file that the process can read.
+- **Environment:** the started program gets only general variables such as `PATH`,
+  `HOME` and `LANG`, not your API keys. `BINEX_SHELL_ENV="NAME,OTHER"` passes more
+  variables on.
 
 **Widening the policy (opt-in, explicit):**
-- `BINEX_SHELL_ALLOW="python3,git"` — add specific executables to the allowlist, with all of their options.
-- `BINEX_SHELL_ALLOW_ALL=1` — disable the allowlist entirely (not recommended;
-  restores arbitrary command execution).
+- `BINEX_SHELL_ALLOW="python3,git"` — add specific executables to the allowlist, with all of their options. They may read
+  every file: `BINEX_SHELL_ALLOW=cat` gives `cat` back what it could do before v0.11.4.
+- `BINEX_SHELL_ALLOW_ALL=1` — disable the allowlist and the limits on files entirely
+  (not recommended; restores arbitrary command execution).
 
 **Follow-ups (tracked in #58):** per-workflow `tools_policy`, an optional
 `human://approve` gate showing the exact command before it runs, and sandboxed
@@ -45,8 +53,12 @@ enabled and no address filtering. On a server (Binex ships `binex gateway` and
 endpoints (`169.254.169.254`), localhost admin panels, and internal services.
 
 **After:** Before connecting, the URL's host is resolved and rejected if it maps
-to a private, loopback, link-local, reserved, multicast, or unspecified address
-(RFC 1918, `127.0.0.0/8`, `169.254.0.0/16`, `::1`, `fc00::/7`, `0.0.0.0`).
+to any address that is not public: private, loopback, link-local, shared, reserved,
+multicast, or unspecified (RFC 1918, `127.0.0.0/8`, `169.254.0.0/16`, `100.64.0.0/10`,
+`::1`, `fc00::/7`, `0.0.0.0`). Binex then connects to the address it has checked,
+so a DNS server cannot give another answer for the connection (DNS rebinding).
+Up to v0.11.3 that was possible, and `100.64.0.0/10` (Tailscale, metadata of Alibaba
+Cloud) was not blocked.
 Redirects are followed manually and **every hop is re-validated**, so a public
 URL can't `302` into the metadata service. Only `http`/`https` schemes are
 allowed.
@@ -79,15 +91,41 @@ explicit `--host 0.0.0.0` decision.
 Up to v0.11.2 attribute access was **not** blocked, contrary to this page, so a
 model that had this tool could run any code.
 
+### write_file — only into the output folder
+
+A text that a model reads can make it write a file. Up to v0.11.3 that could be any
+file of the project except `.git`, also a Python module that Binex loads as a tool, or
+a workflow with a `schedule` that a running scheduler picks up.
+
+`write_file` now writes only into the folder `output/` of the project. The paths
+`report.md` and `output/report.md` name the same file there. Nothing in this folder
+starts by itself: the scheduler does not look for workflows in it.
+
+`BINEX_OUTPUT_DIR` names another folder. `BINEX_OUTPUT_DIR=.` permits the whole
+project again, as before v0.11.4, and with it changes to code that Binex runs. `.git`
+and the files with keys stay closed then too.
+
+### Files with API keys
+
+`read_file`, `write_file` and `shell_command` refuse these files, in every folder of
+the project:
+
+- `.env` and `.env.*`, except for `.env.example`, `.env.sample`, `.env.template`, `.env.dist`
+- `gateway.yaml` and `gateway.yml`
+- the store: `.binex/` or the folder in `BINEX_STORE_PATH`
+
+A workspace with `source: copy` does not get them either. Keys in other files, for
+example `api_key` in a workflow file, are readable: use `${env.NAME}` there.
+
 ### Other Tools
 
 | Tool | Risk | Mitigation |
 |------|------|------------|
-| read_file | Path traversal | Resolved paths, no symlink following |
-| write_file | Arbitrary write | Resolved paths, no symlink following, no `.git` (its config makes git run commands) |
-| shell_command | Command injection | shell=False + shlex.split |
+| read_file | Path traversal, keys | Resolved paths inside the project, no files with keys |
+| write_file | Arbitrary write | Resolved paths inside the output folder, no `.git` (its config makes git run commands) |
+| shell_command | Command injection, keys | shell=False + shlex.split, allowlist, only files of the project, reduced environment |
 | calculator | Code execution | AST whitelist |
-| http_request | SSRF | No mitigation (by design — agents need HTTP) |
+| fetch_url, http_request | SSRF | Public addresses only |
 
 ## Network exposure
 

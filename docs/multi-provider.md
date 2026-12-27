@@ -78,7 +78,7 @@ export GEMINI_API_KEY=...
 binex run examples/multi-provider-demo.yaml
 ```
 
-LiteLLM routes each model name to the correct provider automatically. You can also put keys in a `.env` file in your project root — Binex loads it via `python-dotenv` at startup.
+LiteLLM routes each model name to the correct provider automatically. You can also put keys in a `.env` file in your project root — Binex loads it at startup from the current directory or the nearest directory above it. Variables that are already set win.
 
 ### 2. Ollama — fully local, no API keys
 

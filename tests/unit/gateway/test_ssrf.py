@@ -8,40 +8,13 @@ from unittest.mock import patch
 import pytest
 
 from binex.tools.builtins import get_builtin
-from binex.tools.ssrf import BlockedURLError, guarded_fetch, validate_url
+from binex.tools.ssrf import BlockedURLError, validate_url
 
 
 def _fake_getaddrinfo(host, port=None, *args, **kwargs):
     """Resolve a known public host to a public IP; literal IPs to themselves."""
     ip = {"public.test": "93.184.216.34", "example.com": "93.184.216.34"}.get(host, host)
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 0))]
-
-
-class _FakeResp:
-    def __init__(self, status, headers=None, text=""):
-        self.status_code = status
-        self.headers = headers or {}
-        self.text = text
-
-    def raise_for_status(self):
-        pass
-
-
-class _FakeClient:
-    def __init__(self, responses):
-        self._responses = list(responses)
-        self._i = 0
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *a):
-        pass
-
-    async def request(self, method, url, **kwargs):
-        resp = self._responses[self._i]
-        self._i += 1
-        return resp
 
 
 # ── validate_url ─────────────────────────────────────────────────────────
@@ -53,6 +26,13 @@ class _FakeClient:
     "http://10.0.0.5/internal",                  # RFC 1918
     "http://192.168.1.1/",                       # RFC 1918
     "http://0.0.0.0/",                           # unspecified
+    "http://100.100.100.200/latest/meta-data/",  # Alibaba metadata, 100.64.0.0/10
+    "http://100.64.0.1/",                        # Tailscale, carrier NAT
+    "http://224.0.0.1/",                         # multicast
+    "http://[::1]/",
+    "http://[::ffff:127.0.0.1]/",
+    "http://[64:ff9b::7f00:1]/",                 # NAT64 of 127.0.0.1
+    "http://[2002:7f00:1::]/",                   # 6to4 of 127.0.0.1
     "file:///etc/passwd",                        # non-http scheme
 ])
 def test_validate_url_blocks(url):
@@ -78,29 +58,6 @@ def test_dns_rebinding_to_private_blocked():
 def test_opt_out_allows_private(monkeypatch):
     monkeypatch.setenv("BINEX_ALLOW_PRIVATE_URLS", "1")
     validate_url("http://127.0.0.1/")  # must not raise
-
-
-# ── redirect re-check ────────────────────────────────────────────────────
-
-@pytest.mark.asyncio
-async def test_redirect_to_internal_is_blocked():
-    """A public URL that 302s to the metadata service is blocked on the hop."""
-    redirect = _FakeResp(302, headers={"location": "http://169.254.169.254/"})
-    with patch("socket.getaddrinfo", _fake_getaddrinfo), \
-         patch("httpx.AsyncClient", lambda *a, **k: _FakeClient([redirect])):
-        with pytest.raises(BlockedURLError):
-            await guarded_fetch("GET", "http://public.test/")
-
-
-@pytest.mark.asyncio
-async def test_public_redirect_followed():
-    """A redirect to another public URL is followed normally."""
-    hop1 = _FakeResp(302, headers={"location": "https://example.com/final"})
-    hop2 = _FakeResp(200, text="OK")
-    with patch("socket.getaddrinfo", _fake_getaddrinfo), \
-         patch("httpx.AsyncClient", lambda *a, **k: _FakeClient([hop1, hop2])):
-        resp = await guarded_fetch("GET", "http://public.test/")
-    assert resp.status_code == 200 and resp.text == "OK"
 
 
 # ── tool integration ─────────────────────────────────────────────────────

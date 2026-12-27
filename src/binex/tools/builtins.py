@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import PurePath
 from typing import Any
 
+from binex.tools import project_files, shell_policy
 from binex.tools._core import ToolDefinition, tool, tool_definition_from_function
 
 _BUILTIN_REGISTRY: dict[str, ToolDefinition] = {}
@@ -189,27 +189,16 @@ async def web_search(query: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 6. read_file — sandbox: relative paths only
+# 6. read_file — sandbox: files of the project, without those with API keys
 # ---------------------------------------------------------------------------
 
 @tool(description="Read file contents (workflow directory only, relative paths)")
 def read_file(path: str) -> str:
-    """Read a file. Only relative paths within the working directory are allowed."""
-    from pathlib import Path
-
-    if ".." in path:
-        return "Error: path traversal ('..') not allowed"
-
-    p = Path(path)
-    if p.is_absolute():
-        return "Error: absolute paths not allowed, use relative paths only"
-
+    """Read a file of the project, or one that write_file has written."""
     try:
-        resolved = p.resolve()
-        cwd = Path.cwd().resolve()
-        if not resolved.is_relative_to(cwd):
-            return "Error: path resolves outside working directory"
-        return resolved.read_text(encoding="utf-8")
+        return project_files.path_to_read(path).read_text(encoding="utf-8")
+    except project_files.FileAccessError as exc:
+        return f"Error: {exc}"
     except FileNotFoundError:
         return f"Error: file not found: {path}"
     except Exception as exc:
@@ -217,145 +206,30 @@ def read_file(path: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 7. write_file — sandbox: relative paths only, max 10MB
+# 7. write_file — sandbox: the output folder only, max 10MB
 # ---------------------------------------------------------------------------
 
-def names_git_data(path: PurePath) -> bool:
-    """Is *path* in a ``.git``? Its config and hooks name commands that git runs.
-
-    Some file systems ignore case, and HFS+ also invisible characters.
-    """
-    return any(
-        "".join(c for c in part if c.isprintable()).casefold() == ".git" for part in path.parts
-    )
-
-
-@tool(description="Write content to a file (workflow directory only, max 10MB)")
+@tool(description="Write content to a file in the output folder (relative paths, max 10MB)")
 def write_file(path: str, content: str) -> str:
-    """Write to a file. Only relative paths, max 10MB."""
-    from pathlib import Path
-
-    if ".." in path:
-        return "Error: path traversal ('..') not allowed"
-
-    p = Path(path)
-    if p.is_absolute():
-        return "Error: absolute paths not allowed, use relative paths only"
-
+    """Write to a file in the output folder (BINEX_OUTPUT_DIR, default ``output``)."""
     max_size = 10 * 1024 * 1024
     if len(content) > max_size:
         return f"Error: content exceeds max file size (10MB), got {len(content)} bytes"
 
     try:
-        resolved = p.resolve()
-        cwd = Path.cwd().resolve()
-        if not resolved.is_relative_to(cwd):
-            return "Error: path resolves outside working directory"
-        if names_git_data(resolved.relative_to(cwd)):
-            return "Error: the data of git is off limits, it can make git run commands"
-        resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_text(content, encoding="utf-8")
-        return f"Written {len(content)} bytes to {path}"
+        target = project_files.path_to_write(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return f"Written {len(content)} bytes to {project_files.shown(target)}"
+    except project_files.FileAccessError as exc:
+        return f"Error: {exc}"
     except Exception as exc:
         return f"Error writing {path}: {exc}"
 
 
 # ---------------------------------------------------------------------------
-# 8. shell_command — subprocess with timeout, output limit, and an allowlist
+# 8. shell_command — subprocess with timeout, output limit, and shell_policy
 # ---------------------------------------------------------------------------
-
-# Executables permitted by default. Everything else is blocked unless the
-# operator explicitly widens the policy — so a prompt-injected or confused agent
-# cannot run rm/curl/python/etc. See issue #58.
-_SHELL_DEFAULT_ALLOWLIST = frozenset({
-    "ls", "cat", "head", "tail", "grep", "wc", "echo", "pwd", "find", "sort",
-    "uniq", "cut", "tr", "date", "basename", "dirname", "stat", "file", "which",
-})
-
-
-def _unsafe_argument(executable: str, args: list[str]) -> str | None:
-    """An argument with which an allowlisted reader starts programs or writes files."""
-    import os
-
-    name = os.path.basename(executable)
-    if name == "find":
-        actions = ("-exec", "-ok", "-delete", "-fprint", "-fls")
-        return next((a for a in args if a.startswith(actions)), None)
-    if name == "sort":  # long options may be shortened, short ones joined: -ro FILE
-        return next((
-            a for a in args
-            if a.startswith(("--o", "--co")) or (a[:1] == "-" and a[1:2] != "-" and "o" in a)
-        ), None)
-    if name == "uniq":
-        return _uniq_output(args)
-    if name == "file":
-        return next((
-            a for a in args
-            if a.startswith("--c") or (a[:1] == "-" and a[1:2] != "-" and "C" in a)
-        ), None)
-    return None
-
-
-def _is_system_program(executable: str, name: str) -> bool:
-    import os
-    import shutil
-
-    found = shutil.which(name)
-    return found is not None and os.path.realpath(found) == os.path.realpath(executable)
-
-
-def _uniq_output(args: list[str]) -> str | None:
-    """The second operand of ``uniq INPUT OUTPUT``, or whatever may be one.
-
-    Only known forms of options count as options. After the first operand macOS
-    takes everything as an operand, also ``-c``.
-    """
-    import re
-
-    rest = list(args)
-    while rest and rest[0] != "--":
-        if rest[0] in ("-f", "-s", "-w") and rest[1:2] and rest[1].isdigit():
-            del rest[:2]
-        elif re.fullmatch(r"-[cdDiuz]+|-[fsw]\d+|--[a-z][a-z-]*(=[\w-]+)?", rest[0]):
-            del rest[0]
-        else:
-            break
-    if rest[:1] == ["--"]:
-        del rest[0]
-    return rest[1] if len(rest) > 1 else None
-
-
-def _shell_allowed(executable: str, args: list[str]) -> tuple[bool, str]:
-    """Decide whether ``executable`` may run under the current shell policy."""
-    import os
-
-    if os.environ.get("BINEX_SHELL_ALLOW_ALL") == "1":
-        return True, ""
-    name = os.path.basename(executable)
-    extra = {
-        x.strip() for x in os.environ.get("BINEX_SHELL_ALLOW", "").split(",")
-        if x.strip()
-    }
-    if name in extra:  # allowed by name: with all of its options
-        return True, ""
-    if name in _SHELL_DEFAULT_ALLOWLIST:
-        # A file of the project can have the name of a system program
-        if os.sep in executable and not _is_system_program(executable, name):
-            return False, f"Error: '{executable}' is not the '{name}' of this system."
-        unsafe = _unsafe_argument(executable, args)
-        if unsafe is None:
-            return True, ""
-        return False, (
-            f"Error: '{name}' with '{unsafe}' is not permitted: it can run programs or "
-            f"write files. BINEX_SHELL_ALLOW='{name}' permits it."
-        )
-    allowed = ", ".join(sorted(_SHELL_DEFAULT_ALLOWLIST | extra))
-    return False, (
-        f"Error: command '{name}' is not permitted by the shell allowlist. "
-        f"Allowed: {allowed}. Add it via BINEX_SHELL_ALLOW='{name},...' or set "
-        f"BINEX_SHELL_ALLOW_ALL=1 to disable the allowlist (not recommended)."
-    )
-
 
 @tool(description="Execute an allowlisted shell command (timeout 30s, max output 10KB)")
 def shell_command(command: str) -> str:
@@ -371,8 +245,8 @@ def shell_command(command: str) -> str:
     if not args:
         return "Error: empty command"
 
-    ok, denial = _shell_allowed(args[0], args[1:])
-    if not ok:
+    args, denial = shell_policy.checked_command(args)
+    if denial:
         return denial
 
     try:
@@ -384,6 +258,7 @@ def shell_command(command: str) -> str:
             text=True,
             timeout=30,
             cwd=".",
+            env=shell_policy.environment(),
         )
         output = result.stdout
         if result.stderr:

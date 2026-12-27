@@ -155,6 +155,7 @@ def test_the_project_is_safe_from_that_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BINEX_OUTPUT_DIR", ".")
     assert "off limits" in write_file(".git/config", "x")
     assert "off limits" in write_file("sub/.Git/hooks/pre-commit", "x")
     assert not list(tmp_path.iterdir())

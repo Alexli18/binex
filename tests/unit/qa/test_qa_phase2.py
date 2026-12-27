@@ -316,7 +316,7 @@ class TestCFG003_DotenvLoadedByCLI:
         call_order = []
         with patch(
                  "binex.cli.main.load_dotenv",
-                 side_effect=lambda: call_order.append("dotenv"),
+                 side_effect=lambda path: call_order.append("dotenv"),
              ), \
              patch("binex.cli.main.cli", side_effect=lambda: call_order.append("cli")):
             from binex.cli.main import main

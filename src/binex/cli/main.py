@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 import click
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
 from binex.cli import BinexGroup
 from binex.cli.artifacts import artifacts_cmd
@@ -104,7 +104,8 @@ cli.add_command(mcp_group, "mcp")
 
 
 def main() -> None:
-    load_dotenv()
+    # Without usecwd it looks next to the installed package
+    load_dotenv(find_dotenv(usecwd=True))
     init_telemetry()
     for warning in ineffective_variables():
         click.echo(f"Warning: {warning}", err=True)

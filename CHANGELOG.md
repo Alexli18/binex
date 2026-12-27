@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.11.4
+
+### Security
+
+These need a node with the named tool that reads a text of somebody else, for example a web page.
+
+- **A model with `write_file` could run any code.** It could replace every file of the project except `.git`, also a Python module that Binex loads as a tool, or add a workflow with a `schedule`, which a running scheduler starts. It now writes only into `output/`, and the scheduler does not look there.
+- **A model could read the API keys** in `.env` with `read_file` and `shell_command`, and a program started by `shell_command` got them in its environment. Files with keys (`.env*`, `gateway.yaml`, `.binex/`) are refused now, `shell_command` reads only files of the project, and its programs get no keys. A workspace with `source: copy` no longer contains these files.
+- **`fetch_url` and `http_request` could be led to internal addresses.** The name in the URL was looked up twice, for the check and for the connection, and the DNS server of an attacker could answer differently (DNS rebinding). Addresses in `100.64.0.0/10` (Tailscale, metadata of Alibaba Cloud) were not blocked at all. Binex now connects to the address it has checked, and only to public ones.
+
+### Changes
+
+- **`write_file` writes into the folder `output/`**, no longer next to the workflow. `BINEX_OUTPUT_DIR` names another folder; `BINEX_OUTPUT_DIR=.` brings the old behaviour back. `read_file` finds the files there under the same name. The scheduler ignores workflows in this folder unless you add them with `binex scheduler add`.
+- **`shell_command` no longer reads files outside of the project.** `BINEX_SHELL_ALLOW=cat` permits it for `cat`. If a program needs a variable of the environment, name it in `BINEX_SHELL_ENV`.
+
+### Fixes
+
+- **The `.env` of the project is loaded wherever Binex is installed.** It was looked for next to the installed package, so with `pipx` or another virtual environment it was ignored. Now it is the one in the current directory or the nearest directory above it. If Binex took a `.env` from the folder of its virtual environment so far, copy it to your project.
+
 ## v0.11.3
 
 ### Security

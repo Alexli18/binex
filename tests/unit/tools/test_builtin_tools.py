@@ -164,7 +164,7 @@ class TestWriteFile:
             write = get_builtin("write_file")
             result = write.callable(path="output.txt", content="hello")
             assert "Written" in result
-            assert (tmp_path / "output.txt").read_text() == "hello"
+            assert (tmp_path / "output" / "output.txt").read_text() == "hello"
         finally:
             os.chdir(old_cwd)
 
@@ -175,7 +175,7 @@ class TestWriteFile:
             write = get_builtin("write_file")
             result = write.callable(path="sub/dir/file.txt", content="nested")
             assert "Written" in result
-            assert (tmp_path / "sub" / "dir" / "file.txt").read_text() == "nested"
+            assert (tmp_path / "output" / "sub" / "dir" / "file.txt").read_text() == "nested"
         finally:
             os.chdir(old_cwd)
 
