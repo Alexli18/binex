@@ -47,13 +47,13 @@ async def test_dispatch_success() -> None:
 
 
 @pytest.mark.asyncio
-async def test_dispatch_retry_on_failure() -> None:
-    call_count = 0
+@pytest.mark.parametrize("start", [1, 3])
+async def test_dispatch_retry_on_failure(start: int) -> None:
+    calls: list[TaskNode] = []
 
     async def handler(task, inputs):
-        nonlocal call_count
-        call_count += 1
-        if call_count < 2:
+        calls.append(task)
+        if len(calls) == 1:
             raise RuntimeError("transient error")
         return [_make_artifact("out-1")]
 
@@ -61,10 +61,12 @@ async def test_dispatch_retry_on_failure() -> None:
     dispatcher = Dispatcher()
     dispatcher.register_adapter("local://echo", adapter)
 
-    task = _make_task(retry_policy=RetryPolicy(max_retries=2, backoff="fixed"))
+    task = _make_task(attempt=start, retry_policy=RetryPolicy(max_retries=2, backoff="fixed"))
     result = await dispatcher.dispatch(task, [], "trace-1")
     assert len(result.artifacts) == 1
-    assert call_count == 2
+    assert [call.attempt for call in calls] == [start, start + 1]
+    assert [call.id for call in calls] == [task.id, task.id]
+    assert task.attempt == start
 
 
 @pytest.mark.asyncio
