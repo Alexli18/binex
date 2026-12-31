@@ -186,8 +186,10 @@ class Dispatcher:
             made: list[dict[str, Any]] = []
             lost: list[CostRecord] = []  # spent before a deadline, an error, a cancellation
             try:
+                # An adapter may keep the previous task for tracing.
+                current = task.model_copy(update={"attempt": task.attempt + attempt - 1})
                 result = await self._execute_with_timeout(
-                    adapter, task, input_artifacts, trace_id,
+                    adapter, current, input_artifacts, trace_id,
                     stream, stream_callback, made, lost,
                 )
                 made = made or _reported_tool_calls(result)
